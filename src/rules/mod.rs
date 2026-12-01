@@ -6,35 +6,20 @@
 
 use std::{ffi::OsStr, path::Path};
 
-/// Recognizes generated Autoconf metadata and caches.
 mod autoconf;
-/// Recognizes Bundler, Jekyll, and Bootsnap outputs.
 mod bundler;
-/// Recognizes Cargo build directories.
 mod cargo;
-/// Recognizes CMake build directories.
 mod cmake;
-/// Recognizes Composer and PHPUnit outputs.
 mod composer;
-/// Recognizes Dart and Flutter generated outputs.
 mod dart;
-/// Recognizes .NET restore outputs and review-only artifacts.
 mod dotnet;
-/// Recognizes Go vendored dependencies.
 mod go;
-/// Recognizes Maven, sbt, and Gradle outputs.
 mod jvm;
-/// Recognizes Node.js dependency and build caches.
 mod node;
-/// Recognizes PowerShell test artifacts.
 mod powershell;
-/// Recognizes Python environments and tool caches.
 mod python;
-/// Recognizes R check directories.
 mod r;
-/// Selects filename hints for manual review; never authorizes removal.
 pub(crate) mod review;
-/// Recognizes SwiftPM build directories.
 mod swift;
 
 #[cfg(test)]
@@ -58,7 +43,7 @@ pub(crate) struct Match {
 /// How removal treats project manifests found inside a matched output.
 #[derive(Debug, PartialEq)]
 pub(crate) enum NestedProjectPolicy {
-    /// Preserve nested projects while removing surrounding build output.
+    /// A nested manifest protects the entire enclosing output from removal.
     Protect,
     /// Treat nested manifests as expected cache contents.
     IncludeContents,

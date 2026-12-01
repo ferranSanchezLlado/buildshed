@@ -1,11 +1,13 @@
 //! Read-only discovery and candidate planning. Only [`Plan::delete`] applies a plan.
 
-use crate::protection::Protection;
 mod clean;
+mod report;
 
+use self::report::Reporter;
 use crate::{
     Result,
     boundary::{EntryKind, EntryMetadata},
+    protection::Protection,
     relative_path::RelativePath,
     removal::{self, Decision, Removal},
     rules,
@@ -14,6 +16,7 @@ use crate::{
 };
 use std::{
     fs,
+    io::Write,
     path::{Path, PathBuf},
 };
 
@@ -31,15 +34,21 @@ struct Candidate {
     identity: Identity,
 }
 
-impl Plan {
+/// State shared by one traversal. Git caches and reporting are dropped before the plan is used.
+struct Walker<W: Write> {
+    plan: Plan,
+    threshold: u64,
+    verified: VerifiedWorktrees,
+    reporter: Reporter<W>,
+}
+
+impl<W: Write> Walker<W> {
     /// Walk a directory, reporting review files and collecting eligible removals.
     fn walk(
         &mut self,
         dir: &Path,
         parent_metadata: &EntryMetadata,
-        threshold: u64,
         allow_cleanup: bool,
-        verified: &mut VerifiedWorktrees,
     ) -> Result<()> {
         if tree::administrative_dir(dir)? {
             return Ok(());
@@ -71,7 +80,12 @@ impl Plan {
                     continue;
                 }
                 let allow_child_cleanup = if allow_cleanup {
-                    let decision = removal::inspect(&self.root, &path, self.worktrees, verified)?;
+                    let decision = removal::inspect(
+                        &self.plan.root,
+                        &path,
+                        self.plan.worktrees,
+                        &mut self.verified,
+                    )?;
                     match decision {
                         Decision::Eligible(removal) => {
                             self.record(&path, removal)?;
@@ -86,13 +100,13 @@ impl Plan {
                 } else {
                     false
                 };
-                self.walk(&path, &metadata, threshold, allow_child_cleanup, verified)?;
+                self.walk(&path, &metadata, allow_child_cleanup)?;
             } else if ty.is_file() {
                 let bytes = entry.metadata()?.len();
-                if bytes >= threshold || review.matches(&name) {
+                if bytes >= self.threshold || review.matches(&name) {
                     let path = dir.join(&name);
-                    let relative = path.strip_prefix(&self.root)?;
-                    println!("REVIEW    {bytes:>12} B  {relative:?}");
+                    let relative = path.strip_prefix(&self.plan.root)?;
+                    self.reporter.review(relative, bytes)?;
                 }
             }
         }
@@ -100,27 +114,24 @@ impl Plan {
     }
 
     /// Print why cleanup is disabled for a directory.
-    fn report_protected(&self, dir: &Path, reason: Protection) -> Result<()> {
-        let relative = if dir == self.root {
+    fn report_protected(&mut self, dir: &Path, reason: Protection) -> Result<()> {
+        let relative = if dir == self.plan.root {
             Path::new(".")
         } else {
-            dir.strip_prefix(&self.root)?
+            dir.strip_prefix(&self.plan.root)?
         };
-        println!("PROTECTED                 {relative:?}  [{reason}]");
-        Ok(())
+        self.reporter.protected(relative, reason)
     }
 
     /// Report and retain an eligible removal candidate.
     fn record(&mut self, path: &Path, removal: Removal) -> Result<()> {
-        let relative = path.strip_prefix(&self.root)?;
-        let (label, detail) = removal.description();
-        println!(
-            "{label:<9} {:>12} B  {relative:?}  [{detail}]",
-            removal.bytes
-        );
-        self.items.push(Candidate {
-            path: RelativePath::try_from(relative.to_owned())?,
-            identity: Identity::from_metadata(&path.symlink_metadata()?),
+        let relative = RelativePath::try_from(path.strip_prefix(&self.plan.root)?.to_owned())?;
+        let identity = Identity::from_metadata(&path.symlink_metadata()?);
+        self.reporter
+            .candidate(relative.as_path(), removal.bytes, removal.description())?;
+        self.plan.items.push(Candidate {
+            path: relative,
+            identity,
             removal,
         });
         Ok(())
@@ -132,17 +143,13 @@ impl Plan {
 ///
 /// # Errors
 /// Returns an error if the root, traversal, or candidate inspection is invalid.
-pub(crate) fn scan(root: &Path, large_mib: u64, worktrees: bool) -> Result<Plan> {
+pub(crate) fn scan(root: &Path, large_mib: u64, worktrees: bool, json: bool) -> Result<Plan> {
+    let stdout = std::io::stdout();
     let root = root.canonicalize()?;
     tree::check_scan_root(&root)?;
     let threshold = large_mib
         .checked_mul(1024 * 1024)
         .ok_or("threshold is too large")?;
-    let mut plan = Plan {
-        root: root.clone(),
-        items: vec![],
-        worktrees,
-    };
     let root_metadata = EntryMetadata::read(&root)?;
     if !matches!(root_metadata.kind, EntryKind::Directory) {
         return Err(format!("scan root is not a directory: {root:?}").into());
@@ -152,21 +159,26 @@ pub(crate) fn scan(root: &Path, large_mib: u64, worktrees: bool) -> Result<Plan>
         .map(tree::kept_by_ancestor)
         .transpose()?
         .unwrap_or(false);
-    if inherited_keep {
-        plan.report_protected(&root, Protection::KeepMarker)?;
-    }
-    plan.walk(
-        &root,
-        &root_metadata,
+    let mut walker = Walker {
+        plan: Plan {
+            root: root.clone(),
+            items: Vec::new(),
+            worktrees,
+        },
         threshold,
-        !inherited_keep,
-        &mut VerifiedWorktrees::default(),
-    )?;
-    let bytes: u128 = plan
+        verified: VerifiedWorktrees::default(),
+        reporter: Reporter::new(stdout.lock(), json),
+    };
+    if inherited_keep {
+        walker.report_protected(&root, Protection::KeepMarker)?;
+    }
+    walker.walk(&root, &root_metadata, !inherited_keep)?;
+    let plan = walker.plan;
+    let bytes = plan
         .items
         .iter()
         .map(|item| u128::from(item.removal.bytes))
         .sum();
-    println!("{} candidates, {bytes} logical bytes", plan.items.len());
+    walker.reporter.summary(plan.items.len(), bytes)?;
     Ok(plan)
 }

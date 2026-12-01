@@ -27,6 +27,19 @@ purgo clean ~/projects
 - **PROTECTED** means a directory and its descendants will not be selected for cleanup. The bracketed reason is the first blocking condition found, for example `[contains tracked files]`, `[not ignored by Git]`, or `[keep marker]`. It is not an exhaustive diagnostic.
 - **REVIEW** is an individual large file (50 MiB by default) or a known report, cache marker, or archive housekeeping file. Review entries are informational; they do not authorize deletion.
 
+### Machine-readable preview
+
+`purgo scan ROOT --json` writes **JSON Lines**, one versioned object per line. For example, a protected output and the final totals might look like this:
+
+```jsonl
+{"v":1,"type":"protected","path":{"text":"target"},"reason":"tracked_files"}
+{"v":1,"type":"summary","candidates":0,"bytes":0}
+```
+
+`candidate` carries `bytes` and a rebuild `hint`; `worktree` carries `bytes` and `branch`; `review` carries `bytes`; `protected` carries a machine-readable `reason`. Paths are relative to the scan root. If a name is not Unicode, `path` contains `unix_bytes` (byte values) or `windows_wide` (UTF-16 code units) instead of `text`. Byte counts are exact JSON integers and may exceed a floating-point reader's precision.
+
+A successful scan, including an empty one, ends with a `summary` counting both artifact and worktree candidates. Check the exit status as well: a traversal error can leave earlier findings on stdout, and a write failure can truncate the last line. Diagnostics go to stderr. `clean` performs its own scan and does not accept a report as input.
+
 Language coverage uses the [RedMonk January 2025 top 20](https://redmonk.com/sogrady/2025/06/18/language-rankings-1-25/) as a fixed baseline. Rules look for tool-specific markers, usually both an owning project file and evidence inside an output directory. Generic directories such as `dist`, `release`, and `bin` are not selected by name alone.
 
 | Languages / tools | Recognized outputs |

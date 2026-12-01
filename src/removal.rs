@@ -37,6 +37,12 @@ pub(crate) struct Removal {
     action: Action,
 }
 
+/// Identifying detail associated with a removal candidate.
+pub(crate) enum Description<'a> {
+    Artifact(&'a str),
+    Worktree(&'a str),
+}
+
 /// Classify a directory and, when recognized, check protection and measure it.
 ///
 /// # Errors
@@ -131,11 +137,11 @@ impl Removal {
         }
     }
 
-    /// Return the display label and identifying detail for this removal.
-    pub(crate) fn description(&self) -> (&'static str, &str) {
+    /// Borrow the rebuild hint or branch name without choosing an output format.
+    pub(crate) fn description(&self) -> Description<'_> {
         match &self.action {
-            Action::Artifact(rule) => ("CANDIDATE", rule.hint),
-            Action::Worktree(checkout) => ("WORKTREE", &checkout.branch),
+            Action::Artifact(rule) => Description::Artifact(rule.hint),
+            Action::Worktree(checkout) => Description::Worktree(&checkout.branch),
         }
     }
 

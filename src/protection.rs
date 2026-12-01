@@ -4,7 +4,8 @@ use std::fmt;
 
 /// A check succeeded and found a reason to keep the candidate. A check that
 /// couldn't run still returns an error through its normal `Result` path.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
 pub(crate) enum Protection {
     KeepMarker,
     WorkingDirectory,

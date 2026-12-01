@@ -1,11 +1,10 @@
-//! Dispatch the CLI; omitting the subcommand previews the current directory.
-
 //! Find rebuildable project outputs before archiving a source tree.
 //!
 //! # Examples
 //! ```sh
 //! purgo                              # Preview the current directory
 //! purgo scan ~/projects --large-mib 100
+//! purgo scan ~/projects --json       # Emit the read-only preview as JSON
 //! purgo scan ~/projects --worktrees  # Also consider whole linked checkouts
 //! purgo clean ~/projects             # Rescan and permanently delete eligible outputs
 //! ```
@@ -71,7 +70,13 @@ struct Cli {
 #[derive(Subcommand)]
 enum Action {
     /// Preview recognizable build outputs and flag large files for review.
-    Scan(ScanArgs),
+    Scan {
+        #[command(flatten)]
+        args: ScanArgs,
+        /// Emit one JSON object per line, ending with a summary.
+        #[arg(long)]
+        json: bool,
+    },
     /// Permanently delete recognized outputs. Use `scan` for a read-only preview.
     Clean(ScanArgs),
     /// Recover an existing quarantine created by an older version.
@@ -94,13 +99,13 @@ struct ScanArgs {
 fn main() -> Result<()> {
     match Cli::parse().command {
         Some(Action::Clean(args)) => {
-            scan::scan(&args.root, args.large_mib, args.worktrees)?.delete()
+            scan::scan(&args.root, args.large_mib, args.worktrees, false)?.delete()
         }
         Some(Action::Restore { quarantine }) => recovery::restore(&quarantine),
-        Some(Action::Scan(args)) => {
-            scan::scan(&args.root, args.large_mib, args.worktrees)?;
+        Some(Action::Scan { args, json }) => {
+            scan::scan(&args.root, args.large_mib, args.worktrees, json)?;
             Ok(())
         }
-        None => scan::scan(Path::new("."), 50, false).map(|_| ()),
+        None => scan::scan(Path::new("."), 50, false, false).map(|_| ()),
     }
 }

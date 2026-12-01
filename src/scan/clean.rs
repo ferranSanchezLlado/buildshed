@@ -70,7 +70,7 @@ mod tests {
             fs::write(dir.join("Cargo.toml"), "").unwrap();
             fs::write(dir.join("target/.rustc_info.json"), "{}").unwrap();
         }
-        let plan = scan::scan(root, 50, false).unwrap();
+        let plan = scan::scan(root, 50, false, false).unwrap();
         assert_eq!(plan.items.len(), projects.len());
         plan
     }
@@ -124,7 +124,7 @@ mod tests {
         fs::create_dir(root.join("target")).unwrap();
         fs::write(root.join("Cargo.toml"), "").unwrap();
         fs::write(root.join("target/.rustc_info.json"), "{}").unwrap();
-        let plan = scan::scan(root, 50, false).unwrap();
+        let plan = scan::scan(root, 50, false, false).unwrap();
 
         fs::remove_file(root.join("Cargo.toml")).unwrap();
         assert!(plan.delete().is_err());
@@ -140,7 +140,7 @@ mod tests {
         fs::create_dir(&target).unwrap();
         fs::write(root.join("Cargo.toml"), "").unwrap();
         fs::write(target.join(".rustc_info.json"), "{}").unwrap();
-        let plan = scan::scan(root, 50, false).unwrap();
+        let plan = scan::scan(root, 50, false, false).unwrap();
 
         fs::rename(&target, root.join("old-target")).unwrap();
         fs::create_dir(&target).unwrap();

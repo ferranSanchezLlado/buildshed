@@ -1,9 +1,7 @@
 //! Verify linked-checkout registration and cleanliness before asking Git to
 //! remove the checkout without `--force`. The branch stays in the owner repository.
 
-/// Validates Git's registration for a linked checkout.
 mod registration;
-/// Checks whether removing a checkout would discard local state.
 mod safety;
 #[cfg(test)]
 mod tests;
