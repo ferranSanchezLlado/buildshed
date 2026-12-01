@@ -2,7 +2,10 @@
 """Paired, warm-filesystem benchmark for two purgo executables.
 
 Run --describe to inspect the seeded projects and planned outcomes. For tuning,
-use --seed 17 --seed 41 and reserve 2027 for a separate holdout run.
+use --seed 17 --seed 41 and reserve 2027 for a separate holdout run. Paired
+execution order is reproducibly randomized and balanced AB/BA per seed; when
+round counts are odd, surplus orders are balanced globally where possible.
+Reported min/max paired ratios are observed ranges, not confidence intervals.
 """
 
 import argparse
@@ -384,9 +387,26 @@ def print_timings(label, samples):
         timings = [sample[command] for sample in samples]
         baseline = median(a for a, _ in timings)
         candidate = median(b for _, b in timings)
-        ratio = median(b / a for a, b in timings)
+        ratios = [b / a for a, b in timings]
+        ratio = median(ratios)
         print(f"{label:<19} {command:<5} {baseline * 1000:8.1f} ms  "
-              f"{candidate * 1000:8.1f} ms  {ratio:6.3f}x", flush=True)
+              f"{candidate * 1000:8.1f} ms  {ratio:6.3f}x  "
+              f"observed {min(ratios):.3f}–{max(ratios):.3f}x", flush=True)
+
+
+def execution_orders(seeds, rounds):
+    """Return deterministic randomized orders, balanced per seed and globally."""
+    rng = random.Random(f"{seeds}:{rounds}")
+    ab = ("baseline", "candidate")
+    ba = ("candidate", "baseline")
+    extra = rng.choice([ab, ba])
+    for _ in seeds:
+        orders = [ab, ba] * (rounds // 2)
+        if rounds % 2:
+            orders.append(extra)
+            extra = ba if extra == ab else ab
+        rng.shuffle(orders)
+        yield orders
 
 
 def main():
@@ -425,10 +445,9 @@ def main():
         print("                    command   baseline     candidate   paired ratio (candidate / baseline)",
               flush=True)
         samples = []
-        for seed in seeds:
+        for seed, orders in zip(seeds, execution_orders(seeds, args.rounds)):
             seed_samples = []
-            for round_number in range(1, args.rounds + 1):
-                order = ("baseline", "candidate") if len(samples) % 2 == 0 else ("candidate", "baseline")
+            for round_number, order in enumerate(orders, start=1):
                 sample = benchmark_pair(binaries, seed, round_number, order, env, temp, args.worktrees)
                 seed_samples.append(sample)
                 samples.append(sample)
