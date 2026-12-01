@@ -85,3 +85,5 @@ Choose the extension point by what the CLI should do:
 - **New removal operation:** add an `Action` variant in `src/removal.rs` carrying the evidence needed to perform it. The compiler identifies the matches that need a tree policy, preview description, revalidation, and deletion behavior. Generated directories use filesystem removal; linked checkouts use Git. Both share the same containment, identity, and size checks.
 
 Run `cargo test` to exercise scanning, Git protections, cleanup, and legacy restoration.
+
+See the [cleanup-tool and filesystem research notes](docs/cleanup-tool-research.md) for upstream comparisons, measured call counts, and experiments awaiting native-platform validation.
