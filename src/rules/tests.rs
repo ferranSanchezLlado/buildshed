@@ -1,0 +1,194 @@
+//! Cross-ecosystem fixtures for signatures, near misses, and nested-project policies.
+
+use super::{NestedProjectPolicy, is_project_manifest, recognize};
+use std::ffi::OsStr;
+use std::fs;
+use tempfile::tempdir;
+
+#[test]
+fn nested_project_gates_cover_build_outputs_but_not_dependency_or_env_dirs() {
+    for name in [
+        "Cargo.toml",
+        "package.json",
+        "pyproject.toml",
+        "setup.py",
+        "setup.cfg",
+        "CMakeLists.txt",
+        "pom.xml",
+        "App.csproj",
+        "App.fsproj",
+        "App.vbproj",
+    ] {
+        assert!(is_project_manifest(OsStr::new(name)), "{name}");
+    }
+    for name in ["README.md", "package-lock.json", "project.assets.json"] {
+        assert!(!is_project_manifest(OsStr::new(name)), "{name}");
+    }
+}
+
+#[test]
+fn rules_accept_signatures_and_reject_near_misses() {
+    // Markers are relative to project:/output:. A trailing slash means directory.
+    let cases: &[(&str, &[&str])] = &[
+        (
+            "autom4te.cache",
+            &["project:configure.ac", "output:requests"],
+        ),
+        ("target", &["project:Cargo.toml", "output:.rustc_info.json"]),
+        ("target", &["project:pom.xml", "output:maven-status/"]),
+        ("target", &["project:build.sbt", "output:streams/"]),
+        (
+            "build",
+            &["project:build.gradle.kts", "output:intermediates/"],
+        ),
+        (
+            "build",
+            &["project:CMakeLists.txt", "output:CMakeCache.txt"],
+        ),
+        ("out", &["project:CMakeLists.txt", "output:CMakeCache.txt"]),
+        ("obj", &["project:App.csproj", "output:project.assets.json"]),
+        (".build", &["project:Package.swift", "output:build.db"]),
+        (
+            "node_modules",
+            &[
+                "project:package.json",
+                "project:package-lock.json",
+                "output:.package-lock.json",
+            ],
+        ),
+        (
+            "node_modules",
+            &[
+                "project:package.json",
+                "project:pnpm-lock.yaml",
+                "output:.modules.yaml",
+            ],
+        ),
+        (
+            "node_modules",
+            &[
+                "project:package.json",
+                "project:yarn.lock",
+                "output:.yarn-integrity",
+            ],
+        ),
+        (
+            "vendor",
+            &[
+                "project:composer.json",
+                "project:composer.lock",
+                "output:composer/installed.json",
+            ],
+        ),
+        ("vendor", &["project:go.mod", "output:modules.txt"]),
+        ("bundle", &["project:Gemfile.lock", "output:ruby/"]),
+        (
+            ".dart_tool",
+            &["project:pubspec.yaml", "output:package_config.json"],
+        ),
+        (".venv", &["project:uv.lock", "output:pyvenv.cfg"]),
+        ("venv", &["project:Pipfile.lock", "output:pyvenv.cfg"]),
+        (
+            ".pytest_cache",
+            &["output:CACHEDIR.TAG", "output:README.md"],
+        ),
+        ("pkg.Rcheck", &["project:DESCRIPTION", "output:00check.log"]),
+    ];
+
+    for (name, markers) in cases {
+        let root = tempdir().unwrap();
+        let parent = root.path().join("project");
+        let rule_parent = if *name == "bundle" {
+            parent.join("vendor")
+        } else {
+            parent.clone()
+        };
+        let output = rule_parent.join(name);
+        fs::create_dir_all(&output).unwrap();
+        let path_for = |marker: &str| {
+            let (base, path) = marker.split_once(':').unwrap();
+            let root = if base == "project" { &parent } else { &output };
+            root.join(path.trim_end_matches('/'))
+        };
+        for marker in *markers {
+            let path = path_for(marker);
+            if marker.ends_with('/') {
+                fs::create_dir_all(path).unwrap();
+            } else {
+                fs::create_dir_all(path.parent().unwrap()).unwrap();
+                fs::write(path, "").unwrap();
+            }
+        }
+        let result = recognize(&rule_parent, &output)
+            .unwrap()
+            .unwrap_or_else(|| panic!("{name}"));
+        assert_eq!(
+            result.nested_projects,
+            if matches!(*name, "target" | "build" | "out" | "obj") {
+                NestedProjectPolicy::Protect
+            } else {
+                NestedProjectPolicy::IncludeContents
+            },
+            "{name}"
+        );
+
+        let missing = path_for(markers.last().unwrap());
+        if markers.last().unwrap().ends_with('/') {
+            fs::remove_dir_all(missing).unwrap();
+        } else {
+            fs::remove_file(missing).unwrap();
+        }
+        assert!(
+            recognize(&rule_parent, &output).unwrap().is_none(),
+            "{name} without final marker"
+        );
+    }
+
+    // Output evidence alone must not classify a .NET obj directory.
+    let root = tempdir().unwrap();
+    let parent = root.path().join("project");
+    let output = parent.join("obj");
+    fs::create_dir_all(&output).unwrap();
+    fs::write(output.join("project.assets.json"), "").unwrap();
+    assert!(recognize(&parent, &output).unwrap().is_none());
+
+    let target = parent.join("target");
+    fs::create_dir_all(&target).unwrap();
+    fs::write(parent.join("Cargo.toml"), "").unwrap();
+    fs::write(target.join(".rustc_info.json"), "").unwrap();
+    assert!(
+        recognize(&parent, &parent.join("release"))
+            .unwrap()
+            .is_none()
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn evidence_symlinks_and_symlinked_intermediate_components_do_not_match() {
+    use std::os::unix::fs::symlink;
+
+    let root = tempdir().unwrap();
+    let parent = root.path().join("project");
+    let output = parent.join("build");
+    let external = root.path().join("external");
+    fs::create_dir_all(&output).unwrap();
+    fs::create_dir_all(external.join("sources")).unwrap();
+    fs::write(parent.join("build.gradle"), "").unwrap();
+    fs::write(external.join("sources/marker"), "").unwrap();
+    symlink(&external, output.join("generated")).unwrap();
+    assert!(recognize(&parent, &output).unwrap().is_none());
+
+    fs::remove_file(output.join("generated")).unwrap();
+    fs::write(external.join("marker"), "").unwrap();
+    fs::write(parent.join("Cargo.toml"), "").unwrap();
+    let target = parent.join("target");
+    fs::create_dir_all(&target).unwrap();
+    symlink(external.join("marker"), target.join(".rustc_info.json")).unwrap();
+    assert!(recognize(&parent, &target).unwrap().is_none());
+    fs::create_dir(external.join("deps")).unwrap();
+    fs::create_dir(external.join(".fingerprint")).unwrap();
+    fs::write(external.join(".cargo-lock"), "").unwrap();
+    symlink(&external, target.join("debug")).unwrap();
+    assert!(recognize(&parent, &target).unwrap().is_none());
+}
