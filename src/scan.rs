@@ -7,6 +7,7 @@ use self::report::Reporter;
 use crate::{
     Result,
     boundary::{EntryKind, EntryMetadata},
+    compression::{self, eligible::Stamp},
     protection::Protection,
     relative_path::RelativePath,
     removal::{self, Decision, Removal},
@@ -25,6 +26,14 @@ pub(crate) struct Plan {
     root: PathBuf,
     worktrees: bool,
     items: Vec<Candidate>,
+    compressions: Vec<CompressionCandidate>,
+    compress_level: Option<u8>,
+}
+
+struct CompressionCandidate {
+    path: RelativePath,
+    stamp: Stamp,
+    level: u8,
 }
 
 /// A candidate's relative location, removal rule, and observed directory identity.
@@ -105,12 +114,56 @@ impl<W: Write> Walker<W> {
                 let bytes = entry.metadata()?.len();
                 if bytes >= self.threshold || review.matches(&name) {
                     let path = dir.join(&name);
+                    if allow_cleanup
+                        && bytes >= self.threshold
+                        && bytes != 0
+                        && let Some(level) = self.plan.compress_level
+                        && self.plan_compression(&path, parent_metadata, level)?
+                    {
+                        continue;
+                    }
                     let relative = path.strip_prefix(&self.plan.root)?;
                     self.reporter.review(relative, bytes)?;
                 }
             }
         }
         Ok(())
+    }
+
+    /// Record a plain large file only if both its names are eligible in every enclosing repository.
+    fn plan_compression(
+        &mut self,
+        path: &Path,
+        parent_metadata: &EntryMetadata,
+        level: u8,
+    ) -> Result<bool> {
+        if compression::reserved(path) || crate::present(&compression::destination(path))? {
+            return Ok(false);
+        }
+        if EntryMetadata::read(path)?.crosses_from(parent_metadata)? {
+            return Ok(false);
+        }
+        let Some(stamp) = Stamp::read(path)? else {
+            return Ok(false);
+        };
+        let parent = path.parent().ok_or("missing compression parent")?;
+        if self.verified.protection(parent, path)?.is_some()
+            || self
+                .verified
+                .protection(parent, &compression::destination(path))?
+                .is_some()
+        {
+            return Ok(false);
+        }
+        let relative = RelativePath::try_from(path.strip_prefix(&self.plan.root)?.to_owned())?;
+        self.reporter
+            .compress(relative.as_path(), stamp.bytes, level)?;
+        self.plan.compressions.push(CompressionCandidate {
+            path: relative,
+            stamp,
+            level,
+        });
+        Ok(true)
     }
 
     /// Print why cleanup is disabled for a directory.
@@ -139,11 +192,21 @@ impl<W: Write> Walker<W> {
 }
 
 /// Print a preview and collect eligible directories. `large_mib` affects file
-/// review only; `worktrees` enables whole-checkout candidates.
+/// review and optional compression eligibility; `worktrees` enables whole-checkout candidates.
 ///
 /// # Errors
 /// Returns an error if the root, traversal, or candidate inspection is invalid.
-pub(crate) fn scan(root: &Path, large_mib: u64, worktrees: bool, json: bool) -> Result<Plan> {
+pub(crate) fn scan(
+    root: &Path,
+    large_mib: u64,
+    worktrees: bool,
+    json: bool,
+    compress_level: Option<u8>,
+) -> Result<Plan> {
+    let compress_level = compress_level.filter(|level| *level != 0);
+    if compress_level.is_some() && !cfg!(any(target_os = "macos", target_os = "linux")) {
+        return Err("large-file compression is unsupported on this platform".into());
+    }
     let stdout = std::io::stdout();
     let root = root.canonicalize()?;
     tree::check_scan_root(&root)?;
@@ -163,6 +226,8 @@ pub(crate) fn scan(root: &Path, large_mib: u64, worktrees: bool, json: bool) -> 
         plan: Plan {
             root: root.clone(),
             items: Vec::new(),
+            compressions: Vec::new(),
+            compress_level,
             worktrees,
         },
         threshold,
@@ -179,6 +244,10 @@ pub(crate) fn scan(root: &Path, large_mib: u64, worktrees: bool, json: bool) -> 
         .iter()
         .map(|item| u128::from(item.removal.bytes))
         .sum();
-    walker.reporter.summary(plan.items.len(), bytes)?;
+    walker.reporter.summary(
+        plan.items.len(),
+        bytes,
+        compress_level.map(|_| plan.compressions.len()),
+    )?;
     Ok(plan)
 }

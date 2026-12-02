@@ -6,6 +6,7 @@
 //! purgo scan ~/projects --large-mib 100
 //! purgo scan ~/projects --json       # Emit the read-only preview as JSON
 //! purgo scan ~/projects --worktrees  # Also consider whole linked checkouts
+//! purgo scan ~/projects --compress-large=7  # Preview large files to replace with .zst archives
 //! purgo clean ~/projects             # Rescan and permanently delete eligible outputs
 //! ```
 //!
@@ -16,6 +17,7 @@
 //! | `WORKTREE` | Eligible linked checkout; removing it keeps its branch. |
 //! | `PROTECTED` | Kept for the first reason shown in brackets. |
 //! | `REVIEW` | Informational only; the entry does not authorize removal. |
+//! | `COMPRESS` | Opt-in archive attempt; keep the original unless the verified archive is smaller. |
 //!
 //! Sizes are logical bytes, not estimates of disk space reclaimed.
 //!
@@ -29,6 +31,7 @@
 //! new reasons to keep an output to [`protection::Protection`].
 //!
 mod boundary;
+mod compression;
 mod protection;
 mod recovery;
 mod relative_path;
@@ -87,25 +90,39 @@ enum Action {
 struct ScanArgs {
     #[arg(default_value = ".")]
     root: PathBuf,
-    /// Minimum size in MiB for large-file review.
+    /// Minimum size in MiB for large-file review and optional compression.
     #[arg(long, default_value_t = 50)]
     large_mib: u64,
     /// Include clean, branch-backed Git linked checkouts under ROOT.
     #[arg(long)]
     worktrees: bool,
+    /// Replace eligible large files with .zst archives (Linux/macOS; 1–10, default 3, 0 disables).
+    #[arg(long, value_name = "LEVEL", num_args = 0..=1, require_equals = true, default_missing_value = "3", value_parser = clap::value_parser!(u8).range(0..=10))]
+    compress_large: Option<u8>,
 }
 
 /// Dispatch the requested action, defaulting to a preview of the current directory.
 fn main() -> Result<()> {
     match Cli::parse().command {
-        Some(Action::Clean(args)) => {
-            scan::scan(&args.root, args.large_mib, args.worktrees, false)?.delete()
-        }
+        Some(Action::Clean(args)) => scan::scan(
+            &args.root,
+            args.large_mib,
+            args.worktrees,
+            false,
+            args.compress_large,
+        )?
+        .delete(),
         Some(Action::Restore { quarantine }) => recovery::restore(&quarantine),
         Some(Action::Scan { args, json }) => {
-            scan::scan(&args.root, args.large_mib, args.worktrees, json)?;
+            scan::scan(
+                &args.root,
+                args.large_mib,
+                args.worktrees,
+                json,
+                args.compress_large,
+            )?;
             Ok(())
         }
-        None => scan::scan(Path::new("."), 50, false, false).map(|_| ()),
+        None => scan::scan(Path::new("."), 50, false, false, None).map(|_| ()),
     }
 }

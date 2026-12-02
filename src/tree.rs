@@ -266,6 +266,25 @@ pub(crate) fn check_scan_root(root: &Path) -> Result<()> {
 pub(crate) fn validate_route(
     root: &Path,
     relative: &RelativePath,
+    blocks_descendants: impl FnMut(&Path) -> Result<bool>,
+) -> Result<PathBuf> {
+    checked_route(root, relative, false, blocks_descendants)
+}
+
+/// Rewalk the route to a regular file, including its final mount-boundary check.
+pub(crate) fn validate_file_route(
+    root: &Path,
+    relative: &RelativePath,
+    blocks_descendants: impl FnMut(&Path) -> Result<bool>,
+) -> Result<PathBuf> {
+    checked_route(root, relative, true, blocks_descendants)
+}
+
+/// Reject changed path components; only the final entry may be a regular file.
+fn checked_route(
+    root: &Path,
+    relative: &RelativePath,
+    file: bool,
     mut blocks_descendants: impl FnMut(&Path) -> Result<bool>,
 ) -> Result<PathBuf> {
     let mut parent = EntryMetadata::read(root)?;
@@ -285,7 +304,12 @@ pub(crate) fn validate_route(
             return Err(format!("candidate path is protected or changed: {child:?}").into());
         }
         let metadata = EntryMetadata::read(&child)?;
-        if !matches!(metadata.kind, EntryKind::Directory) || metadata.crosses_from(&parent)? {
+        let expected_kind = if file && child == path {
+            matches!(metadata.kind, EntryKind::File(_))
+        } else {
+            matches!(metadata.kind, EntryKind::Directory)
+        };
+        if !expected_kind || metadata.crosses_from(&parent)? {
             return Err(format!("candidate path is protected or changed: {child:?}").into());
         }
         if child != path && blocks_descendants(&child)? {

@@ -63,9 +63,16 @@ enum Event<'a> {
         path: PathRecord<'a>,
         bytes: u64,
     },
+    Compress {
+        path: PathRecord<'a>,
+        bytes: u64,
+        level: u8,
+    },
     Summary {
         candidates: usize,
         bytes: u128,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        compression_candidates: Option<usize>,
     },
 }
 
@@ -153,15 +160,44 @@ impl<W: Write> Reporter<W> {
         }
     }
 
-    /// Report final totals and flush the output.
-    pub(super) fn summary(&mut self, candidates: usize, bytes: u128) -> Result<()> {
+    /// Report a file selected for compression.
+    pub(super) fn compress(&mut self, path: &Path, bytes: u64, level: u8) -> Result<()> {
         if self.json {
-            self.json_line(Event::Summary { candidates, bytes })?;
+            self.json_line(Event::Compress {
+                path: path.into(),
+                bytes,
+                level,
+            })
+        } else {
+            writeln!(
+                self.writer,
+                "COMPRESS  {bytes:>12} B  {path:?}  [level {level}]"
+            )?;
+            Ok(())
+        }
+    }
+
+    /// Report final totals and flush the output.
+    pub(super) fn summary(
+        &mut self,
+        candidates: usize,
+        bytes: u128,
+        compression_candidates: Option<usize>,
+    ) -> Result<()> {
+        if self.json {
+            self.json_line(Event::Summary {
+                candidates,
+                bytes,
+                compression_candidates,
+            })?;
         } else {
             writeln!(
                 self.writer,
                 "{candidates} candidates, {bytes} logical bytes"
             )?;
+            if let Some(count) = compression_candidates {
+                writeln!(self.writer, "{count} compression candidates")?;
+            }
         }
         self.writer.flush()?;
         Ok(())
@@ -176,7 +212,7 @@ mod tests {
     fn summary_serializes_full_width_total() {
         let mut output = Vec::new();
         Reporter::new(&mut output, true)
-            .summary(2, u128::from(u64::MAX) + 1)
+            .summary(2, u128::from(u64::MAX) + 1, None)
             .unwrap();
         assert!(
             String::from_utf8(output)

@@ -26,6 +26,21 @@ purgo clean ~/projects
 - **CANDIDATE** is a directory matching a tool-specific rule. In a Git checkout it must also be ignored and contain no indexed files. Outside version control, the tool markers alone are used.
 - **PROTECTED** means a directory and its descendants will not be selected for cleanup. The bracketed reason is the first blocking condition found, for example `[contains tracked files]`, `[not ignored by Git]`, or `[keep marker]`. It is not an exhaustive diagnostic.
 - **REVIEW** is an individual large file (50 MiB by default) or a known report, cache marker, or archive housekeeping file. Review entries are informational; they do not authorize deletion.
+- **COMPRESS** appears only with `--compress-large`. It means purgo can *try* replacing that file with a smaller, verified `.zst` archive.
+
+### Compress large files during cleanup
+
+```sh
+purgo scan  ~/archives --large-mib 100 --compress-large=7
+purgo clean ~/archives --large-mib 100 --compress-large=7
+zstd -d -- ~/archives/example.log.zst  # Recreate example.log; leave the archive in place
+```
+
+Compression is **off by default**. `--compress-large` selects level **3**; `--compress-large=1` through `=10` select Zstandard compression effort, and `=0` turns it off. Higher levels typically take longer and need not produce a smaller result. `--large-mib` defaults to 50. Scanning is read-only and needs no codec. Cleanup requires a trusted `zstd` executable on `PATH` when compression candidates exist. This feature supports Linux and macOS; other platforms reject a nonzero level before cleanup.
+
+Use it for inactive, byte-oriented data. **This changes filenames**: `example.log` becomes `example.log.zst`. Restoration recovers file contents, not original permissions, timestamps, or filesystem layout. Stop writers and preview with the same flags before cleaning. Usual directory deletions still happen first. A keep marker protects its subtree; in Git, both the source and archive names must be ignored and untracked. Links, executables, owner-read-only files, underallocated files detected from block counts, and files with disallowed extended metadata are left alone. Purgo does not overwrite existing archives.
+
+Purgo writes a private temporary file beside the source, decompresses it to compare every byte, and only publishes it if both its length and allocated block count are smaller. Publication and source removal are separate: an interruption can leave **both** files. Purgo leaves such collisions for review on a retry. The reported difference is in *logical bytes*, not guaranteed free space on a filesystem with snapshots or shared extents. See the [design and measurements](docs/compression.md).
 
 ### Machine-readable preview
 
@@ -39,6 +54,8 @@ purgo clean ~/projects
 `candidate` carries `bytes` and a rebuild `hint`; `worktree` carries `bytes` and `branch`; `review` carries `bytes`; `protected` carries a machine-readable `reason`. Paths are relative to the scan root. If a name is not Unicode, `path` contains `unix_bytes` (byte values) or `windows_wide` (UTF-16 code units) instead of `text`. Byte counts are exact JSON integers and may exceed a floating-point reader's precision.
 
 A successful scan, including an empty one, ends with a `summary` counting both artifact and worktree candidates. Check the exit status as well: a traversal error can leave earlier findings on stdout, and a write failure can truncate the last line. Diagnostics go to stderr. `clean` performs its own scan and does not accept a report as input.
+
+With compression enabled, `compress` carries the source `path`, `bytes`, and `level`. The summary adds `compression_candidates` separately; the existing `candidates` and `bytes` fields still describe directory removals.
 
 Language coverage uses the [RedMonk January 2025 top 20](https://redmonk.com/sogrady/2025/06/18/language-rankings-1-25/) as a fixed baseline. Rules look for tool-specific markers, usually both an owning project file and evidence inside an output directory. Generic directories such as `dist`, `release`, and `bin` are not selected by name alone.
 
