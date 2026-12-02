@@ -5,7 +5,7 @@
 //! purgo                              # Preview the current directory
 //! purgo scan ~/projects --large-mib 100
 //! purgo scan ~/projects --json       # Emit the read-only preview as JSON
-//! purgo scan ~/projects --worktrees  # Also consider whole linked checkouts
+//! purgo worktrees ~/projects/app    # Find this project’s registered linked checkouts
 //! purgo scan ~/projects --compress-large=7  # Preview large files to replace with .zst archives
 //! purgo unpack archive.zst           # Restore an archive (Linux, macOS, Windows)
 //! purgo clean ~/projects             # Rescan and permanently delete eligible outputs
@@ -23,7 +23,7 @@
 //! Sizes are logical bytes, not estimates of disk space reclaimed.
 //!
 //! # Keeping local changes
-//! Put `.archive-clean-keep` in a project to protect its subtree, or inside
+//! Put `.purgokeep` in a project to protect its subtree, or inside
 //! an output (e.g. `node_modules`) to keep the whole candidate. Stop writers
 //! before cleaning: revalidation and deletion are not atomic.
 //!
@@ -34,7 +34,6 @@
 mod boundary;
 mod compression;
 mod protection;
-mod recovery;
 mod relative_path;
 mod removal;
 mod rules;
@@ -51,7 +50,6 @@ use std::{
 };
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
-const MANIFEST: &str = "archive-clean-recovery.json";
 
 /// Count a dangling symlink as present; propagate lookup errors other than `NotFound`.
 fn present(path: &Path) -> io::Result<bool> {
@@ -84,10 +82,19 @@ enum Action {
     },
     /// Permanently delete recognized outputs. Use `scan` for a read-only preview.
     Clean(ScanArgs),
-    /// Recover an existing quarantine created by an older version.
-    Restore { quarantine: PathBuf },
     /// Decode a `.zst` archive beside itself without replacing an existing path (Linux/macOS/Windows).
     Unpack { file: PathBuf },
+    /// Preview or conservatively remove clean, stale linked Git worktrees owned by ROOT.
+    Worktrees {
+        #[arg(default_value = ".")]
+        root: PathBuf,
+        /// Remove eligible worktrees; without this option the command is read-only.
+        #[arg(long)]
+        clean: bool,
+        /// Minimum age in days (based on observable checkout and Git activity; default 30).
+        #[arg(long, default_value_t = 30)]
+        older_than_days: u64,
+    },
 }
 
 #[derive(Args)]
@@ -116,8 +123,12 @@ fn main() -> Result<()> {
             args.compress_large,
         )?
         .delete(),
-        Some(Action::Restore { quarantine }) => recovery::restore(&quarantine),
         Some(Action::Unpack { file }) => unpack::unpack(&file),
+        Some(Action::Worktrees {
+            root,
+            clean,
+            older_than_days,
+        }) => worktrees::project_command(&root, clean, older_than_days),
         Some(Action::Scan { args, json }) => {
             scan::scan(
                 &args.root,

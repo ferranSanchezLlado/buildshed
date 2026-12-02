@@ -17,7 +17,7 @@ struct ListedCheckout {
 pub(super) fn inspect(root: &Path, checkout: &Path) -> Result<Option<Candidate>> {
     let root = root.canonicalize()?;
     let checkout = checkout.canonicalize()?;
-    if checkout == root || !checkout.starts_with(&root) || !has_pointer(&checkout)? {
+    if checkout == root || !has_pointer(&checkout)? {
         return Ok(None);
     }
 
@@ -42,6 +42,7 @@ pub(super) fn inspect(root: &Path, checkout: &Path) -> Result<Option<Candidate>>
     Ok(Some(Candidate {
         branch,
         head,
+        identity: super::tree::Identity::from_metadata(&fs::metadata(&checkout)?),
         checkout,
         owner,
         git_dir,
@@ -220,7 +221,7 @@ fn canonical_absolute_path(bytes: &[u8]) -> Option<PathBuf> {
 }
 
 /// Interpret Git path bytes using the platform's native path encoding.
-fn git_path(bytes: &[u8]) -> Option<&Path> {
+pub(super) fn git_path(bytes: &[u8]) -> Option<&Path> {
     #[cfg(unix)]
     {
         use std::{ffi::OsStr, os::unix::ffi::OsStrExt};

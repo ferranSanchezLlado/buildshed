@@ -24,6 +24,145 @@ fn project(root: &Path) {
 }
 
 #[test]
+fn configured_and_environment_cargo_target_dirs_clean_only_the_selected_output() {
+    let temp = tempdir().unwrap();
+    let root = temp.path().join("archive");
+    let project = root.join("nested/app");
+    let outside = temp.path().join("outside");
+    fs::create_dir_all(&project).unwrap();
+    fs::create_dir_all(&root).unwrap();
+    fs::create_dir_all(&outside).unwrap();
+    assert!(
+        Command::new("git")
+            .current_dir(&root)
+            .args(["init", "-q"])
+            .status()
+            .unwrap()
+            .success()
+    );
+    fs::write(
+        project.join("Cargo.toml"),
+        "[package]\nname='fixture'\nversion='0.1.0'\n",
+    )
+    .unwrap();
+    fs::create_dir_all(project.join(".cargo")).unwrap();
+    fs::write(
+        project.join(".cargo/config.toml"),
+        "[build]\ntarget-dir='artifacts'\n",
+    )
+    .unwrap();
+    fs::write(root.join(".gitignore"), "/nested/app/artifacts/\n/nested/app/target/\n/nested/app/env-out/\n/nested/app/relative-out/\n").unwrap();
+
+    let configured = project.join("artifacts");
+    let default = project.join("target");
+    for output in [&configured, &default] {
+        fs::create_dir_all(output).unwrap();
+        fs::write(output.join(".rustc_info.json"), "{}").unwrap();
+    }
+
+    let configured_run = Command::new(env!("CARGO_BIN_EXE_purgo"))
+        .current_dir(&outside)
+        .env_remove("CARGO_TARGET_DIR")
+        .args(["clean", root.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(configured_run.status.success(), "{configured_run:?}");
+    assert!(
+        !configured.exists(),
+        "static config output should be cleaned"
+    );
+    assert!(
+        default.exists(),
+        "configured output suppresses default target"
+    );
+
+    let env_output = project.join("env-out");
+    fs::create_dir_all(&env_output).unwrap();
+    fs::write(env_output.join(".rustc_info.json"), "{}").unwrap();
+    let absolute_run = Command::new(env!("CARGO_BIN_EXE_purgo"))
+        .current_dir(&outside)
+        .env("CARGO_TARGET_DIR", &env_output)
+        .args(["clean", root.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(absolute_run.status.success(), "{absolute_run:?}");
+    assert!(
+        !env_output.exists(),
+        "absolute env path works when cwd is outside project"
+    );
+    assert!(default.exists());
+
+    let relative_output = project.join("relative-out");
+    fs::create_dir_all(&relative_output).unwrap();
+    fs::write(relative_output.join(".rustc_info.json"), "{}").unwrap();
+    let out_of_scope_relative = Command::new(env!("CARGO_BIN_EXE_purgo"))
+        .current_dir(&outside)
+        .env("CARGO_TARGET_DIR", "relative-out")
+        .args(["clean", root.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(
+        out_of_scope_relative.status.success(),
+        "{out_of_scope_relative:?}"
+    );
+    assert!(
+        relative_output.exists(),
+        "relative environment path outside owning project is rejected"
+    );
+    let relative_run = Command::new(env!("CARGO_BIN_EXE_purgo"))
+        .current_dir(&project)
+        .env("CARGO_TARGET_DIR", "relative-out")
+        .args(["clean", root.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(relative_run.status.success(), "{relative_run:?}");
+    assert!(
+        !relative_output.exists(),
+        "relative env path resolves from child cwd"
+    );
+    assert!(
+        default.exists(),
+        "neither config nor default output is bypassed"
+    );
+}
+
+#[test]
+fn composer_vendor_environment_is_resolved_for_each_nearest_project() {
+    let temp = tempdir().unwrap();
+    let root = temp.path().join("archive");
+    let outside = temp.path().join("outside");
+    fs::create_dir_all(&root).unwrap();
+    fs::create_dir_all(&outside).unwrap();
+    for package in ["one", "nested/two"] {
+        let project = root.join(package);
+        fs::create_dir_all(project.join("deps/composer")).unwrap();
+        fs::write(project.join("composer.json"), "{}").unwrap();
+        fs::write(project.join("composer.lock"), "{}").unwrap();
+        fs::write(project.join("deps/composer/installed.json"), "{}").unwrap();
+        fs::create_dir_all(project.join("vendor/composer")).unwrap();
+        fs::write(project.join("vendor/composer/installed.json"), "{}").unwrap();
+    }
+    let output = Command::new(env!("CARGO_BIN_EXE_purgo"))
+        .current_dir(outside)
+        .env("COMPOSER_VENDOR_DIR", "deps")
+        .args(["clean", root.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    for package in ["one", "nested/two"] {
+        let project = root.join(package);
+        assert!(
+            !project.join("deps").exists(),
+            "env path should be project-relative"
+        );
+        assert!(
+            project.join("vendor").exists(),
+            "env override suppresses default vendor"
+        );
+    }
+}
+
+#[test]
 fn current_output_is_protected_but_sibling_output_can_be_cleaned() {
     let temp = tempdir().unwrap();
     let root = temp.path();
@@ -78,7 +217,6 @@ fn nested_project_scan_clean_is_permanent_and_repeatable() {
     assert!(!app.join("target").exists());
     assert!(app.join("release/custom").exists());
     run(&["clean".as_ref(), &root], true);
-    assert!(!tmp.path().join("recovery").exists());
     assert!(!app.join("target").exists());
 }
 
@@ -126,11 +264,7 @@ fn keep_marker_protects_the_whole_candidate_but_not_siblings() {
             fs::write(project.join(file), "content").unwrap();
         }
     }
-    fs::write(
-        root.join("patched/node_modules/lib/.archive-clean-keep"),
-        "",
-    )
-    .unwrap();
+    fs::write(root.join("patched/node_modules/lib/.purgokeep"), "").unwrap();
     let report = run(&["clean".as_ref(), root], true);
     assert!(
         report.contains("[keep marker]") && report.contains("Deleted 1 outputs"),
@@ -145,7 +279,7 @@ fn project_keep_marker_applies_even_when_started_inside_its_subtree() {
     let temp = tempdir().unwrap();
     let root = temp.path();
     project(&root.join("subproject"));
-    fs::write(root.join(".archive-clean-keep"), "").unwrap();
+    fs::write(root.join(".purgokeep"), "").unwrap();
     for start in [root.to_owned(), root.join("subproject")] {
         let report = run(&["clean".as_ref(), &start], true);
         assert!(
@@ -284,26 +418,6 @@ fn symlinked_output_is_not_traversed_or_cleaned() {
 }
 
 #[test]
-fn recovery_manifest_protects_directory_from_scanning_and_cleaning() {
-    let tmp = tempdir().unwrap();
-    let root = tmp.path().join("project");
-    fs::create_dir(&root).unwrap();
-    project(&root);
-    fs::write(
-        root.join("archive-clean-recovery.json"),
-        r#"{"root":"/unused","items":[]}"#,
-    )
-    .unwrap();
-
-    let report = run(&["scan".as_ref(), &root], true);
-    assert!(report.contains("0 candidates"));
-    assert!(root.join("target/release/app").exists());
-
-    run(&["clean".as_ref(), &root], true);
-    assert!(root.join("target/release/app").exists());
-}
-
-#[test]
 fn colocated_jujutsu_workspace_protects_ignored_outputs_and_metadata() {
     let temp = tempdir().unwrap();
     let root = temp.path();
@@ -356,17 +470,4 @@ fn clean_preserves_nested_project_inside_cargo_target() {
     assert!(nested.join("Cargo.toml").exists());
     assert!(nested.join("target/release/app").exists());
     assert!(root.join("target/.rustc_info.json").exists());
-}
-
-#[test]
-fn stale_quarantine_option_is_rejected_before_cleaning() {
-    let tmp = tempdir().unwrap();
-    let root = tmp.path().join("project");
-    project(&root);
-    let output = Command::new(env!("CARGO_BIN_EXE_purgo"))
-        .args(["clean", root.to_str().unwrap(), "--quarantine", "recovery"])
-        .output()
-        .unwrap();
-    assert!(!output.status.success());
-    assert!(root.join("target/release/app").exists());
 }

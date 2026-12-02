@@ -116,7 +116,15 @@ fn rules_accept_signatures_and_reject_near_misses() {
                 fs::create_dir_all(path).unwrap();
             } else {
                 fs::create_dir_all(path.parent().unwrap()).unwrap();
-                fs::write(path, "").unwrap();
+                fs::write(
+                    path,
+                    if marker.ends_with("composer.json") {
+                        "{}"
+                    } else {
+                        ""
+                    },
+                )
+                .unwrap();
             }
         }
         let result = recognize(&rule_parent, &output)

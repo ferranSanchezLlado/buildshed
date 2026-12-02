@@ -70,6 +70,22 @@ impl Plan {
             bytes += u128::from(item.removal.bytes);
             println!("DELETED   {:>12} B  {:?}", item.removal.bytes, item.path);
         }
+        for (index, item) in self.files.iter().enumerate() {
+            self.remove_file(item).map_err(|err| {
+                format!(
+                    "stopped at {:?}: {err}; {} prior candidates deleted",
+                    item.path,
+                    self.items.len() + index
+                )
+            })?;
+            bytes += u128::from(item.bytes);
+            println!(
+                "DELETED   {:>12} B  {:?}  [{}]",
+                item.bytes,
+                item.path,
+                item.hint.label()
+            );
+        }
         let mut compressed = 0usize;
         let mut reduced = 0_u128;
         for item in &self.compressions {
@@ -84,11 +100,37 @@ impl Plan {
         }
         println!(
             "Deleted {} outputs ({bytes} logical bytes).",
-            self.items.len()
+            self.items.len() + self.files.len()
         );
         if self.compress_level.is_some() {
             println!("Compressed {compressed} files ({reduced} logical bytes saved).");
         }
+        Ok(())
+    }
+
+    fn remove_file(&self, item: &super::FileCandidate) -> Result<()> {
+        let path = tree::validate_file_route(&self.root, &item.path, |ancestor| {
+            removal::blocks_descendants(&self.root, ancestor, self.worktrees)
+        })?;
+        let parent = path.parent().ok_or("missing generated file parent")?;
+        if tree::kept_by_ancestor(parent)? {
+            return Err(format!("refusing to remove {path:?}: {}", Protection::KeepMarker).into());
+        }
+        let metadata = path.symlink_metadata()?;
+        if !metadata.file_type().is_file()
+            || Identity::from_metadata(&metadata) != item.identity
+            || metadata.len() != item.bytes
+            || super::build_files::recognize(&path, &self.root) != Some(item.hint)
+        {
+            return Err(format!("generated file candidate changed: {path:?}").into());
+        }
+        if VerifiedWorktrees::default()
+            .protection(parent, &path)?
+            .is_some()
+        {
+            return Err(format!("generated file candidate is protected: {path:?}").into());
+        }
+        std::fs::remove_file(path)?;
         Ok(())
     }
 }
@@ -122,11 +164,218 @@ mod tests {
     }
 
     #[test]
+    fn configured_cargo_target_is_scanned_and_cleaned_but_unmarked_near_miss_survives() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        git(root, &["init", "-q"]);
+        fs::write(root.join(".gitignore"), "artifacts/\n").unwrap();
+        fs::create_dir_all(root.join(".cargo")).unwrap();
+        fs::write(
+            root.join(".cargo/config.toml"),
+            "[build]\ntarget-dir = \"artifacts\"\n",
+        )
+        .unwrap();
+        fs::write(
+            root.join("Cargo.toml"),
+            "[package]\nname='fixture'\nversion='0.1.0'\n",
+        )
+        .unwrap();
+        let output = root.join("artifacts");
+        fs::create_dir_all(&output).unwrap();
+        fs::write(output.join(".rustc_info.json"), "{}").unwrap();
+        let unrelated = root.join("other");
+        fs::create_dir_all(&unrelated).unwrap();
+        fs::write(unrelated.join("keep.txt"), "not output").unwrap();
+
+        let plan = scan::scan(root, 50, false, false, None).unwrap();
+        assert_eq!(plan.items.len(), 1);
+        plan.delete().unwrap();
+        assert!(!output.exists());
+        assert!(unrelated.join("keep.txt").exists());
+    }
+
+    #[test]
+    fn node_tool_cache_is_scanned_and_cleaned_without_removing_neighbor_data() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        git(root, &["init", "-q"]);
+        fs::write(
+            root.join(".gitignore"),
+            "node_modules/.cache/webpack/\nnode_modules/.vite/\n",
+        )
+        .unwrap();
+        fs::write(
+            root.join("package.json"),
+            r#"{"devDependencies":{"webpack":"^5","vite":"^5"}}"#,
+        )
+        .unwrap();
+        let webpack_cache = root.join("node_modules/.cache/webpack");
+        fs::create_dir_all(&webpack_cache).unwrap();
+        fs::write(webpack_cache.join("pack"), "cache").unwrap();
+        let vite_deps = root.join("node_modules/.vite/deps");
+        fs::create_dir_all(&vite_deps).unwrap();
+        fs::write(vite_deps.join("_metadata.json"), "{}").unwrap();
+        fs::write(root.join("node_modules/.vite/neighbor.txt"), "preserve").unwrap();
+
+        let plan = scan::scan(root, 0, false, false, None).unwrap();
+        assert!(
+            plan.items
+                .iter()
+                .any(|item| item.path.as_path() == Path::new("node_modules/.cache/webpack"))
+        );
+        assert!(
+            plan.items
+                .iter()
+                .any(|item| item.path.as_path() == Path::new("node_modules/.vite/deps"))
+        );
+        plan.delete().unwrap();
+        assert!(!webpack_cache.exists());
+        assert!(!vite_deps.exists());
+        assert!(root.join("node_modules/.vite/neighbor.txt").is_file());
+        assert!(root.join("node_modules/.vite/neighbor.txt").is_file());
+        assert!(root.join("node_modules").exists());
+    }
+
+    fn object_fixture(root: &Path) -> std::path::PathBuf {
+        fs::write(root.join("Makefile"), "all:\n").unwrap();
+        fs::write(root.join("unit.c"), "int unit;\n").unwrap();
+        let object = root.join("unit.o");
+        let mut header = [0; 20];
+        header[..7].copy_from_slice(b"\x7fELF\x02\x01\x01");
+        header[16..18].copy_from_slice(&1u16.to_le_bytes()); // ET_REL
+        fs::write(&object, [header.as_slice(), b"payload"].concat()).unwrap();
+        object
+    }
+
+    #[test]
+    fn generated_object_is_deleted_but_arbitrary_object_is_preserved() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let object = object_fixture(root);
+        fs::write(root.join("unrelated.obj"), b"MZnot-object").unwrap();
+        let plan = scan::scan(root, 0, false, false, None).unwrap();
+        assert_eq!(plan.files.len(), 1);
+        plan.delete().unwrap();
+        assert!(!object.exists());
+        assert!(root.join("unrelated.obj").exists());
+    }
+
+    #[test]
+    fn validated_build_files_are_individual_candidates_and_revalidated_on_clean() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        fs::write(root.join("build.ninja"), "rule cc\n").unwrap();
+        fs::write(root.join(".ninja_log"), "# ninja log v7\n").unwrap();
+        let mut deps = b"# ninjadeps\n".to_vec();
+        deps.extend_from_slice(&4_u32.to_le_bytes());
+        deps.extend_from_slice(&[0; 4]);
+        fs::write(root.join(".ninja_deps"), deps).unwrap();
+        fs::write(root.join(".ninja_log.backup"), "# ninja log v7\n").unwrap();
+
+        let plan = scan::scan(root, 0, false, false, None).unwrap();
+        assert_eq!(plan.files.len(), 2);
+        fs::write(root.join(".ninja_log"), "replaced").unwrap();
+        assert!(plan.delete().is_err());
+        assert!(root.join(".ninja_log").exists());
+        assert!(!root.join(".ninja_deps").exists());
+        assert!(root.join(".ninja_log.backup").exists());
+    }
+
+    #[test]
+    fn clean_removes_only_validated_build_cache_files() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        fs::write(root.join("build.ninja"), "rule cc\n").unwrap();
+        fs::write(root.join(".ninja_log"), "# ninja log v7\n").unwrap();
+        let mut deps = b"# ninjadeps\n".to_vec();
+        deps.extend_from_slice(&4_u32.to_le_bytes());
+        deps.extend_from_slice(&[0; 4]);
+        fs::write(root.join(".ninja_deps"), deps).unwrap();
+        fs::write(root.join(".ninja_log.backup"), "keep").unwrap();
+
+        let plan = scan::scan(root, 0, false, false, None).unwrap();
+        assert_eq!(plan.files.len(), 2);
+        plan.delete().unwrap();
+        assert!(!root.join(".ninja_log").exists());
+        assert!(!root.join(".ninja_deps").exists());
+        assert!(root.join("build.ninja").exists());
+        assert!(root.join(".ninja_log.backup").exists());
+    }
+
+    #[test]
+    fn git_ignored_and_untracked_generated_objects_are_candidates() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        git(root, &["init", "-q"]);
+        fs::write(root.join(".gitignore"), "*.o\n").unwrap();
+        let object = object_fixture(root);
+        let plan = scan::scan(root, 0, false, false, None).unwrap();
+        assert_eq!(plan.files.len(), 1);
+        plan.delete().unwrap();
+        assert!(!object.exists());
+    }
+
+    #[test]
+    fn source_or_build_evidence_is_required() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        fs::write(root.join("unit.c"), "int unit;\n").unwrap();
+        fs::write(root.join("unit.o"), b"\x7fELF\x02\x01\x01\x00obj").unwrap();
+        assert!(!crate::scan::files::generated_object(&root.join("unit.o")));
+        fs::write(root.join("Makefile"), "").unwrap();
+        fs::remove_file(root.join("unit.c")).unwrap();
+        assert!(!crate::scan::files::generated_object(&root.join("unit.o")));
+    }
+
+    #[test]
+    fn executable_renamed_to_object_is_not_deleted_and_dotted_stem_matches() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        fs::write(root.join("Makefile"), "").unwrap();
+        fs::write(root.join("program.c"), "").unwrap();
+        let mut header = [0; 20];
+        header[..7].copy_from_slice(b"\x7fELF\x02\x01\x01");
+        header[16..18].copy_from_slice(&2u16.to_le_bytes()); // ET_EXEC
+        let executable = root.join("program.o");
+        fs::write(&executable, header).unwrap();
+        fs::write(root.join("unit.test.cpp"), "").unwrap();
+        let dotted = root.join("unit.test.obj");
+        let coff = coff_header();
+        fs::write(&dotted, coff).unwrap();
+
+        assert!(!crate::scan::files::generated_object(&executable));
+        assert!(crate::scan::files::generated_object(&dotted));
+        let plan = scan::scan(root, 0, false, false, None).unwrap();
+        assert_eq!(plan.files.len(), 1);
+        plan.delete().unwrap();
+        assert!(executable.exists());
+        assert!(!dotted.exists());
+    }
+
+    fn coff_header() -> [u8; 20] {
+        let mut header = [0; 20];
+        header[..2].copy_from_slice(&0x8664u16.to_le_bytes());
+        header[2..4].copy_from_slice(&1u16.to_le_bytes());
+        header
+    }
+
+    #[test]
+    fn object_evidence_is_revalidated_before_unlink() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let object = object_fixture(root);
+        let plan = scan::scan(root, 0, false, false, None).unwrap();
+        fs::remove_file(root.join("unit.c")).unwrap();
+        assert!(plan.delete().is_err());
+        assert!(object.exists());
+    }
+
+    #[test]
     fn marker_created_after_discovery_blocks_removal_even_if_size_is_unchanged() {
         for location in [
-            ".archive-clean-keep",
-            "app/.archive-clean-keep",
-            "app/target/nested/.archive-clean-keep",
+            ".purgokeep",
+            "app/.purgokeep",
+            "app/target/nested/.purgokeep",
         ] {
             let temp = tempfile::tempdir().unwrap();
             let root = temp.path();

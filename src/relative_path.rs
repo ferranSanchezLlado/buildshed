@@ -1,6 +1,5 @@
-//! Root-relative names shared by scan plans and legacy recovery manifests.
+//! Root-relative names in scan plans.
 
-use serde::Deserialize;
 use std::{
     fmt, io,
     path::{Component, Path, PathBuf},
@@ -8,8 +7,6 @@ use std::{
 
 /// A nonempty, normalized path beneath a root. This is a lexical guarantee;
 /// callers must still check symlinks and mount boundaries on the filesystem.
-#[derive(Deserialize)]
-#[serde(try_from = "PathBuf")]
 pub(crate) struct RelativePath(PathBuf);
 
 impl TryFrom<PathBuf> for RelativePath {
@@ -56,7 +53,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn validation_is_identical_for_scanned_and_deserialized_paths() {
+    fn rejects_non_normal_paths() {
         for path in [
             "",
             ".",
@@ -66,7 +63,6 @@ mod tests {
             "/absolute",
         ] {
             assert!(RelativePath::try_from(PathBuf::from(path)).is_err());
-            assert!(serde_json::from_value::<RelativePath>(serde_json::json!(path)).is_err());
         }
         let path = Path::new("project").join("build");
         assert_eq!(

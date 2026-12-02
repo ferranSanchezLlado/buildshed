@@ -1,6 +1,8 @@
 //! Read-only discovery and candidate planning. Only [`Plan::delete`] applies a plan.
 
+mod build_files;
 mod clean;
+mod files;
 mod report;
 
 use self::report::Reporter;
@@ -27,6 +29,7 @@ pub(crate) struct Plan {
     worktrees: bool,
     items: Vec<Candidate>,
     compressions: Vec<CompressionCandidate>,
+    files: Vec<FileCandidate>,
     compress_level: Option<u8>,
 }
 
@@ -34,6 +37,12 @@ struct CompressionCandidate {
     path: RelativePath,
     stamp: Stamp,
     level: u8,
+}
+struct FileCandidate {
+    path: RelativePath,
+    bytes: u64,
+    identity: Identity,
+    hint: build_files::Hint,
 }
 
 /// A candidate's relative location, removal rule, and observed directory identity.
@@ -112,6 +121,29 @@ impl<W: Write> Walker<W> {
                 self.walk(&path, &metadata, allow_child_cleanup)?;
             } else if ty.is_file() {
                 let bytes = entry.metadata()?.len();
+                let path = dir.join(&name);
+                if allow_cleanup
+                    && build_files::possible_name(&path)
+                    && !EntryMetadata::read(&path)?.crosses_from(parent_metadata)?
+                    && let Some(hint) = build_files::recognize(&path, &self.plan.root)
+                    && self.verified.protection(dir, &path)?.is_none()
+                {
+                    let relative =
+                        RelativePath::try_from(path.strip_prefix(&self.plan.root)?.to_owned())?;
+                    let identity = Identity::from_metadata(&entry.metadata()?);
+                    self.reporter.candidate(
+                        relative.as_path(),
+                        bytes,
+                        removal::Description::Artifact(hint.label()),
+                    )?;
+                    self.plan.files.push(FileCandidate {
+                        path: relative,
+                        bytes,
+                        identity,
+                        hint,
+                    });
+                    continue;
+                }
                 if bytes >= self.threshold || review.matches(&name) {
                     let path = dir.join(&name);
                     if allow_cleanup
@@ -233,6 +265,7 @@ pub(crate) fn scan(
             root: root.clone(),
             items: Vec::new(),
             compressions: Vec::new(),
+            files: Vec::new(),
             compress_level,
             worktrees,
         },
@@ -249,9 +282,14 @@ pub(crate) fn scan(
         .items
         .iter()
         .map(|item| u128::from(item.removal.bytes))
-        .sum();
+        .sum::<u128>()
+        + plan
+            .files
+            .iter()
+            .map(|item| u128::from(item.bytes))
+            .sum::<u128>();
     walker.reporter.summary(
-        plan.items.len(),
+        plan.items.len() + plan.files.len(),
         bytes,
         compress_level.map(|_| plan.compressions.len()),
     )?;

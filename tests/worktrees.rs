@@ -64,7 +64,7 @@ fn keep_marker_in_a_clean_branch_prevents_worktree_removal() {
     repo(&main);
     linked(&main, &checkout, "topic");
     fs::create_dir(checkout.join("config")).unwrap();
-    fs::write(checkout.join("config/.archive-clean-keep"), "").unwrap();
+    fs::write(checkout.join("config/.purgokeep"), "").unwrap();
     git(&checkout, &["add", "config"]);
     git(&checkout, &["commit", "-m", "keep this checkout"]);
     let (ok, report) = run(root, "clean", true);

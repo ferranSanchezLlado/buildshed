@@ -1,21 +1,21 @@
-# Large-file compression: decision and evidence
+# Historical large-file compression: evidence
 
-**Historical evaluation:** this page describes the original external-CLI implementation against purgo `78c2e2a`, macOS arm64, APFS, Zstandard 1.5.7. For the embedded implementation and cross-platform comparison see the [portable compression report](../reports/Portable%20compression%20for%20purgo.md).
+> **Scope:** Historical external-CLI evaluation: purgo `78c2e2a`, macOS arm64/APFS, Zstandard 1.5.7. For the embedded implementation and platform checks, see the [portable compression report](../reports/Portable%20compression%20for%20purgo.md).
 
-## Alternatives
+## Options
 
-| Option | Useful property | Decision |
-|---|---|---|
-| Filesystem-native compression | Keeps paths and applications working. | [NTFS `compact`](https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/compact) doesn't offer ten comparable strengths. [Btrfs](https://btrfs.readthedocs.io/en/latest/Compression.html) and [OpenZFS](https://openzfs.github.io/openzfs-docs/Basic%20Concepts/Data%20Storage/Compression.html) have different scope and rewrite semantics. Do not silently change a directory, dataset, or volume policy. |
-| gzip archive | Standard tools, lossless streams. | gzip's [documented strengths](https://www.gnu.org/software/gzip/manual/gzip.html) stop at 9. Mapping ten settings onto it would obscure what the parameter does. |
-| Zstandard stream | A standardized [format](https://www.rfc-editor.org/rfc/rfc8878), independent decoder, and actual [encoder levels 1–10](https://github.com/facebook/zstd/blob/dev/programs/zstd.1.md). | Use a separate `.zst`, never disguise it under the original filename. `0` is purgo's explicit **off**, not zstd's default-level convention. The CLI avoids a bundled native codec; the tradeoff is requiring `zstd` for opt-in cleanup. |
-| Sidecar without removing source | Easiest recovery. | Does not reduce occupied space. Keep both if a final check fails after publication. An existing sidecar is never evidence that a source can be removed. |
+| Option | Notes |
+|---|---|
+| Native filesystem | Keeps paths working, but policies differ: [NTFS](https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/compact), [Btrfs](https://btrfs.readthedocs.io/en/latest/Compression.html), [OpenZFS](https://openzfs.github.io/openzfs-docs/Basic%20Concepts/Data%20Storage/Compression.html). Don't silently change them. |
+| gzip | Broad tools, lossless stream; [levels stop at 9](https://www.gnu.org/software/gzip/manual/gzip.html), so it doesn't map ten settings transparently. |
+| Zstandard stream | Standard [format](https://www.rfc-editor.org/rfc/rfc8878); [levels 1–10](https://github.com/facebook/zstd/blob/dev/programs/zstd.1.md). Use `.zst`; purgo `0` means **off**. Historical CLI required installed `zstd`. |
+| Sidecar | Retains source but does not save space. Keep both after failed verification; sidecar alone is not deletion evidence. |
 
 ## Safety and limits
 
-The archive carries the data stream only. Eligibility checks exclude multiple links, executables, special permission bits, non-owner or owner-read-only files, and visible extended attributes. On Darwin, explicitly check extended ACLs and file flags. The one allowed attribute, OS-managed `com.apple.provenance`, must match on the archive; purgo never writes or strips it. On Linux, reject listed xattrs, including POSIX ACL xattrs. There is no claim to support arbitrary network filesystem metadata. Windows streams, reparse points, and security descriptors need a separately validated policy before enabling compression there.
+Archive stores data only. Exclude multiply-linked, executable, special-permission/read-only files and visible xattrs. Darwin checks ACLs/flags; `com.apple.provenance` must match and is untouched. Linux rejects listed xattrs, including POSIX ACLs. Network metadata unsupported; Windows needs validated policy.
 
-The transaction rechecks the route, source stamp and Git/marker protection before work, before no-clobber publication, and before source removal. The source descriptor must match the scanned file. Sync the verified archive and parent directory before unlinking, then sync the parent again. This is crash-conscious, not an atomic two-name replacement or protection against hostile concurrent writers. Available space must accommodate the temporary archive; write or verification errors leave the source in place.
+Recheck route, source stamp, Git/markers before work, no-clobber publication, and source removal; descriptor must match scanned file. Sync archive and parent before unlink, sync parent again. Not atomic two-name replacement or protection from hostile writers. Temporary space required; errors leave source intact.
 
 ## Demo and release evaluation
 

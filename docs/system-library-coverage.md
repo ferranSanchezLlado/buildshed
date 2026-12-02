@@ -1,6 +1,6 @@
-# System and scripting libraries
+# System and scripting library snapshot
 
-First ten results in the linked source order on 2026-12-01. NuGet covers .NET rather than exclusively C#; Gallery and CRAN count downloads, not users. The Go and shell lists use stars within a self-tagged topic, not a census of all libraries. R counts are for the RStudio CRAN mirror for 2026-10-31 through 2026-11-29.
+First ten in source order, 2026-12-01. Downloads are not users; Go/shell are topic-tagged samples, not library censuses. R window: RStudio CRAN mirror, 2026-10-31–11-29.
 
 | Rank | [NuGet: total downloads](https://www.nuget.org/packages?sortby=totalDownloads-desc) | [Go: library topic, stars](https://api.github.com/search/repositories?q=language%3AGo%20topic%3Alibrary%20fork%3Afalse%20archived%3Afalse&sort=stars&order=desc&per_page=10) | [R: monthly downloads](https://cranlogs.r-pkg.org/top/last-month/10) | [Shell: bash-library topic, stars](https://github.com/topics/bash-library?o=desc&s=stars) | [PowerShell Gallery: downloads](https://www.powershellgallery.com/packages?SortBy=Downloads&SortOrder=Desc) |
 |---:|---|---|---|---|---|

@@ -1,6 +1,6 @@
 # Rust library coverage
 
-## Snapshot
+## Snapshot · ranks are time-sensitive
 
 Source: [crates.io API](https://crates.io/api/v1/crates?page=1&per_page=100&sort=downloads),
 queried 2026-12-01 with `page=1`, `per_page=100`, `sort=downloads`. This is the
@@ -8,11 +8,9 @@ API's all-time download ranking (not the recent-downloads ranking). The 100
 distinct names are grouped by broad purpose below, so group order is not rank
 order. Rankings and download counters change over time.
 
-## Ranked crates and artifact dispositions
+## Top 100 crates · no crate-name deletion rules
 
-These are library crates, not artifact names. A crate's presence in a manifest,
-lockfile, source tree, or cache is not itself grounds for deletion. All 100
-therefore share the same conservative disposition: treat Cargo's `target/` as
+Crate names are evidence, not artifact names. Manifest, lockfile, source, or cache presence never justifies deleting a crate. Cargo `target/` is
 an automatically removable build-output candidate only when the project has
 `Cargo.toml` and the target has Cargo-specific `.rustc_info.json` or
 profile-level `.fingerprint/`, `deps/`, and regular `.cargo-lock` evidence.

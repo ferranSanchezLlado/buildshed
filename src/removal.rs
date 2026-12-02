@@ -59,7 +59,7 @@ pub(crate) fn inspect(
     let Some(parent) = path.parent() else {
         return Ok(Decision::Unrecognized);
     };
-    let Some(rule) = rules::recognize(parent, path)? else {
+    let Some(rule) = rules::recognize_in_scope(parent, path, root)? else {
         return Ok(Decision::Unrecognized);
     };
     if contains_working_directory(path)? {
@@ -79,7 +79,7 @@ pub(crate) fn blocks_descendants(
     include_worktrees: bool,
 ) -> Result<bool> {
     if let Some(parent) = path.parent()
-        && rules::recognize(parent, path)?.is_some()
+        && rules::recognize_in_scope(parent, path, root)?.is_some()
     {
         return Ok(true);
     }
@@ -110,9 +110,9 @@ impl Action {
 
 impl Removal {
     /// Confirm the artifact rule, current VCS protection, and measured size are unchanged.
-    fn artifact_unchanged(&self, path: &Path, rule: &rules::Match) -> Result<bool> {
+    fn artifact_unchanged(&self, root: &Path, path: &Path, rule: &rules::Match) -> Result<bool> {
         let parent = path.parent().ok_or("missing output parent")?;
-        if rules::recognize(parent, path)?.as_ref() != Some(rule) {
+        if rules::recognize_in_scope(parent, path, root)?.as_ref() != Some(rule) {
             return Ok(false);
         }
         // Remeasure while Git checks the current index and ignore rules.
@@ -153,7 +153,9 @@ impl Removal {
     pub(crate) fn apply(&self, root: &Path, path: &Path) -> Result<()> {
         match &self.action {
             Action::Artifact(rule) => {
-                if contains_working_directory(path)? || !self.artifact_unchanged(path, rule)? {
+                if contains_working_directory(path)?
+                    || !self.artifact_unchanged(root, path, rule)?
+                {
                     return Err(
                         format!("candidate changed or is no longer eligible: {path:?}").into(),
                     );

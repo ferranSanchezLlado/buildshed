@@ -214,7 +214,7 @@ fn keep_marker_protects_files_from_compression() {
     let root = tmp.path();
     let payload = root.join("payload");
     seeded(&payload);
-    fs::write(root.join(".archive-clean-keep"), "").unwrap();
+    fs::write(root.join(".purgokeep"), "").unwrap();
     ok(run(&[
         "clean",
         root.to_str().unwrap(),

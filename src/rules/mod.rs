@@ -9,6 +9,7 @@ use std::{ffi::OsStr, path::Path};
 mod autoconf;
 mod bundler;
 mod cargo;
+mod catalog;
 mod cmake;
 mod composer;
 mod dart;
@@ -16,8 +17,10 @@ mod dotnet;
 mod go;
 mod jvm;
 mod node;
+mod package_store;
 mod powershell;
 mod python;
+mod python_cache;
 mod r;
 pub(crate) mod review;
 mod swift;
@@ -86,15 +89,14 @@ impl Rule {
 }
 
 const RULES: &[Rule] = &[
-    Rule::new(cargo::recognize, cargo::MANIFESTS),
     Rule::new(jvm::recognize, jvm::MANIFESTS),
     Rule::new(cmake::recognize, cmake::MANIFESTS),
+    Rule::new(catalog::recognize, catalog::MANIFESTS),
     Rule::new(dotnet::recognize, dotnet::MANIFESTS),
     Rule::new(swift::recognize, swift::MANIFESTS),
     Rule::new(autoconf::recognize, autoconf::MANIFESTS),
     Rule::new(node::recognize, node::MANIFESTS),
     Rule::new(python::recognize, python::MANIFESTS),
-    Rule::new(composer::recognize, composer::MANIFESTS),
     Rule::new(go::recognize, go::MANIFESTS),
     Rule::new(bundler::recognize, bundler::MANIFESTS),
     Rule::new(dart::recognize, dart::MANIFESTS),
@@ -102,7 +104,12 @@ const RULES: &[Rule] = &[
 ];
 
 /// Returns the first tool-specific match for an output path, if any.
-pub(crate) fn recognize(parent: &Path, output: &Path) -> crate::Result<Option<Match>> {
+/// Recognize using only project/config ancestry at or below the active scan root.
+pub(crate) fn recognize_in_scope(
+    parent: &Path,
+    output: &Path,
+    scope: &Path,
+) -> crate::Result<Option<Match>> {
     let Some(name) = output.file_name() else {
         return Ok(None);
     };
@@ -112,6 +119,26 @@ pub(crate) fn recognize(parent: &Path, output: &Path) -> crate::Result<Option<Ma
         output,
         name: &name,
     };
+    if cargo::has_output_markers(output) {
+        return cargo::recognize_scoped(parent, output, scope);
+    }
+    if composer::has_output_markers(output) {
+        return Ok(composer::recognize_scoped(parent, output, scope));
+    }
+    if name == ".phpunit.cache"
+        && let Some(found) = composer::recognize(&context)?
+    {
+        return Ok(Some(found));
+    }
+    if let Some(found) = node::recognize_scoped(parent, output, scope) {
+        return Ok(Some(found));
+    }
+    if let Some(found) = package_store::recognize_scoped(parent, output, scope) {
+        return Ok(Some(found));
+    }
+    if let Some(found) = python_cache::recognize(&context, scope)? {
+        return Ok(Some(found));
+    }
     for rule in RULES {
         if let Some(found) = (rule.recognize)(&context)? {
             return Ok(Some(found));
@@ -120,12 +147,20 @@ pub(crate) fn recognize(parent: &Path, output: &Path) -> crate::Result<Option<Ma
     Ok(None)
 }
 
+#[cfg(test)]
+pub(crate) fn recognize(parent: &Path, output: &Path) -> crate::Result<Option<Match>> {
+    recognize_in_scope(parent, output, parent)
+}
+
 /// Reports whether a filename is a recognized project manifest.
 pub(crate) fn is_project_manifest(name: &OsStr) -> bool {
     RULES
         .iter()
         .any(|rule| rule.manifests.iter().any(|manifest| name == *manifest))
+        || name == "Cargo.toml"
+        || name == "composer.json"
         || dotnet_project(name)
+        || matches!(name, n if n == "Makefile" || n == "GNUmakefile")
 }
 
 /// Tests whether a filename has a known .NET project-file suffix.
@@ -149,6 +184,11 @@ fn evidence(dir: &Path, name: &str) -> Option<std::fs::FileType> {
         kind = Some(ty);
     }
     kind
+}
+
+/// Check a project-relative source path one component at a time without following links.
+pub(crate) fn regular_relative(dir: &Path, path: &Path) -> bool {
+    path.to_str().is_some_and(|name| file(dir, name))
 }
 
 /// Returns true when `name` resolves to a regular file beneath `dir`.

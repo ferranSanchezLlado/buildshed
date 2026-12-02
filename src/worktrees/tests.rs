@@ -168,7 +168,7 @@ fn preserves_private_config_and_sparse_setup() {
     );
     run(
         &checkout,
-        &["config", "--worktree", "archive-clean.keep", "true"],
+        &["config", "--worktree", "purgo.keep", "true"],
         None,
     );
     assert!(remove(root.path(), &checkout, &candidate).is_err());

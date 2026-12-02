@@ -35,7 +35,7 @@ fn cargo_output(root: &Path) {
 }
 
 #[test]
-fn protects_bare_repositories_and_recovery_data() {
+fn protects_bare_repositories() {
     let tmp = tempdir().unwrap();
     let root = tmp.path();
     cargo_output(root);
@@ -48,12 +48,6 @@ fn protects_bare_repositories_and_recovery_data() {
             .status
             .success()
     );
-
-    let recovery = root.join("recovery");
-    let slot = recovery.join("0");
-    cargo_output(&slot);
-    fs::write(recovery.join("archive-clean-recovery.json"), "{}").unwrap();
-    assert!(!scan(&slot).output().unwrap().status.success());
 }
 
 #[test]

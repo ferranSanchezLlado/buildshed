@@ -2,7 +2,7 @@
 
 use crate::protection::Protection;
 use crate::{
-    MANIFEST, Result,
+    Result,
     boundary::{EntryKind, EntryMetadata},
     present,
     relative_path::RelativePath,
@@ -19,7 +19,7 @@ use std::{
 };
 
 /// Marker name that protects a directory and its descendants from cleanup.
-pub(crate) const KEEP_MARKER: &str = ".archive-clean-keep";
+pub(crate) const KEEP_MARKER: &str = ".purgokeep";
 
 /// Reports whether `path` or any ancestor contains the keep marker.
 pub(crate) fn kept_by_ancestor(path: &Path) -> io::Result<bool> {
@@ -69,16 +69,13 @@ pub(crate) fn contains_working_directory(dir: &Path) -> io::Result<bool> {
     Ok(cwd.starts_with(dir.canonicalize()?))
 }
 
-/// Reports whether `dir` contains recovery data or Git administrative data.
+/// Reports whether `dir` contains Git administrative data.
 pub(crate) fn administrative_dir(dir: &Path) -> io::Result<bool> {
     Ok(administrative_reason(dir)?.is_some())
 }
 
-/// Returns the protection reason for recognized recovery or Git metadata.
+/// Returns the protection reason for recognized Git metadata.
 fn administrative_reason(dir: &Path) -> io::Result<Option<Protection>> {
-    if present(&dir.join(MANIFEST))? {
-        return Ok(Some(Protection::RecoveryManifest));
-    }
     if present(&dir.join("HEAD"))?
         && present(&dir.join("objects"))?
         && (present(&dir.join("refs"))? || present(&dir.join("reftable"))?)
@@ -115,6 +112,16 @@ pub(crate) fn tree_size(dir: &Path, kind: TreeKind) -> io::Result<Measurement> {
         return Ok(Protected(Protection::NotDirectory));
     }
     directory_size(dir, &metadata, kind, true)
+}
+
+/// Check the checkout root itself against its containing directory's device.
+pub(crate) fn check_root_boundary(dir: &Path) -> io::Result<bool> {
+    let Some(parent) = dir.parent() else {
+        return Ok(false);
+    };
+    let parent = EntryMetadata::read(parent)?;
+    let root = EntryMetadata::read(dir)?;
+    Ok(matches!(root.kind, EntryKind::Directory) && !root.crosses_from(&parent)?)
 }
 
 /// Measures a directory's entries, optionally splitting work into batches.
@@ -197,6 +204,18 @@ fn add_bytes(a: u64, b: u64) -> io::Result<u64> {
         .ok_or_else(|| io::Error::other("output size exceeds u64"))
 }
 
+/// CMake writes its own Makefiles into the build tree. They do not mark a nested source project.
+fn generated_makefile(path: &Path) -> bool {
+    use std::io::Read;
+    if path.file_name().is_none_or(|name| name != "Makefile") {
+        return false;
+    }
+    let mut header = [0; b"# CMAKE generated file: DO NOT EDIT!".len()];
+    crate::compression::open_source(path).is_ok_and(|mut file| {
+        file.read_exact(&mut header).is_ok() && &header == b"# CMAKE generated file: DO NOT EDIT!"
+    })
+}
+
 /// Measures entries and stops at the first protected or invalid entry.
 fn entry_sizes<E: std::borrow::Borrow<fs::DirEntry>>(
     entries: impl IntoIterator<Item = io::Result<E>>,
@@ -221,7 +240,10 @@ fn entry_sizes<E: std::borrow::Borrow<fs::DirEntry>>(
         if !worktree_pointer && metadata_name(&name) {
             return Ok(Protected(Protection::VersionControlMetadata));
         }
-        if kind == TreeKind::BuildOutput && rules::is_project_manifest(&name) {
+        if kind == TreeKind::BuildOutput
+            && rules::is_project_manifest(&name)
+            && !generated_makefile(&entry.path())
+        {
             return Ok(Protected(Protection::ProjectManifest));
         }
         let path = entry.path();
@@ -247,16 +269,15 @@ fn entry_sizes<E: std::borrow::Borrow<fs::DirEntry>>(
     Ok(Bytes(size))
 }
 
-/// Rejects scan roots located inside repository metadata or recovery data.
+/// Rejects scan roots located inside repository metadata.
 pub(crate) fn check_scan_root(root: &Path) -> Result<()> {
     for ancestor in root.ancestors() {
         if ancestor.file_name().is_some_and(metadata_name)
             || (ancestor != root && administrative_dir(ancestor)?)
         {
-            return Err(format!(
-                "refusing to scan inside repository metadata or recovery data: {ancestor:?}"
-            )
-            .into());
+            return Err(
+                format!("refusing to scan inside repository metadata: {ancestor:?}").into(),
+            );
         }
     }
     Ok(())
@@ -354,12 +375,12 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let nested = temp.path().join("nested");
         fs::create_dir(&nested).unwrap();
-        fs::write(nested.join(".ARCHIVE-CLEAN-KEEP"), [1]).unwrap();
+        fs::write(nested.join(".PURGOKEEP"), [1]).unwrap();
         assert_eq!(
             tree_size(temp.path(), TreeKind::Contents).unwrap(),
             Bytes(1)
         );
-        fs::remove_file(nested.join(".ARCHIVE-CLEAN-KEEP")).unwrap();
+        fs::remove_file(nested.join(".PURGOKEEP")).unwrap();
         fs::create_dir(nested.join(KEEP_MARKER)).unwrap();
         for kind in [
             TreeKind::Contents,
