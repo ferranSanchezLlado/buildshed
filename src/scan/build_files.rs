@@ -37,7 +37,7 @@ pub(super) fn possible_name(path: &Path) -> bool {
 pub(super) fn recognize(path: &Path, scope: &Path) -> Option<Hint> {
     let parent = path.parent()?;
     let name = path.file_name()?.to_str()?;
-    if super::files::generated_object(path) {
+    if super::files::generated_object(path, scope) {
         return Some(Hint::CompilerObject);
     }
     if !regular(path) {

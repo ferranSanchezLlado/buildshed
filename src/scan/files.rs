@@ -3,13 +3,14 @@
 use std::{fs, io::Read, path::Path};
 
 const HEADER_BYTES: usize = 56;
+const SOURCE_EXTENSIONS: &[&str] = &["c", "cc", "cpp", "cxx", "m", "mm"];
 const BIGOBJ_CLASS_ID: [u8; 16] = [
     0xc7, 0xa1, 0xba, 0xd1, 0xee, 0xba, 0xa9, 0x4b, 0xaf, 0x20, 0xfa, 0xf6, 0x6a, 0xa4, 0xdc, 0xb8,
 ];
 
 /// True for a regular relocatable object whose same-stem source and build
 /// description make the generated-file interpretation credible.
-pub(super) fn generated_object(path: &Path) -> bool {
+pub(super) fn generated_object(path: &Path, scope: &Path) -> bool {
     let Some(ext) = path.extension().and_then(|s| s.to_str()) else {
         return false;
     };
@@ -39,26 +40,76 @@ pub(super) fn generated_object(path: &Path) -> bool {
     let Some(parent) = path.parent() else {
         return false;
     };
-    let source = ["c", "cc", "cpp", "cxx", "m", "mm"]
-        .iter()
-        .any(|extension| {
-            let candidate = path.with_extension(extension);
-            fs::symlink_metadata(&candidate).is_ok_and(|metadata| metadata.file_type().is_file())
-        });
-    let build = [
-        "Makefile",
-        "makefile",
-        "GNUmakefile",
-        "CMakeLists.txt",
-        "meson.build",
-        "SConstruct",
-        "build.ninja",
-    ]
-    .iter()
-    .any(|name| {
-        fs::symlink_metadata(parent.join(name)).is_ok_and(|metadata| metadata.file_type().is_file())
+    let source = SOURCE_EXTENSIONS.iter().any(|extension| {
+        let candidate = path.with_extension(extension);
+        fs::symlink_metadata(&candidate).is_ok_and(|metadata| metadata.file_type().is_file())
     });
-    source && build
+    if source
+        && [
+            "Makefile",
+            "makefile",
+            "GNUmakefile",
+            "CMakeLists.txt",
+            "meson.build",
+            "SConstruct",
+            "build.ninja",
+        ]
+        .iter()
+        .any(|name| {
+            fs::symlink_metadata(parent.join(name))
+                .is_ok_and(|metadata| metadata.file_type().is_file())
+        })
+    {
+        return true;
+    }
+    // Out-of-source Make rules commonly say `obj/unit.o: src/unit.c`. Accept a
+    // literal target and source prerequisite; do not expand recipes or variables.
+    for owner in parent.ancestors().take_while(|dir| dir.starts_with(scope)) {
+        let Some(makefile) = ["GNUmakefile", "makefile", "Makefile"]
+            .iter()
+            .map(|name| owner.join(name))
+            .find(|file| file.symlink_metadata().is_ok())
+        else {
+            continue;
+        };
+        return literal_make_rule(&makefile, owner, path);
+    }
+    false
+}
+
+fn literal_make_rule(makefile: &Path, owner: &Path, output: &Path) -> bool {
+    let Some(bytes) = crate::rules::read_regular(makefile, 128 * 1024) else {
+        return false;
+    };
+    let Ok(text) = std::str::from_utf8(&bytes) else {
+        return false;
+    };
+    let Ok(relative) = output.strip_prefix(owner) else {
+        return false;
+    };
+    text.lines()
+        .filter(|line| !line.starts_with(char::is_whitespace))
+        .any(|line| {
+            let Some((target, prerequisites)) = line
+                .split(['#', ';'])
+                .next()
+                .and_then(|line| line.split_once(':'))
+            else {
+                return false;
+            };
+            Path::new(target.trim_end()) == relative
+                && prerequisites.split_whitespace().any(|word| {
+                    let path = Path::new(word);
+                    path.components()
+                        .all(|c| matches!(c, std::path::Component::Normal(_)))
+                        && path.file_stem() == output.file_stem()
+                        && path
+                            .extension()
+                            .and_then(|s| s.to_str())
+                            .is_some_and(|ext| SOURCE_EXTENSIONS.contains(&ext))
+                        && crate::rules::regular_relative(owner, path)
+                })
+        })
 }
 
 fn valid_relocatable_header(bytes: &[u8]) -> bool {

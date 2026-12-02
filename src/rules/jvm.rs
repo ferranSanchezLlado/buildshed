@@ -1,5 +1,6 @@
 //! Recognizes build output from Maven, sbt, and Gradle projects.
 use super::{Context, directory, file};
+use std::path::{Component, Path, PathBuf};
 
 /// Common JVM project build-file markers.
 pub(super) const MANIFESTS: &[&str] = &["pom.xml", "build.gradle", "build.gradle.kts", "build.sbt"];
@@ -7,9 +8,6 @@ pub(super) const MANIFESTS: &[&str] = &["pom.xml", "build.gradle", "build.gradle
 /// Matches JVM build directories with tool-specific generated markers.
 pub(super) fn recognize(ctx: &Context<'_>) -> crate::Result<Option<super::Match>> {
     let hint = match ctx.name {
-        "target" if file(ctx.parent, "pom.xml") && directory(ctx.output, "maven-status") => {
-            Some("use the project's Maven wrapper or mvn package")
-        }
         "target" if file(ctx.parent, "build.sbt") && directory(ctx.output, "streams") => {
             Some("sbt compile")
         }
@@ -30,6 +28,63 @@ pub(super) fn recognize(ctx: &Context<'_>) -> crate::Result<Option<super::Match>
         _ => None,
     };
     Ok(hint.map(super::Match::build))
+}
+
+/// Find the nearest Maven project in scope and recognize its configured output.
+pub(super) fn recognize_scoped(parent: &Path, output: &Path, scope: &Path) -> Option<super::Match> {
+    if !output.starts_with(scope) || !directory(output, "maven-status") {
+        return None;
+    }
+    let project = parent
+        .ancestors()
+        .take_while(|p| p.starts_with(scope))
+        .find(|p| file(p, "pom.xml"))?;
+    let expected = project.join(maven_build_directory(project)?);
+    (expected == output)
+        .then(|| super::Match::build("use the project's Maven wrapper or mvn package"))
+}
+
+fn maven_build_directory(project: &Path) -> Option<PathBuf> {
+    let path = project.join("pom.xml");
+    let xml = super::read_regular(&path, 128 * 1024)?;
+    let doc = roxmltree::Document::parse(std::str::from_utf8(&xml).ok()?).ok()?;
+    let root = doc.root_element();
+    if root.tag_name().name() != "project"
+        || !matches!(
+            root.tag_name().namespace(),
+            None | Some("http://maven.apache.org/POM/4.0.0")
+        )
+    {
+        return None;
+    }
+    let mut node = root;
+    for tag in ["build", "directory"] {
+        let mut matches = node.children().filter(|n| {
+            n.is_element()
+                && n.tag_name().namespace() == root.tag_name().namespace()
+                && n.tag_name().name() == tag
+        });
+        let Some(found) = matches.next() else {
+            return Some("target".into());
+        };
+        if matches.next().is_some() {
+            return None;
+        }
+        node = found;
+    }
+    if node.children().count() != 1 {
+        return None;
+    }
+    let raw = node.text()?.trim();
+    let path = Path::new(raw);
+    if raw.is_empty()
+        || raw.contains('$')
+        || path.is_absolute()
+        || !path.components().all(|c| matches!(c, Component::Normal(_)))
+    {
+        return None;
+    }
+    Some(path.to_path_buf())
 }
 
 #[cfg(test)]

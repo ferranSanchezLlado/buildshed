@@ -1,5 +1,5 @@
 //! Filename hints for manual review. These predicates never authorize removal.
-use super::{cargo, composer, dotnet, dotnet_project, node, powershell, python};
+use super::{cargo, composer, dotnet, microsoft_project, node, powershell, python};
 use std::{ffi::OsStr, path::Path};
 
 /// Filename filters selected for a directory based on its project context.
@@ -38,7 +38,7 @@ pub(crate) fn for_directory<'a>(
     if has(&["package.json", "tsconfig.json"]) {
         filters.push(node::review_file);
     }
-    if dir.ends_with("TestResults") || names.clone().any(dotnet_project) {
+    if dir.ends_with("TestResults") || names.clone().any(microsoft_project) {
         filters.push(dotnet::review_file);
     }
     if has(&[

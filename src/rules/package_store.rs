@@ -1,5 +1,5 @@
 //! npm's project-owned cacache content blobs.
-use super::Match;
+use super::{Match, read_regular};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use sha2::{Digest, Sha512};
 use std::{
@@ -42,7 +42,11 @@ pub(super) fn recognize_scoped(parent: &Path, output: &Path, scope: &Path) -> Op
         if name.len() != 124 || !hex(name) {
             return None;
         }
-        let digest = format!("{first}{second}{name}");
+        let filename_hash = format!("{first}{second}{name}");
+        let mut digest = [0; 64];
+        for (byte, offset) in digest.iter_mut().zip((0..128).step_by(2)) {
+            *byte = u8::from_str_radix(&filename_hash[offset..offset + 2], 16).ok()?;
+        }
         if !expected.contains(&digest) || !verify_blob(&entry.path(), &digest) {
             return None;
         }
@@ -55,10 +59,24 @@ fn project_for_cache(cacache: &Path, scope: &Path) -> Option<PathBuf> {
     if cacache.file_name()? != "_cacache" {
         return None;
     }
-    let project = cacache.parent()?.parent()?;
-    if !project.starts_with(scope) {
+    let cache_dir = cacache.parent()?;
+    // Even an explicit setting must not turn a user's normal shared cache into a project cache.
+    let shared = match cache_dir.file_name()?.to_str()? {
+        ".npm" => std::env::var_os("HOME"),
+        "npm-cache" => std::env::var_os("LOCALAPPDATA"),
+        _ => None,
+    };
+    if shared
+        .and_then(|dir| PathBuf::from(dir).canonicalize().ok())
+        .as_deref()
+        == cache_dir.parent()
+    {
         return None;
     }
+    let project = cache_dir
+        .ancestors()
+        .take_while(|p| p.starts_with(scope))
+        .find(|p| super::any(p, &["package.json", "package-lock.json"]))?;
     let env_cache =
         std::env::var_os("npm_config_cache").or_else(|| std::env::var_os("NPM_CONFIG_CACHE"));
     if let Some(value) = env_cache {
@@ -99,7 +117,7 @@ fn project_for_cache(cacache: &Path, scope: &Path) -> Option<PathBuf> {
         .then_some(project.to_owned())
 }
 
-fn lock_hashes(project: &Path) -> Option<HashSet<String>> {
+fn lock_hashes(project: &Path) -> Option<HashSet<[u8; 64]>> {
     let bytes = read_regular(&project.join("package-lock.json"), LOCK_LIMIT)?;
     let value: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
     let mut hashes = HashSet::new();
@@ -116,9 +134,9 @@ fn lock_hashes(project: &Path) -> Option<HashSet<String>> {
             for token in integrity.split_whitespace() {
                 if let Some(encoded) = token.strip_prefix("sha512-")
                     && let Ok(digest) = STANDARD.decode(encoded)
-                    && digest.len() == 64
+                    && let Ok(digest) = <[u8; 64]>::try_from(digest)
                 {
-                    hashes.insert(digest.iter().map(|b| format!("{b:02x}")).collect());
+                    hashes.insert(digest);
                 }
             }
         }
@@ -136,72 +154,19 @@ fn public_registry_url(url: &str) -> bool {
         })
 }
 
-fn verify_blob(path: &Path, expected: &str) -> bool {
-    let Ok(meta) = path.symlink_metadata() else {
+fn verify_blob(path: &Path, expected: &[u8; 64]) -> bool {
+    let Ok(file) = crate::compression::open_source(path) else {
         return false;
     };
-    if !meta.is_file() || meta.len() > BLOB_LIMIT {
-        return false;
-    }
-    #[cfg(unix)]
-    let mut file = {
-        use std::os::unix::fs::OpenOptionsExt;
-        match fs::OpenOptions::new()
-            .read(true)
-            .custom_flags(libc::O_NOFOLLOW)
-            .open(path)
-        {
-            Ok(file) => file,
-            Err(_) => return false,
-        }
-    };
-    #[cfg(not(unix))]
-    let mut file = match fs::File::open(path) {
-        Ok(file) => file,
-        Err(_) => return false,
-    };
-    let Ok(actual) = file.metadata() else {
+    let Ok(meta) = file.metadata() else {
         return false;
     };
-    if !actual.is_file() || actual.len() != meta.len() || actual.len() > BLOB_LIMIT {
+    if meta.len() > BLOB_LIMIT {
         return false;
     }
     let mut hasher = Sha512::new();
-    let mut limited = (&mut file).take(BLOB_LIMIT + 1);
-    if std::io::copy(&mut limited, &mut hasher).is_err() {
-        return false;
-    }
-    let digest = hasher.finalize();
-    digest
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect::<String>()
-        == expected
-}
-
-fn read_regular(path: &Path, limit: u64) -> Option<Vec<u8>> {
-    let meta = path.symlink_metadata().ok()?;
-    if !meta.is_file() || meta.len() > limit {
-        return None;
-    }
-    #[cfg(unix)]
-    let file = {
-        use std::os::unix::fs::OpenOptionsExt;
-        fs::OpenOptions::new()
-            .read(true)
-            .custom_flags(libc::O_NOFOLLOW)
-            .open(path)
-            .ok()?
-    };
-    #[cfg(not(unix))]
-    let file = fs::File::open(path).ok()?;
-    let actual = file.metadata().ok()?;
-    if !actual.is_file() || actual.len() != meta.len() || actual.len() > limit {
-        return None;
-    }
-    let mut bytes = Vec::with_capacity(actual.len() as usize);
-    file.take(limit + 1).read_to_end(&mut bytes).ok()?;
-    (bytes.len() as u64 <= limit).then_some(bytes)
+    std::io::copy(&mut file.take(BLOB_LIMIT + 1), &mut hasher).ok() == Some(meta.len())
+        && hasher.finalize().as_slice() == expected
 }
 
 fn hex(s: &str) -> bool {
@@ -264,5 +229,24 @@ mod tests {
         )
         .unwrap();
         assert!(recognize_scoped(first, shard, root).is_none());
+    }
+
+    #[test]
+    fn nested_configured_cache_does_not_infer_authority_above_scope() {
+        let tmp = tempdir().unwrap();
+        let project = tmp.path();
+        let blob = setup(
+            project,
+            b"example",
+            "cache=.build/npm/cache",
+            "https://registry.npmjs.org/p/-/p.tgz",
+        );
+        let nested = project.join(".build/npm");
+        fs::create_dir_all(&nested).unwrap();
+        fs::rename(project.join("cache"), nested.join("cache")).unwrap();
+        let moved = nested.join(blob.strip_prefix(project).unwrap());
+        let shard = moved.parent().unwrap();
+        assert!(recognize_scoped(shard.parent().unwrap(), shard, project).is_some());
+        assert!(recognize_scoped(shard.parent().unwrap(), shard, &nested).is_none());
     }
 }

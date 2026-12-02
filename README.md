@@ -17,7 +17,7 @@ Install from this checkout with `cargo install --locked --path .` (Rust and a C 
 | C / C++ | Make, CMake and Meson build evidence; relocatable `.o` / `.obj` files paired with their source |
 | Rust, PHP | Cargo targets and Composer installs, including supported manifest and environment overrides |
 | JavaScript, Python | npm, pnpm, Yarn and isolated Bun installs, bundler and test caches, and verified project-local package downloads |
-| JVM, .NET and more | Maven, Gradle and sbt outputs, .NET restore assets, SwiftPM builds, Dune output and other [build caches](docs/build-caches.md) |
+| Other build tools | Maven, Gradle, sbt, .NET, SwiftPM, Bazel, Zig, Mix, rebar3 and more: [outputs and evidence by tool](docs/build-caches.md) |
 
 **`CANDIDATE`** means eligible for deletion; **`PROTECTED`** tells you why something stays. **`REVIEW`** is informational. In Git, build outputs must be ignored and untracked. An empty **`.purgokeep`** protects its directory and everything below it. A marker inside a candidate keeps the whole candidate.
 

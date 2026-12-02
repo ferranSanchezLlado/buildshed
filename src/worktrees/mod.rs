@@ -194,7 +194,7 @@ fn project_record(
         Err(reason) => println!("KEEP {:?} ({reason})", shown),
         Ok(candidate) => {
             println!(
-                "WORKTREE {:?} (branch {}; newest observed checkout/index/HEAD/reflog/branch-ref mtime >= {days} days)",
+                "WORKTREE {:?} (branch {}; activity at least {days} days ago)",
                 path, candidate.branch
             );
             if clean {

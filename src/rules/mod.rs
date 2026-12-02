@@ -15,12 +15,15 @@ mod composer;
 mod dart;
 mod dotnet;
 mod go;
+mod ide;
 mod jvm;
+mod native_extra;
 mod node;
 mod package_store;
 mod powershell;
 mod python;
 mod python_cache;
+mod python_tools;
 mod r;
 pub(crate) mod review;
 mod swift;
@@ -91,7 +94,6 @@ impl Rule {
 const RULES: &[Rule] = &[
     Rule::new(jvm::recognize, jvm::MANIFESTS),
     Rule::new(cmake::recognize, cmake::MANIFESTS),
-    Rule::new(catalog::recognize, catalog::MANIFESTS),
     Rule::new(dotnet::recognize, dotnet::MANIFESTS),
     Rule::new(swift::recognize, swift::MANIFESTS),
     Rule::new(autoconf::recognize, autoconf::MANIFESTS),
@@ -136,7 +138,25 @@ pub(crate) fn recognize_in_scope(
     if let Some(found) = package_store::recognize_scoped(parent, output, scope) {
         return Ok(Some(found));
     }
+    if let Some(found) = cmake::configured(&context, scope) {
+        return Ok(Some(found));
+    }
+    if let Some(found) = native_extra::recognize(&context, scope)? {
+        return Ok(Some(found));
+    }
+    if let Some(found) = ide::recognize(&context, scope)? {
+        return Ok(Some(found));
+    }
+    if let Some(found) = catalog::recognize_scoped(&context, scope)? {
+        return Ok(Some(found));
+    }
     if let Some(found) = python_cache::recognize(&context, scope)? {
+        return Ok(Some(found));
+    }
+    if let Some(found) = jvm::recognize_scoped(parent, output, scope) {
+        return Ok(Some(found));
+    }
+    if let Some(found) = python_tools::recognize(&context, scope) {
         return Ok(Some(found));
     }
     for rule in RULES {
@@ -157,16 +177,24 @@ pub(crate) fn is_project_manifest(name: &OsStr) -> bool {
     RULES
         .iter()
         .any(|rule| rule.manifests.iter().any(|manifest| name == *manifest))
+        || catalog::MANIFESTS.iter().any(|marker| name == *marker)
+        || native_extra::MANIFESTS.iter().any(|marker| name == *marker)
         || name == "Cargo.toml"
         || name == "composer.json"
-        || dotnet_project(name)
-        || matches!(name, n if n == "Makefile" || n == "GNUmakefile")
+        || microsoft_project(name)
+        || name == "project.pbxproj"
+        || name == "contents.xcworkspacedata"
+        || matches!(name, n if n == "Makefile" || n == "makefile" || n == "GNUmakefile")
 }
 
 /// Tests whether a filename has a known .NET project-file suffix.
-fn dotnet_project(name: &OsStr) -> bool {
+fn microsoft_project(name: &OsStr) -> bool {
     let bytes = name.as_encoded_bytes();
-    bytes.ends_with(b".csproj") || bytes.ends_with(b".fsproj") || bytes.ends_with(b".vbproj")
+    [b".csproj".as_slice(), b".fsproj", b".vbproj", b".vcxproj"]
+        .iter()
+        .any(|ext| {
+            bytes.len() >= ext.len() && bytes[bytes.len() - ext.len()..].eq_ignore_ascii_case(ext)
+        })
 }
 
 // The scanner already reached `dir` without following links. Inspect only
@@ -194,6 +222,19 @@ pub(crate) fn regular_relative(dir: &Path, path: &Path) -> bool {
 /// Returns true when `name` resolves to a regular file beneath `dir`.
 fn file(dir: &Path, name: &str) -> bool {
     evidence(dir, name).is_some_and(|kind| kind.is_file())
+}
+
+/// Read a bounded regular metadata file, including the case where it grows after open.
+pub(crate) fn read_regular(path: &Path, limit: u64) -> Option<Vec<u8>> {
+    use std::io::Read;
+    let file = crate::compression::open_source(path).ok()?;
+    let length = file.metadata().ok()?.len();
+    if length > limit {
+        return None;
+    }
+    let mut bytes = Vec::with_capacity(length as usize);
+    file.take(limit + 1).read_to_end(&mut bytes).ok()?;
+    (bytes.len() as u64 == length).then_some(bytes)
 }
 
 /// Returns true when `name` resolves to a directory beneath `dir`.

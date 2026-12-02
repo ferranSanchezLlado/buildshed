@@ -316,15 +316,48 @@ mod tests {
     }
 
     #[test]
+    fn out_of_source_object_requires_a_literal_scoped_make_rule() {
+        let tmp = tempfile::tempdir().unwrap();
+        let project = tmp.path();
+        let objects = project.join("obj");
+        fs::create_dir(&objects).unwrap();
+        fs::create_dir(project.join("src")).unwrap();
+        let object = objects.join("unit.obj");
+        fs::write(&object, coff_header()).unwrap();
+        fs::write(project.join("src/unit.cpp"), "").unwrap();
+        let makefile = project.join("Makefile");
+        fs::write(
+            &makefile,
+            "# obj/unit.obj: src/unit.cpp\nobj/unit.obj: $(SOURCE)\n",
+        )
+        .unwrap();
+        assert!(!crate::scan::files::generated_object(&object, project));
+        fs::write(&makefile, "obj/unit.obj: src/unit.cpp\n").unwrap();
+        assert!(!crate::scan::files::generated_object(&object, &objects));
+        scan::scan(project, 0, false, false, None)
+            .unwrap()
+            .delete()
+            .unwrap();
+        assert!(!object.exists());
+        assert!(project.join("src/unit.cpp").is_file());
+    }
+
+    #[test]
     fn source_or_build_evidence_is_required() {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path();
         fs::write(root.join("unit.c"), "int unit;\n").unwrap();
         fs::write(root.join("unit.o"), b"\x7fELF\x02\x01\x01\x00obj").unwrap();
-        assert!(!crate::scan::files::generated_object(&root.join("unit.o")));
+        assert!(!crate::scan::files::generated_object(
+            &root.join("unit.o"),
+            root
+        ));
         fs::write(root.join("Makefile"), "").unwrap();
         fs::remove_file(root.join("unit.c")).unwrap();
-        assert!(!crate::scan::files::generated_object(&root.join("unit.o")));
+        assert!(!crate::scan::files::generated_object(
+            &root.join("unit.o"),
+            root
+        ));
     }
 
     #[test]
@@ -343,8 +376,8 @@ mod tests {
         let coff = coff_header();
         fs::write(&dotted, coff).unwrap();
 
-        assert!(!crate::scan::files::generated_object(&executable));
-        assert!(crate::scan::files::generated_object(&dotted));
+        assert!(!crate::scan::files::generated_object(&executable, root));
+        assert!(crate::scan::files::generated_object(&dotted, root));
         let plan = scan::scan(root, 0, false, false, None).unwrap();
         assert_eq!(plan.files.len(), 1);
         plan.delete().unwrap();

@@ -120,6 +120,8 @@ fn rules_accept_signatures_and_reject_near_misses() {
                     path,
                     if marker.ends_with("composer.json") {
                         "{}"
+                    } else if marker.ends_with("pom.xml") {
+                        "<project><modelVersion>4.0.0</modelVersion></project>"
                     } else {
                         ""
                     },
