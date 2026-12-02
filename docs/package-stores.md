@@ -1,16 +1,17 @@
 # npm package cache
 
-The npm cacache stores registry tarballs as individual files at
-`content-v2/sha512/<2>/<2>/<remaining-124-hex>`. npm's index records references
-to those blobs. Deleting a blob while retaining its index entry is a normal
-cacache miss; npm can fetch the tarball again. The index itself must not be
-removed or edited.
+Purgo cleans an npm download cache only when `.npmrc` or `npm_config_cache` points to a project-local directory. It leaves the global cache and the project’s cache index alone.
 
-Automatic cleanup is intentionally limited to an explicitly project-local
-`.npmrc` or explicit `npm_config_cache` cache and package-lock entries with SHA-512 integrity and the public
-`registry.npmjs.org` URL. A candidate is one complete `aa/bb` content shard;
-every contained blob must have a lockfile digest as its basename and hash to
-that digest. The file is streamed with a 512 MiB cap. Global `~/.npm` caches
-and default/shared cache settings are never considered. Cache index
-records are intentionally untouched: cacache treats a referenced-but-missing
-blob as a miss, so npm refetches it.
+The unit of cleanup is one `content-v2/sha512/aa/bb/` directory. Every blob in it must be a regular file, match its SHA-512 filename, and have a matching `package-lock.json` integrity entry for a public npm registry tarball. Verification streams at most 512 MiB per blob. A single unrecognized neighbor keeps the whole directory.
+
+### Real cleanup run
+
+A disposable `react-scripts@5.0.1` install with npm 11.19.1 produced these results on macOS, with package lifecycle scripts disabled:
+
+| What the audit counted | Before | Removed by `purgo clean` |
+|---|---:|---:|
+| Distinct packages with cached tarballs | 1,094 | 1,075 had at least one tarball removed |
+| Distinct cached tarballs referenced by the lockfile | 1,212 | 1,190 |
+| npm cache index files | 2,348 | 0; all were byte-for-byte unchanged |
+
+The audit moved `node_modules` outside the scan root so these numbers measure only cached downloads. It also checked that `package.json` and `package-lock.json` survived unchanged. To repeat with current registry data, build with `cargo build --release --locked` and run `python3 scripts/npm-cache-corpus.py target/release/purgo`. Transitive versions and totals can change.
