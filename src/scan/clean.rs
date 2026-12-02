@@ -59,9 +59,6 @@ impl Plan {
     /// Stops at the first failed check or deletion. Earlier deletions stand;
     /// a failed directory removal may itself be partial.
     pub(crate) fn delete(self) -> Result<()> {
-        if !self.compressions.is_empty() {
-            compression::preflight()?;
-        }
         let mut bytes = 0_u128;
         for (index, item) in self.items.iter().enumerate() {
             self.apply(item).map_err(|err| {
@@ -201,13 +198,6 @@ mod tests {
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     #[test]
     fn marker_added_after_compression_discovery_preserves_source() {
-        if std::process::Command::new("zstd")
-            .arg("--version")
-            .output()
-            .is_err()
-        {
-            return;
-        }
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path();
         let source = root.join("large.bin");

@@ -1,6 +1,6 @@
 # Large-file compression: decision and evidence
 
-Evaluated against purgo `78c2e2a`, macOS arm64, APFS, Zstandard 1.5.7 (2026-12-02).
+**Historical evaluation:** this page describes the original external-CLI implementation against purgo `78c2e2a`, macOS arm64, APFS, Zstandard 1.5.7. For the embedded implementation and cross-platform comparison see the [portable compression report](../reports/Portable%20compression%20for%20purgo.md).
 
 ## Alternatives
 

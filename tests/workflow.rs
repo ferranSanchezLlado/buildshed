@@ -65,7 +65,14 @@ fn nested_project_scan_clean_is_permanent_and_repeatable() {
         &["scan".as_ref(), &root, "--large-mib".as_ref(), "0".as_ref()],
         true,
     );
-    assert!(report.contains("1 candidates") && report.contains("release/custom"));
+    let custom_report_path = Path::new("nested")
+        .join("app")
+        .join("release")
+        .join("custom");
+    assert!(
+        report.contains("1 candidates") && report.contains(&format!("{custom_report_path:?}")),
+        "{report}"
+    );
     assert!(app.join("target/release/app").exists());
     run(&["clean".as_ref(), &root], true);
     assert!(!app.join("target").exists());

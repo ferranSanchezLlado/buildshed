@@ -204,7 +204,13 @@ pub(crate) fn scan(
     compress_level: Option<u8>,
 ) -> Result<Plan> {
     let compress_level = compress_level.filter(|level| *level != 0);
-    if compress_level.is_some() && !cfg!(any(target_os = "macos", target_os = "linux")) {
+    if compress_level.is_some()
+        && !cfg!(any(
+            target_os = "macos",
+            target_os = "linux",
+            target_os = "windows"
+        ))
+    {
         return Err("large-file compression is unsupported on this platform".into());
     }
     let stdout = std::io::stdout();

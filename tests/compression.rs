@@ -1,6 +1,6 @@
 //! CLI coverage for optional large-file compression.
 
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 use serde_json::Value;
 use std::{fs, path::Path, process::Command};
 use tempfile::tempdir;
@@ -22,7 +22,7 @@ fn seeded(path: &Path) -> Vec<u8> {
     bytes
 }
 
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 fn incompressible(path: &Path) {
     let mut state = 0x9e37_79b9_u32;
     let bytes = (0..256 * 1024)
@@ -45,36 +45,6 @@ fn ok(output: std::process::Output) -> String {
     String::from_utf8(output.stdout).unwrap()
 }
 
-#[cfg(any(target_os = "linux", target_os = "macos"))]
-fn codec_available() -> bool {
-    Command::new("zstd")
-        .arg("--version")
-        .output()
-        .is_ok_and(|o| o.status.success())
-}
-
-#[test]
-#[cfg(any(target_os = "linux", target_os = "macos"))]
-fn missing_codec_fails_before_deleting_build_outputs() {
-    let tmp = tempdir().unwrap();
-    let root = tmp.path();
-    seeded(&root.join("payload"));
-    fs::create_dir(root.join("target")).unwrap();
-    fs::write(root.join("Cargo.toml"), "").unwrap();
-    fs::write(root.join("target/.rustc_info.json"), "{}").unwrap();
-    let output = Command::new(env!("CARGO_BIN_EXE_purgo"))
-        .arg("clean")
-        .arg(root)
-        .args(["--large-mib", "0", "--compress-large"])
-        .env("PATH", root.join("no-programs"))
-        .output()
-        .unwrap();
-    assert!(!output.status.success());
-    assert!(String::from_utf8_lossy(&output.stderr).contains("zstd"));
-    assert!(root.join("target/.rustc_info.json").is_file());
-    assert!(root.join("payload").is_file());
-}
-
 #[test]
 fn compression_levels_and_large_threshold_are_validated() {
     let tmp = tempdir().unwrap();
@@ -85,7 +55,7 @@ fn compression_levels_and_large_threshold_are_validated() {
             .status
             .success()
     );
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     for level in 1..=10 {
         assert!(
             run(&[
@@ -99,10 +69,8 @@ fn compression_levels_and_large_threshold_are_validated() {
         );
     }
     let bare_flag = run(&["scan", root.to_str().unwrap(), "--compress-large"]);
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     assert!(bare_flag.status.success());
-    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
-    assert!(!bare_flag.status.success());
     let threshold = run(&[
         "scan",
         root.to_str().unwrap(),
@@ -110,10 +78,8 @@ fn compression_levels_and_large_threshold_are_validated() {
         "1",
         "--compress-large=3",
     ]);
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     assert!(threshold.status.success());
-    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
-    assert!(!threshold.status.success());
     for level in ["-1", "11"] {
         assert!(
             !run(&[
@@ -127,32 +93,8 @@ fn compression_levels_and_large_threshold_are_validated() {
     }
 }
 
-#[cfg(not(any(target_os = "linux", target_os = "macos")))]
 #[test]
-fn nonzero_compression_levels_are_explicitly_unsupported_off_linux_and_macos() {
-    let tmp = tempdir().unwrap();
-    let root = tmp.path();
-    seeded(&root.join("payload"));
-    for level in 1..=10 {
-        let output = run(&[
-            "scan",
-            root.to_str().unwrap(),
-            &format!("--compress-large={level}"),
-        ]);
-        assert!(
-            !output.status.success(),
-            "level {level} unexpectedly worked"
-        );
-        assert!(
-            String::from_utf8_lossy(&output.stderr).contains("unsupported"),
-            "level {level}: {}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-    }
-}
-
-#[test]
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 fn json_records_compression_candidates_and_summary_count() {
     let tmp = tempdir().unwrap();
     let root = tmp.path();
@@ -178,36 +120,46 @@ fn json_records_compression_candidates_and_summary_count() {
 }
 
 #[test]
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 fn clean_compresses_only_verified_smaller_files_and_keeps_neighbors_safe() {
-    if !codec_available() {
-        eprintln!("skipping zstd round-trip assertions: zstd unavailable");
-        return;
-    }
     let tmp = tempdir().unwrap();
     let root = tmp.path();
     let source = root.join("payload");
     let original = seeded(&source);
-    let report = ok(run(&[
-        "clean",
-        root.to_str().unwrap(),
-        "--large-mib",
-        "0",
-        "--compress-large=3",
-    ]));
+    let output = Command::new(env!("CARGO_BIN_EXE_purgo"))
+        .args([
+            "clean",
+            root.to_str().unwrap(),
+            "--large-mib",
+            "0",
+            "--compress-large=3",
+        ])
+        .env("PATH", "")
+        .output()
+        .unwrap();
+    let report = ok(output);
     let compressed = root.join("payload.zst");
     assert!(report.contains("Compressed 1"));
     assert!(!source.exists());
     assert_eq!(compressed.parent(), source.parent());
     assert!(fs::metadata(&compressed).unwrap().len() < original.len() as u64);
 
-    let decoded = Command::new("zstd")
-        .args(["-d", "-q", "-c"])
+    assert_eq!(
+        &fs::read(&compressed).unwrap()[..4],
+        &[0x28, 0xb5, 0x2f, 0xfd]
+    );
+    assert_eq!(
+        zstd::stream::decode_all(fs::File::open(&compressed).unwrap()).unwrap(),
+        original
+    );
+    ok(Command::new(env!("CARGO_BIN_EXE_purgo"))
+        .arg("unpack")
         .arg(&compressed)
+        .env("PATH", "")
         .output()
-        .unwrap();
-    assert!(decoded.status.success());
-    assert_eq!(decoded.stdout, original);
+        .unwrap());
+    assert_eq!(fs::read(&source).unwrap(), original);
+    assert!(compressed.is_file());
 }
 
 #[test]
@@ -231,12 +183,8 @@ fn clean_without_flag_and_level_zero_do_not_change_files() {
 }
 
 #[test]
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 fn incompressible_files_and_existing_outputs_are_preserved() {
-    if !codec_available() {
-        eprintln!("skipping incompressible compression assertion: zstd unavailable");
-        return;
-    }
     let tmp = tempdir().unwrap();
     let root = tmp.path();
     let noise = root.join("noise");
@@ -260,7 +208,7 @@ fn incompressible_files_and_existing_outputs_are_preserved() {
 }
 
 #[test]
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 fn keep_marker_protects_files_from_compression() {
     let tmp = tempdir().unwrap();
     let root = tmp.path();
@@ -322,4 +270,52 @@ fn compression_does_not_follow_symlinks_or_compress_hardlinked_or_tracked_files(
     assert!(linked.is_symlink() && outside.exists());
     assert!(hard.exists() && root.join("hard-alias").exists());
     assert!(tracked.exists());
+}
+
+#[cfg(target_os = "windows")]
+#[test]
+fn windows_compression_preserves_streams_hard_links_and_readonly_files() {
+    let tmp = tempdir().unwrap();
+    let root = tmp.path();
+    let stream_owner = root.join("stream-owner");
+    seeded(&stream_owner);
+    let stream = std::path::PathBuf::from(format!("{}:metadata", stream_owner.display()));
+    if fs::write(&stream, b"preserve this alternate stream").is_err() {
+        // Some filesystems (notably non-NTFS temp volumes) do not support ADS.
+        // The source must still be retained when stream metadata cannot be queried.
+        ok(run(&[
+            "clean",
+            root.to_str().unwrap(),
+            "--large-mib",
+            "0",
+            "--compress-large=3",
+        ]));
+        assert!(stream_owner.exists());
+        return;
+    }
+
+    let hard = root.join("hard-linked");
+    seeded(&hard);
+    fs::hard_link(&hard, root.join("hard-link-alias")).unwrap();
+    let readonly = root.join("readonly");
+    seeded(&readonly);
+    let mut permissions = fs::metadata(&readonly).unwrap().permissions();
+    permissions.set_readonly(true);
+    fs::set_permissions(&readonly, permissions).unwrap();
+    let eligible = root.join("eligible-ordinary");
+    seeded(&eligible);
+
+    ok(run(&[
+        "clean",
+        root.to_str().unwrap(),
+        "--large-mib",
+        "0",
+        "--compress-large=3",
+    ]));
+    assert!(stream_owner.exists());
+    assert_eq!(fs::read(stream).unwrap(), b"preserve this alternate stream");
+    assert!(hard.exists() && root.join("hard-link-alias").exists());
+    assert!(readonly.exists());
+    assert!(!eligible.exists());
+    assert!(root.join("eligible-ordinary.zst").exists());
 }

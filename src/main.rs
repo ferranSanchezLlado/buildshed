@@ -7,6 +7,7 @@
 //! purgo scan ~/projects --json       # Emit the read-only preview as JSON
 //! purgo scan ~/projects --worktrees  # Also consider whole linked checkouts
 //! purgo scan ~/projects --compress-large=7  # Preview large files to replace with .zst archives
+//! purgo unpack archive.zst           # Restore an archive (Linux, macOS, Windows)
 //! purgo clean ~/projects             # Rescan and permanently delete eligible outputs
 //! ```
 //!
@@ -39,6 +40,7 @@ mod removal;
 mod rules;
 mod scan;
 mod tree;
+mod unpack;
 mod vcs;
 mod worktrees;
 
@@ -84,6 +86,8 @@ enum Action {
     Clean(ScanArgs),
     /// Recover an existing quarantine created by an older version.
     Restore { quarantine: PathBuf },
+    /// Decode a `.zst` archive beside itself without replacing an existing path (Linux/macOS/Windows).
+    Unpack { file: PathBuf },
 }
 
 #[derive(Args)]
@@ -96,7 +100,7 @@ struct ScanArgs {
     /// Include clean, branch-backed Git linked checkouts under ROOT.
     #[arg(long)]
     worktrees: bool,
-    /// Replace eligible large files with .zst archives (Linux/macOS; 1–10, default 3, 0 disables).
+    /// Replace eligible large files with .zst archives (Linux/macOS/Windows; 1–10, default 3, 0 disables).
     #[arg(long, value_name = "LEVEL", num_args = 0..=1, require_equals = true, default_missing_value = "3", value_parser = clap::value_parser!(u8).range(0..=10))]
     compress_large: Option<u8>,
 }
@@ -113,6 +117,7 @@ fn main() -> Result<()> {
         )?
         .delete(),
         Some(Action::Restore { quarantine }) => recovery::restore(&quarantine),
+        Some(Action::Unpack { file }) => unpack::unpack(&file),
         Some(Action::Scan { args, json }) => {
             scan::scan(
                 &args.root,

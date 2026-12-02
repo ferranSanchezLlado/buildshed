@@ -6,9 +6,8 @@
 //! permission bits, sparse files, and multiply-linked files. macOS
 //! `com.apple.provenance` is allowed only when the caller verifies it on the
 //! archive with [`provenance_matches`]. ACLs other than macOS extended ACLs
-//! (or ACLs represented as xattrs) are not inspected. Non-Unix implementation
-//! and platform support policy belong to the caller; this file has no Windows
-//! implementation.
+//! (or ACLs represented as xattrs) are not inspected. Windows checks use the
+//! opened source handle and conservatively reject metadata that cannot round-trip.
 
 #[cfg(unix)]
 use std::fs;
@@ -17,10 +16,19 @@ use std::{io, path::Path};
 /// Identity, length, and nanosecond change times captured at discovery.
 #[derive(Debug, PartialEq)]
 pub(crate) struct Stamp {
+    #[cfg(unix)]
     identity: (u64, u64),
+    #[cfg(windows)]
+    pub(super) identity: (u64, [u8; 16]),
     pub(crate) bytes: u64,
+    #[cfg(unix)]
     modified: (i64, i64),
+    #[cfg(windows)]
+    pub(super) modified: i64,
+    #[cfg(unix)]
     changed: (i64, i64),
+    #[cfg(windows)]
+    pub(super) changed: i64,
 }
 
 impl Stamp {
@@ -64,7 +72,14 @@ impl Stamp {
         }
     }
 
-    #[cfg(not(unix))]
+    #[cfg(windows)]
+    pub(crate) fn read(path: &Path) -> io::Result<Option<Self>> {
+        // Filesystem/API/sharing failures make only this file ineligible; during
+        // revalidation, None differs from the original stamp and prevents removal.
+        Ok(super::windows::read_stamp(path).unwrap_or(None))
+    }
+
+    #[cfg(not(any(unix, windows)))]
     pub(crate) fn read(_: &Path) -> io::Result<Option<Self>> {
         Ok(None)
     }
@@ -294,5 +309,41 @@ mod tests {
             return Err(std::io::Error::last_os_error());
         }
         Ok(())
+    }
+}
+
+#[cfg(all(test, windows))]
+mod windows_tests {
+    use super::Stamp;
+    use std::fs;
+
+    #[test]
+    fn ordinary_file_has_stable_handle_stamp_and_is_allocated() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("ordinary.bin");
+        fs::write(&path, b"ordinary payload").unwrap();
+        let stamp = Stamp::read(&path).unwrap().expect("ordinary NTFS file");
+        let file = super::super::windows::open_source(&path).unwrap();
+        assert!(super::super::windows::matches_stamp(&file, &stamp).unwrap());
+        assert!(super::super::windows::allocated(&file).unwrap() > 0);
+    }
+
+    #[test]
+    fn rejects_executable_extensions() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("payload.EXE");
+        fs::write(&path, b"not actually executable").unwrap();
+        assert!(Stamp::read(&path).unwrap().is_none());
+    }
+
+    #[test]
+    fn rejects_named_streams() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("payload.bin");
+        fs::write(&path, b"ordinary payload").unwrap();
+        let zone = dir.path().join("payload.bin:Zone.Identifier");
+        if fs::write(&zone, b"[ZoneTransfer]\nZoneId=3\n").is_ok() {
+            assert!(Stamp::read(&path).unwrap().is_none());
+        }
     }
 }

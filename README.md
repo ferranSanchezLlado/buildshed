@@ -11,15 +11,17 @@ Formerly `archive-clean`: update scripts to call `purgo`. Existing `.archive-cle
 From the directory containing `Cargo.toml`, run:
 
 ```sh
-cargo install --path .
+cargo install --locked --path .
 ```
 
-This requires Rust and Cargo. Then, for example:
+Building requires Rust, Cargo, and a target C compiler (for example MSVC Build Tools on Windows). The resulting `purgo` executable includes Zstandard; users do not need a codec installation. Then, for example:
 
 ```sh
 purgo scan ~/projects --large-mib 100
 purgo clean ~/projects
 ```
+
+The [native build workflow](.github/workflows/native.yml) also attaches a standalone executable for each tested OS and runner architecture to successful workflow runs. Choose the artifact matching your system; on Unix, run `chmod +x purgo` after extracting it.
 
 ## What the scan means
 
@@ -33,14 +35,16 @@ purgo clean ~/projects
 ```sh
 purgo scan  ~/archives --large-mib 100 --compress-large=7
 purgo clean ~/archives --large-mib 100 --compress-large=7
-zstd -d -- ~/archives/example.log.zst  # Recreate example.log; leave the archive in place
+purgo unpack ~/archives/example.log.zst  # Recreate example.log; leave the archive in place
 ```
 
-Compression is **off by default**. `--compress-large` selects level **3**; `--compress-large=1` through `=10` select Zstandard compression effort, and `=0` turns it off. Higher levels typically take longer and need not produce a smaller result. `--large-mib` defaults to 50. Scanning is read-only and needs no codec. Cleanup requires a trusted `zstd` executable on `PATH` when compression candidates exist. This feature supports Linux and macOS; other platforms reject a nonzero level before cleanup.
+Compression is **off by default**. `--compress-large` selects level **3**; `--compress-large=1` through `=10` select Zstandard compression effort, and `=0` turns it off. Higher levels typically take longer and need not produce a smaller result. `--large-mib` defaults to 50. Linux, macOS, and Windows builds use the same embedded codec. Older `.zst` archives still work with `purgo unpack`, and newly written archives can also be opened with standard Zstandard tools.
 
 Use it for inactive, byte-oriented data. **This changes filenames**: `example.log` becomes `example.log.zst`. Restoration recovers file contents, not original permissions, timestamps, or filesystem layout. Stop writers and preview with the same flags before cleaning. Usual directory deletions still happen first. A keep marker protects its subtree; in Git, both the source and archive names must be ignored and untracked. Links, executables, owner-read-only files, underallocated files detected from block counts, and files with disallowed extended metadata are left alone. Purgo does not overwrite existing archives.
 
 Purgo writes a private temporary file beside the source, decompresses it to compare every byte, and only publishes it if both its length and allocated block count are smaller. Publication and source removal are separate: an interruption can leave **both** files. Purgo leaves such collisions for review on a retry. The reported difference is in *logical bytes*, not guaranteed free space on a filesystem with snapshots or shared extents. See the [design and measurements](docs/compression.md).
+
+On Windows, purgo skips files with alternate data streams (including `Zone.Identifier`), extended attributes, hard links, or special attributes such as EFS encryption, NTFS compression, or reparse points. It compares owner, group, access-control list and mandatory integrity labels before writing archive data. Privileged auditing rules and other filesystem-specific metadata are outside the archive format. Use a keep marker for trees that depend on them. See the [portable codec comparison and benchmarks](reports/Portable%20compression%20for%20purgo.md).
 
 ### Machine-readable preview
 
