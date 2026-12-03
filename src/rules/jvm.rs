@@ -1,5 +1,5 @@
 //! Recognizes build output from Maven, sbt, and Gradle projects.
-use super::{Context, directory, file};
+use super::{Context, ancestors_in_scope, directory, file};
 use std::path::{Component, Path, PathBuf};
 
 /// Common JVM project build-file markers.
@@ -36,10 +36,7 @@ pub(super) fn maven(ctx: &Context<'_>) -> Option<super::Match> {
     if !output.starts_with(scope) || !directory(output, "maven-status") {
         return None;
     }
-    let project = parent
-        .ancestors()
-        .take_while(|p| p.starts_with(scope))
-        .find(|p| file(p, "pom.xml"))?;
+    let project = ancestors_in_scope(parent, scope).find(|p| file(p, "pom.xml"))?;
     let expected = project.join(maven_build_directory(project)?);
     (expected == output)
         .then(|| super::Match::build("use the project's Maven wrapper or mvn package"))

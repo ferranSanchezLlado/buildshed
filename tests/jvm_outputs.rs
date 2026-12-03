@@ -11,16 +11,22 @@ fn clean(path: &Path) -> String {
 }
 
 #[test]
-fn configured_maven_output_is_cleaned_and_default_target_is_preserved() {
+fn configured_maven_output_requires_in_scope_manifest_and_preserves_default_target() {
     let tmp = tempdir().unwrap();
     let project = tmp.path().join("project");
-    fs::create_dir_all(project.join("artifacts/maven-status")).unwrap();
+    let scan_root = project.join("outputs");
+    let artifacts = scan_root.join("artifacts");
+    fs::create_dir_all(artifacts.join("maven-status")).unwrap();
     fs::create_dir_all(project.join("target/maven-status")).unwrap();
     fs::write(project.join("pom.xml"),
-        "<project><modelVersion>4.0.0</modelVersion><build><directory>artifacts</directory></build></project>").unwrap();
+        "<project><modelVersion>4.0.0</modelVersion><build><directory>outputs/artifacts</directory></build></project>").unwrap();
+    let report = clean(&scan_root);
+    assert!(report.contains("Deleted 0 outputs"), "{report}");
+    assert!(artifacts.join("maven-status").is_dir());
+
     let report = clean(&project);
     assert!(report.contains("Deleted 1 output"), "{report}");
-    assert!(!project.join("artifacts").exists());
+    assert!(!artifacts.exists());
     assert!(
         project.join("target").exists(),
         "explicit override suppresses stale default"

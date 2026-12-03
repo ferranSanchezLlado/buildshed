@@ -75,9 +75,7 @@ fn project_for_cache(cacache: &Path, scope: &Path) -> Option<PathBuf> {
     {
         return None;
     }
-    let project = cache_dir
-        .ancestors()
-        .take_while(|p| p.starts_with(scope))
+    let project = super::ancestors_in_scope(cache_dir, scope)
         .find(|p| super::any(p, &["package.json", "package-lock.json"]))?;
     let env_cache =
         std::env::var_os("npm_config_cache").or_else(|| std::env::var_os("NPM_CONFIG_CACHE"));

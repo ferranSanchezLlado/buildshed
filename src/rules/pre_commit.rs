@@ -1,6 +1,6 @@
 //! Recognize completed hook environments beneath an explicitly project-local pre-commit store.
 
-use super::{Context, Match, file};
+use super::{Context, Match, ancestors_in_scope, file};
 use crate::file_io::read_regular;
 use rusqlite::{Connection, OpenFlags};
 use std::{env, path::Path};
@@ -54,10 +54,8 @@ pub(super) fn recognize(ctx: &Context<'_>) -> Option<Match> {
         return None;
     }
 
-    let project = store
-        .ancestors()
+    let project = ancestors_in_scope(store, ctx.scope)
         .skip(1)
-        .take_while(|ancestor| ancestor.starts_with(ctx.scope))
         .find(|ancestor| file(ancestor, MANIFESTS[0]))?;
     if !completed_install(ctx.output) || !registered(store, ctx.parent, &project.join(MANIFESTS[0]))
     {

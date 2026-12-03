@@ -22,23 +22,8 @@ pub(super) fn recognize(ctx: &Context<'_>) -> crate::Result<Option<super::Match>
     if !output.starts_with(scope) || !has_output_markers(output) {
         return Ok(None);
     }
-    let mut at = parent;
-    let mut project = None;
-    loop {
-        if at.starts_with(scope) && file(at, "Cargo.toml") {
-            project = Some(at.to_owned());
-            break;
-        }
-        if at == scope {
-            break;
-        }
-        let Some(next) = at.parent() else { break };
-        if !next.starts_with(scope) {
-            break;
-        }
-        at = next;
-    }
-    let Some(project) = project else {
+    let Some(project) = super::ancestors_in_scope(parent, scope).find(|p| file(p, "Cargo.toml"))
+    else {
         return Ok(None);
     };
 
@@ -50,7 +35,7 @@ pub(super) fn recognize(ctx: &Context<'_>) -> crate::Result<Option<super::Match>
             let Ok(cwd) = std::env::current_dir().and_then(|path| path.canonicalize()) else {
                 return Ok(None);
             };
-            if !cwd.starts_with(&project) {
+            if !cwd.starts_with(project) {
                 return Ok(None);
             }
             cwd.join(path)
@@ -61,28 +46,20 @@ pub(super) fn recognize(ctx: &Context<'_>) -> crate::Result<Option<super::Match>
         match bounded_config_value(&config) {
             Some(TargetDirConfig::Value(path)) => {
                 let expected = safe_relative(Path::new(&path))
-                    .then(|| {
-                        config
-                            .parent()
-                            .and_then(Path::parent)
-                            .unwrap_or(&project)
-                            .join(path)
-                            .canonicalize()
-                            .ok()
-                    })
+                    .then(|| project.join(path).canonicalize().ok())
                     .flatten();
                 (true, expected)
             }
             Some(TargetDirConfig::Invalid) => (true, None),
             Some(TargetDirConfig::Missing) => (false, None),
-            None => (config_is_present_or_ambiguous(&project), None),
+            None => (config_is_present_or_ambiguous(project), None),
         }
     };
     if has_custom {
         let Some(expected) = custom else {
             return Ok(None);
         };
-        if !expected.starts_with(&project) || expected != output {
+        if !expected.starts_with(project) || expected != output {
             return Ok(None);
         }
         return Ok(Some(super::Match::build("cargo build [--release]")));

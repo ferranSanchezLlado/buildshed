@@ -1,6 +1,6 @@
 //! Project-local Bazel build output and Zig build cache signatures.
 
-use super::{Context, Match, any, directory, file};
+use super::{Context, Match, ancestors_in_scope, any, directory, file};
 use std::{fs, io, io::Read, path::Path};
 
 const BAZEL_MANIFESTS: &[&str] = &["MODULE.bazel", "REPO.bazel", "WORKSPACE.bazel", "WORKSPACE"];
@@ -83,10 +83,8 @@ fn bazel_output(ctx: &Context<'_>) -> io::Result<bool> {
     if !file(ctx.output, "stable-status.txt") || !file(ctx.output, "volatile-status.txt") {
         return Ok(false);
     }
-    let Some(workspace) = output_base
-        .ancestors()
+    let Some(workspace) = ancestors_in_scope(output_base, ctx.scope)
         .skip(1)
-        .take_while(|path| path.starts_with(ctx.scope))
         .find(|path| any(path, BAZEL_MANIFESTS))
     else {
         return Ok(false);

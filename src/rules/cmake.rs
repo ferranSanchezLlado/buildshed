@@ -1,5 +1,5 @@
 //! Recognizes configured CMake build directories.
-use super::{Context, file};
+use super::{Context, ancestors_in_scope, file};
 use std::path::Path;
 
 /// CMake project marker.
@@ -35,11 +35,7 @@ pub(super) fn configured(ctx: &Context<'_>) -> Option<super::Match> {
         return None;
     }
     let source = cached("CMAKE_HOME_DIRECTORY:INTERNAL=")?;
-    let owner = ctx
-        .parent
-        .ancestors()
-        .take_while(|p| p.starts_with(ctx.scope))
-        .find(|p| file(p, "CMakeLists.txt"))?;
+    let owner = ancestors_in_scope(ctx.parent, ctx.scope).find(|p| file(p, "CMakeLists.txt"))?;
     (source == owner).then(|| super::Match::build(HINT))
 }
 

@@ -42,6 +42,13 @@ struct Context<'a> {
     scope: &'a Path,
 }
 
+/// Yields `start` and its ancestors while they remain within `scope`, inclusive.
+fn ancestors_in_scope<'a>(start: &'a Path, scope: &'a Path) -> impl Iterator<Item = &'a Path> {
+    start
+        .ancestors()
+        .take_while(move |path| path.starts_with(scope))
+}
+
 #[derive(Debug, PartialEq)]
 pub(crate) struct Match {
     /// Short command or action that can recreate the matched output.

@@ -1,5 +1,5 @@
 //! Recognizes Composer dependency installs and PHPUnit caches.
-use super::{Context, Match, any, file};
+use super::{Context, Match, ancestors_in_scope, any, file};
 use std::{ffi::OsStr, path::Path};
 
 pub(super) const MANIFESTS: &[&str] = &["composer.json"];
@@ -19,10 +19,7 @@ pub(super) fn vendor(ctx: &Context<'_>) -> Option<Match> {
     if !output.starts_with(scope) || !has_output_markers(output) {
         return None;
     }
-    let project = parent
-        .ancestors()
-        .take_while(|p| p.starts_with(scope))
-        .find(|p| file(p, "composer.json"))?;
+    let project = ancestors_in_scope(parent, scope).find(|p| file(p, "composer.json"))?;
     if !file(project, "composer.lock") {
         return None;
     }

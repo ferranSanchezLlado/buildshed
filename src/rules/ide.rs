@@ -1,5 +1,5 @@
 //! Narrow project-local signatures for Xcode and native MSBuild intermediates.
-use super::{Context, Match, file};
+use super::{Context, Match, ancestors_in_scope, file};
 use std::path::Path;
 
 pub(super) const MANIFESTS: &[&str] = &["project.pbxproj", "contents.xcworkspacedata"];
@@ -74,9 +74,5 @@ fn msbuild(ctx: &Context<'_>) -> bool {
     let manifest = format!("{stem}.vcxproj");
     file(ctx.output, "CL.read.1.tlog")
         && file(ctx.output, "CL.write.1.tlog")
-        && ctx
-            .parent
-            .ancestors()
-            .take_while(|p| p.starts_with(ctx.scope))
-            .any(|p| file(p, &manifest))
+        && ancestors_in_scope(ctx.parent, ctx.scope).any(|p| file(p, &manifest))
 }
