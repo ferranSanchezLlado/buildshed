@@ -1,9 +1,13 @@
 //! Evidence-based recognition of individual compiler outputs.
 
-use std::{fs, io::Read, path::Path};
+use std::{io::Read, path::Path};
+
+use super::build_files::regular;
 
 const HEADER_BYTES: usize = 56;
 const SOURCE_EXTENSIONS: &[&str] = &["c", "cc", "cpp", "cxx", "m", "mm"];
+const MAKEFILES: &[&str] = &["GNUmakefile", "makefile", "Makefile"];
+const OTHER_BUILD_FILES: &[&str] = &["CMakeLists.txt", "meson.build", "SConstruct", "build.ninja"];
 const BIGOBJ_CLASS_ID: [u8; 16] = [
     0xc7, 0xa1, 0xba, 0xd1, 0xee, 0xba, 0xa9, 0x4b, 0xaf, 0x20, 0xfa, 0xf6, 0x6a, 0xa4, 0xdc, 0xb8,
 ];
@@ -40,32 +44,23 @@ pub(super) fn generated_object(path: &Path, scope: &Path) -> bool {
     let Some(parent) = path.parent() else {
         return false;
     };
+    let mut sibling = path.to_owned();
     let source = SOURCE_EXTENSIONS.iter().any(|extension| {
-        let candidate = path.with_extension(extension);
-        fs::symlink_metadata(&candidate).is_ok_and(|metadata| metadata.file_type().is_file())
+        sibling.set_extension(extension);
+        regular(&sibling)
     });
     if source
-        && [
-            "Makefile",
-            "makefile",
-            "GNUmakefile",
-            "CMakeLists.txt",
-            "meson.build",
-            "SConstruct",
-            "build.ninja",
-        ]
-        .iter()
-        .any(|name| {
-            fs::symlink_metadata(parent.join(name))
-                .is_ok_and(|metadata| metadata.file_type().is_file())
-        })
+        && MAKEFILES
+            .iter()
+            .chain(OTHER_BUILD_FILES)
+            .any(|name| regular(&parent.join(name)))
     {
         return true;
     }
     // Out-of-source Make rules commonly say `obj/unit.o: src/unit.c`. Accept a
     // literal target and source prerequisite; do not expand recipes or variables.
-    for owner in parent.ancestors().take_while(|dir| dir.starts_with(scope)) {
-        let Some(makefile) = ["GNUmakefile", "makefile", "Makefile"]
+    for owner in crate::rules::ancestors_in_scope(parent, scope) {
+        let Some(makefile) = MAKEFILES
             .iter()
             .map(|name| owner.join(name))
             .find(|file| file.symlink_metadata().is_ok())
@@ -178,6 +173,28 @@ fn supported_coff_machine(machine: u16) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
+
+    #[test]
+    fn first_makefile_shadows_other_names_and_ancestor_rules() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let obj = root.join("obj");
+        fs::create_dir_all(obj.join("src")).unwrap();
+        let output = obj.join("unit.o");
+        let mut header = [0; 20];
+        header[..2].copy_from_slice(&0x8664u16.to_le_bytes());
+        header[2..4].copy_from_slice(&1u16.to_le_bytes());
+        fs::write(&output, header).unwrap();
+        fs::write(obj.join("src/unit.c"), "").unwrap();
+        fs::write(root.join("Makefile"), "obj/unit.o: obj/src/unit.c\n").unwrap();
+        fs::write(obj.join("Makefile"), "unit.o: src/unit.c\n").unwrap();
+        fs::write(obj.join("GNUmakefile"), "").unwrap();
+
+        assert!(!generated_object(&output, root));
+        fs::remove_file(obj.join("GNUmakefile")).unwrap();
+        assert!(generated_object(&output, root));
+    }
 
     #[test]
     fn recognizes_relocatable_elf_and_macho_but_not_images_or_libraries() {

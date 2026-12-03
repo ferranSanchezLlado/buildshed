@@ -67,7 +67,7 @@ pub(super) fn recognize(path: &Path, scope: &Path) -> Option<Hint> {
     Some(hint)
 }
 
-fn regular(path: &Path) -> bool {
+pub(super) fn regular(path: &Path) -> bool {
     fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_file())
 }
 
