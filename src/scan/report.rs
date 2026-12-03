@@ -106,49 +106,65 @@ impl<W: Write> Reporter<W> {
     /// Write deferred preview records, if any, followed by final totals.
     pub(super) fn finish(&mut self, plan: &Plan, output: Output<'_>) -> Result<()> {
         let count = plan.candidates.len();
-        let total_bytes = || -> u128 {
-            plan.candidates
-                .iter()
-                .map(|item| u128::from(item.bytes()))
-                .sum()
-        };
         let root = &plan.scope.root;
         match output {
             Output::Clean => Ok(()),
             Output::Full { .. } => self.summary(
                 count,
-                total_bytes(),
+                plan.candidates
+                    .iter()
+                    .map(|item| u128::from(item.bytes()))
+                    .sum(),
                 plan.compression_enabled.then_some(plan.compressions.len()),
                 None,
             ),
             Output::Largest { limit, .. } => {
                 let mut largest = BTreeMap::new();
+                let mut total_bytes = 0u128;
                 for item in &plan.candidates {
-                    largest.insert((Reverse(item.bytes()), item.path(root).as_os_str()), item);
+                    let bytes = item.bytes();
+                    total_bytes += u128::from(bytes);
+                    let rank = (Reverse(bytes), item.path(root).as_os_str());
+                    if largest.len() == limit
+                        && largest
+                            .last_key_value()
+                            .is_some_and(|(last, _)| rank > *last)
+                    {
+                        continue;
+                    }
+                    largest.insert(rank, item);
                     if largest.len() > limit {
                         largest.pop_last();
                     }
                 }
                 let shown = largest.len();
-                let mut shown_bytes = 0;
-                for item in largest.into_values() {
-                    self.candidate(root, item)?;
-                    shown_bytes += u128::from(item.bytes());
-                }
+                let shown_bytes = self.preview(root, largest.into_values())?;
                 self.summary(
                     shown,
                     shown_bytes,
                     None,
-                    Some((count - shown, total_bytes() - shown_bytes)),
+                    Some((count - shown, total_bytes - shown_bytes)),
                 )
             }
             Output::Selected(_) => {
-                for item in &plan.candidates {
-                    self.candidate(root, item)?;
-                }
-                self.summary(count, total_bytes(), None, None)
+                let bytes = self.preview(root, &plan.candidates)?;
+                self.summary(count, bytes, None, None)
             }
         }
+    }
+
+    /// Write deferred candidates in preview order and total their logical bytes.
+    fn preview<'a>(
+        &mut self,
+        root: &Path,
+        candidates: impl IntoIterator<Item = &'a Candidate>,
+    ) -> Result<u128> {
+        let mut bytes = 0;
+        for item in candidates {
+            self.candidate(root, item)?;
+            bytes += u128::from(item.bytes());
+        }
+        Ok(bytes)
     }
 
     /// Write one versioned JSON object followed by a line terminator.
