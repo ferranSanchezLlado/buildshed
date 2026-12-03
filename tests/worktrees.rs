@@ -1,4 +1,4 @@
-//! Exercise opt-in checkout removal against real Git worktree registrations.
+//! Exercise age-gated checkout removal against real Git worktree registrations.
 
 use std::{fs, path::Path, process::Command};
 use tempfile::tempdir;
@@ -12,11 +12,11 @@ fn git(cwd: &Path, args: &[&str]) {
     assert!(output.status.success(), "git {args:?}: {output:?}");
 }
 
-fn run(root: &Path, action: &str, worktrees: bool) -> (bool, String) {
+fn run(root: &Path, action: &str, include_recent: bool) -> (bool, String) {
     let mut command = Command::new(env!("CARGO_BIN_EXE_purgo"));
     command.arg(action).arg(root);
-    if worktrees {
-        command.arg("--worktrees");
+    if include_recent {
+        command.args(["--older-than-days", "0"]);
     }
     let output = command.output().unwrap();
     (
@@ -25,11 +25,11 @@ fn run(root: &Path, action: &str, worktrees: bool) -> (bool, String) {
     )
 }
 
-fn run_from(cwd: &Path, root: &Path, action: &str, worktrees: bool) -> (bool, String) {
+fn run_from(cwd: &Path, root: &Path, action: &str, include_recent: bool) -> (bool, String) {
     let mut command = Command::new(env!("CARGO_BIN_EXE_purgo"));
     command.current_dir(cwd).arg(action).arg(root);
-    if worktrees {
-        command.arg("--worktrees");
+    if include_recent {
+        command.args(["--older-than-days", "0"]);
     }
     let output = command.output().unwrap();
     (
@@ -73,7 +73,7 @@ fn keep_marker_in_a_clean_branch_prevents_worktree_removal() {
 }
 
 #[test]
-fn preview_is_read_only_and_opt_in_clean_removes_checkout_but_not_branch() {
+fn default_cutoff_keeps_recent_checkout_and_clean_keeps_branch() {
     let temp = tempdir().unwrap();
     let root = temp.path().join("archive");
     let main = root.join("main checkout");
@@ -196,7 +196,7 @@ fn running_from_a_linked_checkout_does_not_delete_the_current_checkout() {
 }
 
 #[test]
-fn detached_locked_outside_and_main_checkouts_are_preserved() {
+fn removes_external_checkout_but_keeps_locked_detached_and_main() {
     let temp = tempdir().unwrap();
     let root = temp.path().join("archive");
     let main = root.join("main checkout");
@@ -214,7 +214,7 @@ fn detached_locked_outside_and_main_checkouts_are_preserved() {
     assert!(ok);
     assert!(detached.exists());
     assert!(locked.exists());
-    assert!(outside.exists());
+    assert!(!outside.exists());
     assert!(main.exists());
     let (ok, _) = run(&main, "clean", true);
     assert!(ok);

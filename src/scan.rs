@@ -3,6 +3,7 @@
 mod build_files;
 mod clean;
 mod files;
+mod projects;
 mod report;
 
 use self::report::Reporter;
@@ -16,18 +17,23 @@ use crate::{
     rules,
     tree::{self, Identity},
     vcs::VerifiedWorktrees,
+    worktrees::{self, LinkedRoot, Measured},
 };
 use std::{
+    collections::HashSet,
     fs,
     io::Write,
     path::{Path, PathBuf},
+    time::SystemTime,
 };
 
 /// A scan's root and the eligible cleanup candidates discovered beneath it.
 pub(crate) struct Plan {
     root: PathBuf,
-    worktrees: bool,
+    worktree_cutoff: SystemTime,
+    linked_root: Option<LinkedRoot>,
     items: Vec<Candidate>,
+    worktrees: Vec<Measured>,
     compressions: Vec<CompressionCandidate>,
     files: Vec<FileCandidate>,
     compress_level: Option<u8>,
@@ -58,6 +64,7 @@ struct Walker<W: Write> {
     threshold: u64,
     verified: VerifiedWorktrees,
     reporter: Reporter<W>,
+    seen_checkouts: HashSet<PathBuf>,
 }
 
 impl<W: Write> Walker<W> {
@@ -74,6 +81,11 @@ impl<W: Write> Walker<W> {
         let mut entries = fs::read_dir(dir)?
             .map(|entry| entry.map(|e| (e.file_name(), e)))
             .collect::<std::io::Result<Vec<_>>>()?;
+        let is_main_project = match entries.iter().find(|(name, _)| name == ".git") {
+            Some((_, entry)) if entry.file_type()?.is_dir() => true,
+            Some(_) if dir != self.plan.root || self.plan.linked_root.is_none() => return Ok(()),
+            _ => false,
+        };
         entries.sort_unstable_by(|a, b| a.0.cmp(&b.0));
         let allow_cleanup =
             if allow_cleanup && entries.iter().any(|(name, _)| name == tree::KEEP_MARKER) {
@@ -82,6 +94,9 @@ impl<W: Write> Walker<W> {
             } else {
                 allow_cleanup
             };
+        if is_main_project && allow_cleanup && !self.visit_project(dir)? {
+            return Ok(());
+        }
         let review =
             rules::review::for_directory(dir, entries.iter().map(|(name, _)| name.as_os_str()));
         for (name, entry) in entries {
@@ -98,12 +113,7 @@ impl<W: Write> Walker<W> {
                     continue;
                 }
                 let allow_child_cleanup = if allow_cleanup {
-                    let decision = removal::inspect(
-                        &self.plan.root,
-                        &path,
-                        self.plan.worktrees,
-                        &mut self.verified,
-                    )?;
+                    let decision = removal::inspect(&self.plan.root, &path, &mut self.verified)?;
                     match decision {
                         Decision::Eligible(removal) => {
                             self.record(&path, removal)?;
@@ -126,7 +136,7 @@ impl<W: Write> Walker<W> {
                     && build_files::possible_name(&path)
                     && !EntryMetadata::read(&path)?.crosses_from(parent_metadata)?
                     && let Some(hint) = build_files::recognize(&path, &self.plan.root)
-                    && self.verified.protection(dir, &path)?.is_none()
+                    && removal::protection_during_scan(&mut self.verified, dir, &path).is_none()
                 {
                     let relative =
                         RelativePath::try_from(path.strip_prefix(&self.plan.root)?.to_owned())?;
@@ -179,11 +189,13 @@ impl<W: Write> Walker<W> {
             return Ok(false);
         };
         let parent = path.parent().ok_or("missing compression parent")?;
-        if self.verified.protection(parent, path)?.is_some()
-            || self
-                .verified
-                .protection(parent, &compression::destination(path))?
-                .is_some()
+        if removal::protection_during_scan(&mut self.verified, parent, path).is_some()
+            || removal::protection_during_scan(
+                &mut self.verified,
+                parent,
+                &compression::destination(path),
+            )
+            .is_some()
         {
             return Ok(false);
         }
@@ -203,7 +215,7 @@ impl<W: Write> Walker<W> {
         let relative = if dir == self.plan.root {
             Path::new(".")
         } else {
-            dir.strip_prefix(&self.plan.root)?
+            self.plan.display_path(dir)
         };
         self.reporter.protected(relative, reason)
     }
@@ -224,14 +236,14 @@ impl<W: Write> Walker<W> {
 }
 
 /// Print a preview and collect eligible directories. `large_mib` affects file
-/// review and optional compression eligibility; `worktrees` enables whole-checkout candidates.
+/// review and optional compression eligibility; `older_than_days` controls linked-checkout age.
 ///
 /// # Errors
 /// Returns an error if the root, traversal, or candidate inspection is invalid.
 pub(crate) fn scan(
     root: &Path,
     large_mib: u64,
-    worktrees: bool,
+    older_than_days: u64,
     json: bool,
     compress_level: Option<u8>,
 ) -> Result<Plan> {
@@ -255,11 +267,17 @@ pub(crate) fn scan(
     if !matches!(root_metadata.kind, EntryKind::Directory) {
         return Err(format!("scan root is not a directory: {root:?}").into());
     }
-    let inherited_keep = root
-        .parent()
+    let parent = root.parent();
+    let inherited_keep = parent
         .map(tree::kept_by_ancestor)
         .transpose()?
         .unwrap_or(false);
+    let allow_cleanup = !inherited_keep && !projects::inside_opaque_checkout(parent)?;
+    let linked_root = if allow_cleanup {
+        worktrees::linked_root(&root)?
+    } else {
+        None
+    };
     let mut walker = Walker {
         plan: Plan {
             root: root.clone(),
@@ -267,16 +285,25 @@ pub(crate) fn scan(
             compressions: Vec::new(),
             files: Vec::new(),
             compress_level,
-            worktrees,
+            worktree_cutoff: worktrees::cutoff(older_than_days),
+            linked_root,
+            worktrees: Vec::new(),
         },
         threshold,
         verified: VerifiedWorktrees::default(),
         reporter: Reporter::new(stdout.lock(), json),
+        seen_checkouts: HashSet::new(),
     };
     if inherited_keep {
         walker.report_protected(&root, Protection::KeepMarker)?;
     }
-    walker.walk(&root, &root_metadata, !inherited_keep)?;
+    if let Some(linked) = &walker.plan.linked_root
+        && !tree::kept_by_ancestor(&root)?
+    {
+        let owner = linked.owner.clone();
+        walker.visit_project(&owner)?;
+    }
+    walker.walk(&root, &root_metadata, allow_cleanup)?;
     let plan = walker.plan;
     let bytes = plan
         .items
@@ -287,9 +314,14 @@ pub(crate) fn scan(
             .files
             .iter()
             .map(|item| u128::from(item.bytes))
+            .sum::<u128>()
+        + plan
+            .worktrees
+            .iter()
+            .map(|item| u128::from(item.bytes))
             .sum::<u128>();
     walker.reporter.summary(
-        plan.items.len() + plan.files.len(),
+        plan.items.len() + plan.files.len() + plan.worktrees.len(),
         bytes,
         compress_level.map(|_| plan.compressions.len()),
     )?;

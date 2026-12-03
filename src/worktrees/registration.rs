@@ -1,96 +1,123 @@
 //! Verifies that a checkout path corresponds to the expected linked-worktree registration.
 
-use super::{Candidate, git_outputs};
+use super::{Candidate, LinkedRoot, git_marker, git_outputs};
 use crate::{Result, vcs::git};
 use std::{
     fs, io,
     path::{Path, PathBuf},
 };
 
-struct ListedCheckout {
-    owner: PathBuf,
+pub(crate) struct Registration {
+    pub(crate) path: PathBuf,
     branch: String,
     head: Vec<u8>,
 }
 
-/// Resolve a checkout's Git registration and return it if it belongs beneath `root`.
-pub(super) fn inspect(root: &Path, checkout: &Path) -> Result<Option<Candidate>> {
-    let root = root.canonicalize()?;
-    let checkout = checkout.canonicalize()?;
-    if checkout == root || !has_pointer(&checkout)? {
-        return Ok(None);
-    }
-
-    let list = git(&checkout, &["worktree", "list", "--porcelain", "-z"], None)?;
-    if !list.status.success() {
-        return Ok(None);
-    }
-    let Some(ListedCheckout {
-        owner,
+/// Verify that the listed checkout, branch, and paths agree with Git's actual metadata.
+pub(super) fn inspect(owner: &Path, registration: &Registration) -> Result<Option<Candidate>> {
+    let Registration {
+        path: checkout,
         branch,
         head,
-    }) = listed_checkout(&list.stdout, &checkout)
-    else {
+    } = registration;
+    if checkout == owner || !has_pointer(checkout)? {
+        return Ok(None);
+    }
+    let Some(git_dir) = linked_git_dir(checkout, owner)? else {
         return Ok(None);
     };
-    let Some(git_dir) = linked_git_dir(&root, &checkout, &owner)? else {
-        return Ok(None);
-    };
-    if !branch_matches_head(&checkout, &branch, &head)? {
+    if !branch_matches_head(checkout, branch, head)? {
         return Ok(None);
     }
     Ok(Some(Candidate {
-        branch,
-        head,
-        identity: super::tree::Identity::from_metadata(&fs::metadata(&checkout)?),
-        checkout,
-        owner,
+        branch: branch.clone(),
+        head: head.clone(),
+        identity: super::tree::Identity::from_metadata(&fs::metadata(checkout)?),
+        checkout: checkout.clone(),
+        owner: owner.to_owned(),
+        git_identity: super::tree::Identity::from_metadata(&fs::metadata(&git_dir)?),
         git_dir,
     }))
 }
 
 /// Check whether `.git` is a regular-file pointer used by linked worktrees.
 fn has_pointer(checkout: &Path) -> Result<bool> {
-    match checkout.join(".git").symlink_metadata() {
-        Ok(metadata) => Ok(metadata.is_file()),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
-        Err(error) => Err(error.into()),
-    }
+    Ok(git_marker(checkout)?.is_some_and(|marker| marker.is_file()))
 }
 
-/// Find the matching non-bare, unlocked checkout record in Git's porcelain listing.
-fn listed_checkout(list: &[u8], checkout: &Path) -> Option<ListedCheckout> {
-    let mut fields = list.split(|&byte| byte == 0);
-    let owner = listed_path(fields.next()?)?;
-    if owner == checkout
-        || fields
-            .by_ref()
-            .take_while(|field| !field.is_empty())
-            .any(|field| field == b"bare")
-    {
+/// Parse ordinary, unlocked, attached checkout records.
+fn parse_checkout<'a>(mut record: impl Iterator<Item = &'a [u8]>) -> Option<Registration> {
+    let path = listed_path(record.next()?)?;
+    let head = record.next()?.strip_prefix(b"HEAD ")?.into();
+    let branch = record.next()?.strip_prefix(b"branch refs/heads/")?;
+    if record.next().is_some() {
         return None;
     }
+    Some(Registration {
+        path,
+        branch: std::str::from_utf8(branch).ok()?.into(),
+        head,
+    })
+}
 
-    while let Some(path) = fields.next() {
-        let mut record = fields.by_ref().take_while(|field| !field.is_empty());
-        if listed_path(path).as_deref() != Some(checkout) {
-            record.for_each(drop);
-            continue;
-        }
-
-        let head = record.next()?.strip_prefix(b"HEAD ")?.into();
-        let branch = record.next()?.strip_prefix(b"branch refs/heads/")?;
-        // Detached, locked, and prunable records cannot have exactly these fields.
-        if record.next().is_some() {
-            return None;
-        }
-        return Some(ListedCheckout {
-            owner,
-            branch: std::str::from_utf8(branch).ok()?.into(),
-            head,
-        });
+/// List existing linked checkouts of a verified main repository.
+pub(crate) fn checkouts(owner: &Path) -> Result<Option<Vec<Registration>>> {
+    let list = git(owner, &["worktree", "list", "--porcelain", "-z"], None)?;
+    if !list.status.success() {
+        return Ok(None);
     }
-    None
+    let mut records = records(&list.stdout);
+    let Some(mut main) = records.next() else {
+        return Ok(None);
+    };
+    if main.next().and_then(listed_path).as_deref() != Some(owner)
+        || main.any(|field| field == b"bare")
+    {
+        return Ok(None);
+    }
+    Ok(Some(records.filter_map(parse_checkout).collect()))
+}
+
+/// Verify an explicitly named linked root, including locked or detached roots.
+pub(crate) fn linked_root(path: &Path) -> Result<Option<LinkedRoot>> {
+    if !has_pointer(path)? {
+        return Ok(None);
+    }
+    let list = git(path, &["worktree", "list", "--porcelain", "-z"], None)?;
+    if !list.status.success() {
+        return Ok(None);
+    }
+    let mut records = records(&list.stdout);
+    let Some(mut main) = records.next() else {
+        return Ok(None);
+    };
+    let Some(owner) = main.next().and_then(listed_path) else {
+        return Ok(None);
+    };
+    if owner == path
+        || main.any(|field| field == b"bare")
+        || !records.any(|mut record| record.next().and_then(listed_path).as_deref() == Some(path))
+    {
+        return Ok(None);
+    }
+    let Some(git_dir) = linked_git_dir(path, &owner)? else {
+        return Ok(None);
+    };
+    Ok(Some(LinkedRoot {
+        owner,
+        identity: super::tree::Identity::from_metadata(&fs::metadata(path)?),
+        git_identity: super::tree::Identity::from_metadata(&fs::metadata(git_dir)?),
+    }))
+}
+
+/// Porcelain separates NUL-delimited records with an additional NUL.
+fn records(mut list: &[u8]) -> impl Iterator<Item = impl Iterator<Item = &[u8]>> {
+    std::iter::from_fn(move || {
+        let end = list.windows(2).position(|pair| pair == b"\0\0")?;
+        let record = &list[..end];
+        list = &list[end + 2..];
+        Some(record.split(|byte| *byte == 0))
+    })
 }
 
 /// Parse a `worktree ` record field as a canonical absolute path.
@@ -98,11 +125,8 @@ fn listed_path(field: &[u8]) -> Option<PathBuf> {
     canonical_absolute_path(field.strip_prefix(b"worktree ")?)
 }
 
-/// Verify that Git's physical metadata paths agree and remain under the scan root.
-fn linked_git_dir(root: &Path, checkout: &Path, owner: &Path) -> Result<Option<PathBuf>> {
-    if !owner.starts_with(root) {
-        return Ok(None);
-    }
+/// Verify that Git's physical metadata paths agree and remain under the owner.
+fn linked_git_dir(checkout: &Path, owner: &Path) -> Result<Option<PathBuf>> {
     let Some([common, checkout_top, git_dir]) = physical_git_paths(
         checkout,
         ["--git-common-dir", "--show-toplevel", "--absolute-git-dir"],
@@ -112,7 +136,7 @@ fn linked_git_dir(root: &Path, checkout: &Path, owner: &Path) -> Result<Option<P
     };
     // Removal writes to the common administration directory. Both the owner
     // and the physical metadata must be covered by the scan root.
-    if !common.starts_with(root) || checkout_top != checkout {
+    if common != owner.join(".git") || checkout_top != checkout {
         return Ok(None);
     }
     let Some([owner_top, owner_git_dir]) =

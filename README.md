@@ -1,4 +1,4 @@
-# purgo
+# Purgo
 
 **Keep the source. Lose the build.** Find rebuildable files, package caches, and forgotten Git worktrees on Linux, macOS, and Windows.
 
@@ -17,18 +17,13 @@ Install from this checkout with `cargo install --locked --path .` (Rust and a C 
 | C / C++ | Make, CMake and Meson build evidence; relocatable `.o` / `.obj` files paired with their source |
 | Rust, PHP | Cargo targets and Composer installs, including supported manifest and environment overrides |
 | JavaScript, Python | npm, pnpm, Yarn and isolated Bun installs, bundler and test caches, and verified project-local package downloads |
+| Julia, infrastructure and developer tools | Project-local Julia precompile files, lockfile-verified Terraform and OpenTofu providers, and registered pre-commit hook environments |
 | Other build tools | Maven, Gradle, sbt, .NET, SwiftPM, Bazel, Zig, Mix, rebar3 and more: [outputs and evidence by tool](docs/build-caches.md) |
+| Git | Clean, branch-backed worktrees inactive for at least 7 days, including checkouts registered outside the scan directory |
 
 **`CANDIDATE`** means eligible for deletion; **`PROTECTED`** tells you why something stays. **`REVIEW`** is informational. In Git, build outputs must be ignored and untracked. An empty **`.purgokeep`** protects its directory and everything below it. A marker inside a candidate keeps the whole candidate.
 
-### Find that other checkout
-
-```sh
-purgo worktrees ~/projects/app                        # List registered checkouts, wherever they live
-purgo worktrees ~/projects/app --older-than-days 60 --clean
-```
-
-Git supplies the paths. Purgo keeps the branches and skips dirty, locked, detached, and current checkouts. The default cutoff is 30 days since observable checkout or Git activity; Git doesn't record when you last read a file.
+`scan` and `clean` ask Git where its worktrees live. External checkouts appear with absolute paths in the preview. Branches stay; dirty, locked, detached and current checkouts stay too. Use `--older-than-days 60` on either command to change the Git cutoff. Age is based on observable activity; Git doesn't record when you last read a file.
 
 ### Archive large files, or script the preview
 

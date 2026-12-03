@@ -16,17 +16,20 @@ mod dart;
 mod dotnet;
 mod go;
 mod ide;
+mod julia;
 mod jvm;
 mod native_extra;
 mod node;
 mod package_store;
 mod powershell;
+mod pre_commit;
 mod python;
 mod python_cache;
 mod python_tools;
 mod r;
 pub(crate) mod review;
 mod swift;
+mod terraform;
 
 #[cfg(test)]
 mod tests;
@@ -141,6 +144,15 @@ pub(crate) fn recognize_in_scope(
     if let Some(found) = cmake::configured(&context, scope) {
         return Ok(Some(found));
     }
+    if let Some(found) = julia::recognize(&context, scope)? {
+        return Ok(Some(found));
+    }
+    if let Some(found) = terraform::recognize(&context, scope)? {
+        return Ok(Some(found));
+    }
+    if let Some(found) = pre_commit::recognize(&context, scope) {
+        return Ok(Some(found));
+    }
     if let Some(found) = native_extra::recognize(&context, scope)? {
         return Ok(Some(found));
     }
@@ -179,7 +191,11 @@ pub(crate) fn is_project_manifest(name: &OsStr) -> bool {
         .any(|rule| rule.manifests.iter().any(|manifest| name == *manifest))
         || catalog::MANIFESTS.iter().any(|marker| name == *marker)
         || native_extra::MANIFESTS.iter().any(|marker| name == *marker)
+        || pre_commit::MANIFESTS.iter().any(|marker| name == *marker)
         || name == "Cargo.toml"
+        || name == "Project.toml"
+        || name == "JuliaProject.toml"
+        || name == ".terraform.lock.hcl"
         || name == "composer.json"
         || microsoft_project(name)
         || name == "project.pbxproj"

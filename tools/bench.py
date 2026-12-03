@@ -288,7 +288,7 @@ def comparable_tree(tree):
 def run(binary, command, root, env, worktrees):
     args = [binary, command, "."]
     if worktrees:
-        args.append("--worktrees")
+        args.extend(["--older-than-days", "0"])
     start = perf_counter()
     result = subprocess.run(args, cwd=root, env=env, capture_output=True, timeout=TIMEOUT)
     elapsed = perf_counter() - start
@@ -418,7 +418,7 @@ def main():
     parser.add_argument("--rounds", default=1, type=int, help="paired rounds per seed (default: 1)")
     parser.add_argument("--describe", action="store_true", help="generate and list temporary fixtures; run no binaries")
     parser.add_argument("--worktrees", action="store_true",
-                        help="include clean and dirty Git linked checkouts and pass --worktrees")
+                        help="include clean and dirty Git linked checkouts with a zero-day cutoff")
     args = parser.parse_args()
     if args.rounds < 1:
         parser.error("--rounds must be at least 1")

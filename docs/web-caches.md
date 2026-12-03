@@ -17,11 +17,7 @@ and keep rules remain enforced by the scanner/removal layer.
 | `node_modules/.cache/storybook` | `storybook` | [Storybook cache configuration](https://storybook.js.org/docs/configure/overview) |
 | `node_modules/.vite/deps/_metadata.json` | `vite` | [Vite dependency pre-bundling](https://vite.dev/guide/dep-pre-bundling.html) |
 
-The `.cache/<name>` entries are an explicit table, not a rule that generates
-paths from arbitrary dependencies. `tsconfig.tsbuildinfo` and lint caches
-remain review-only; project configuration, source files, and build outputs
-are not included. Other frameworks are omitted unless their cache signature
-and ownership can be established reliably.
+**TypeScript:** Purgo recognizes TypeScript 5 `.tsbuildinfo` beside a matching JSON config that enables `incremental` or `composite` and uses the default build-info path. A recorded root source hash must match a local source file. Unverified build-info files and lint caches remain review-only.
 
 Package identities can be checked in the [npm registry](https://registry.npmjs.org/),
 for example [babel-loader](https://registry.npmjs.org/babel-loader).

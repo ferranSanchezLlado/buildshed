@@ -8,12 +8,13 @@ mod tests;
 
 use crate::{
     Result,
+    protection::Protection,
     tree::{self, Measurement, TreeKind, contains_working_directory},
     vcs::git,
 };
-use std::path::{Path, PathBuf};
 use std::{
-    fs,
+    fs, io,
+    path::{Path, PathBuf},
     time::{Duration, SystemTime},
 };
 
@@ -31,53 +32,205 @@ pub(crate) struct Candidate {
     /// Canonical per-worktree Git metadata directory.
     git_dir: PathBuf,
     identity: tree::Identity,
+    git_identity: tree::Identity,
+}
+
+/// A Git-managed deletion and its measured size.
+#[derive(Debug, PartialEq)]
+pub(crate) struct Measured {
+    candidate: Candidate,
+    pub(crate) bytes: u64,
+}
+
+#[derive(PartialEq)]
+pub(crate) struct LinkedRoot {
+    pub(crate) owner: PathBuf,
+    identity: tree::Identity,
+    git_identity: tree::Identity,
+}
+
+pub(crate) enum Inspection {
+    Eligible(Measured),
+    Protected(Protection),
+    Retained,
+}
+
+/// A non-directory `.git` marker may be a linked worktree, submodule, or
+/// malformed repository. None is a safe place for independent cleanup.
+pub(crate) fn opaque_checkout(path: &Path) -> io::Result<bool> {
+    Ok(git_marker(path)?.is_some_and(|marker| !marker.is_dir()))
+}
+
+fn git_marker(path: &Path) -> io::Result<Option<fs::FileType>> {
+    match path.join(".git").symlink_metadata() {
+        Ok(metadata) => Ok(Some(metadata.file_type())),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+pub(crate) use registration::{Registration, checkouts, linked_root};
+
+pub(crate) fn cutoff(days: u64) -> SystemTime {
+    SystemTime::now()
+        .checked_sub(Duration::from_secs(days.saturating_mul(86400)))
+        .unwrap_or(SystemTime::UNIX_EPOCH)
+}
+
+/// Inspect only a checkout listed by an owning main repository in the scan scope.
+pub(crate) fn inspect_registered(
+    root: &Path,
+    owner: &Path,
+    registration: &Registration,
+    cutoff: SystemTime,
+) -> Result<Inspection> {
+    use Inspection::{Eligible, Protected, Retained};
+    let path = registration.path.as_path();
+    if path == owner || owner.starts_with(path) || root.starts_with(path) {
+        return Ok(Retained);
+    }
+    if path.canonicalize().ok().as_deref() != Some(path) || tree::check_scan_root(path).is_err() {
+        return Ok(Retained);
+    }
+    if !tree::check_root_boundary(path)? {
+        return Ok(Protected(Protection::FilesystemBoundary));
+    }
+    if contains_working_directory(path)? {
+        return Ok(Protected(Protection::WorkingDirectory));
+    }
+    if tree::kept_by_ancestor(path)? || tree::kept_by_ancestor(owner)? {
+        return Ok(Protected(Protection::KeepMarker));
+    }
+    if fs::metadata(path)?.modified()? > cutoff {
+        return Ok(Retained);
+    }
+    for ancestor in path.ancestors().skip(1) {
+        if opaque_checkout(ancestor)? {
+            return Ok(Protected(Protection::VersionControlMetadata));
+        }
+    }
+    // Measure Git metadata too: worktree remove deletes this registration.
+    let Some(candidate) = registration::inspect(owner, registration)? else {
+        return Ok(Retained);
+    };
+    if tree::kept_by_ancestor(&candidate.git_dir)? {
+        return Ok(Protected(Protection::KeepMarker));
+    }
+    for dir in candidate
+        .git_dir
+        .ancestors()
+        .take_while(|dir| *dir != owner)
+    {
+        if !tree::check_root_boundary(dir)? {
+            return Ok(Protected(Protection::FilesystemBoundary));
+        }
+    }
+    if activity_time(&candidate)? > cutoff {
+        return Ok(Retained);
+    }
+    let parent = path.parent().ok_or("missing checkout parent")?;
+    // A broken enclosing repository is not permission to remove the worktree.
+    if !crate::vcs::untracked_in_ancestors(parent, path).unwrap_or(false) {
+        return Ok(Protected(Protection::VersionControlMetadata));
+    }
+    if let Measurement::Protected(reason) = tree::tree_size(&candidate.git_dir, TreeKind::Contents)?
+    {
+        return Ok(Protected(reason));
+    }
+    let bytes = match tree::tree_size(path, TreeKind::LinkedCheckoutRoot)? {
+        Measurement::Protected(reason) => return Ok(Protected(reason)),
+        Measurement::Bytes(bytes) => bytes,
+    };
+    if !safety::is_safe(&candidate)? {
+        return Ok(Retained);
+    }
+    Ok(Eligible(Measured { candidate, bytes }))
+}
+
+impl Measured {
+    pub(crate) fn owner(&self) -> &Path {
+        &self.candidate.owner
+    }
+
+    pub(crate) fn path(&self) -> &Path {
+        &self.candidate.checkout
+    }
+
+    pub(crate) fn branch(&self) -> &str {
+        &self.candidate.branch
+    }
+
+    /// Revalidate both eligibility and the age cutoff just before invoking Git.
+    pub(crate) fn remove(&self, root: &Path, cutoff: SystemTime) -> Result<()> {
+        let current = match fresh_registration(self.owner(), self.path())? {
+            Some(registration) => inspect_registered(root, self.owner(), &registration, cutoff)?,
+            None => Inspection::Retained,
+        };
+        if !matches!(current, Inspection::Eligible(ref candidate) if candidate == self)
+            || activity_time(&self.candidate)? > cutoff
+        {
+            return Err(format!(
+                "Git worktree changed or is no longer safe to remove: {:?}",
+                self.path()
+            )
+            .into());
+        }
+        git_remove(&self.candidate)
+    }
+}
+
+fn fresh_registration(owner: &Path, path: &Path) -> Result<Option<Registration>> {
+    if !git_marker(owner)?.is_some_and(|marker| marker.is_dir()) {
+        return Ok(None);
+    }
+    Ok(checkouts(owner)?.and_then(|checkouts| {
+        checkouts
+            .into_iter()
+            .find(|registration| registration.path == path)
+    }))
 }
 
 /// Inspect `checkout` and return it only when its registration and contents are safe.
+#[cfg(test)]
 pub(crate) fn inspect(root: &Path, checkout: &Path) -> Result<Option<Candidate>> {
-    let Some(candidate) = registration::inspect(root, checkout)? else {
+    let root = root.canonicalize()?;
+    let checkout = checkout.canonicalize()?;
+    let Some(LinkedRoot { owner, .. }) = linked_root(&checkout)? else {
+        return Ok(None);
+    };
+    if !owner.starts_with(&root) || checkout == root {
+        return Ok(None);
+    }
+    let Some(registration) = fresh_registration(&owner, &checkout)? else {
+        return Ok(None);
+    };
+    let Some(candidate) = registration::inspect(&owner, &registration)? else {
         return Ok(None);
     };
     Ok(safety::is_safe(&candidate)?.then_some(candidate))
 }
 
-/// Return a safe candidate only when `path` can be removed from under `root`.
-pub(crate) fn removable(root: &Path, path: &Path) -> Result<Option<Candidate>> {
-    if path == root
-        || !path
-            .join(".git")
-            .symlink_metadata()
-            .is_ok_and(|m| m.is_file())
-    {
-        return Ok(None);
-    }
-    let Some(candidate) = inspect(root, path)? else {
-        return Ok(None);
-    };
-    // Git also removes this checkout's registration in the owner's metadata.
-    if tree::kept_by_ancestor(&candidate.git_dir)?
-        || tree::kept_by_ancestor(&candidate.owner)?
-        || matches!(
-            tree::tree_size(&candidate.git_dir, TreeKind::Contents)?,
-            Measurement::Protected(_)
-        )
-    {
-        return Ok(None);
-    }
-    let parent = path.parent().ok_or("missing checkout parent")?;
-    if contains_working_directory(path)? || !crate::vcs::untracked_in_ancestors(parent, path)? {
-        return Ok(None);
-    }
-    Ok(Some(candidate))
-}
-
 /// Revalidate `expected` and ask Git to remove the checkout without force.
+#[cfg(test)]
 pub(crate) fn remove(root: &Path, checkout: &Path, expected: &Candidate) -> Result<()> {
-    if removable(root, checkout)?.as_ref() != Some(expected) {
+    let Some(registration) = fresh_registration(&expected.owner, &checkout.canonicalize()?)? else {
+        return Err(format!("Git worktree is no longer registered: {checkout:?}").into());
+    };
+    let current = inspect_registered(
+        &root.canonicalize()?,
+        &expected.owner,
+        &registration,
+        cutoff(0),
+    )?;
+    if !matches!(current, Inspection::Eligible(ref measured) if &measured.candidate == expected) {
         return Err(
             format!("Git worktree changed or is no longer safe to remove: {checkout:?}").into(),
         );
     }
+    git_remove(expected)
+}
+
+fn git_remove(expected: &Candidate) -> Result<()> {
     let output = git(
         &expected.owner,
         &["worktree", "remove", "--"],
@@ -85,134 +238,11 @@ pub(crate) fn remove(root: &Path, checkout: &Path, expected: &Candidate) -> Resu
     )?;
     if !output.status.success() {
         return Err(format!(
-            "git worktree remove failed at {checkout:?}: {}",
+            "git worktree remove failed at {:?}: {}",
+            expected.checkout,
             String::from_utf8_lossy(&output.stderr).trim()
         )
         .into());
-    }
-    Ok(())
-}
-
-/// Project-centric listing: Git registrations are discovered from ROOT, including
-/// checkouts outside its directory. Age is only a conservative mtime proxy.
-pub(crate) fn project_command(root: &Path, clean: bool, days: u64) -> Result<()> {
-    let requested = root.canonicalize()?;
-    let listing = git(&requested, &["worktree", "list", "--porcelain", "-z"], None)?;
-    if !listing.status.success() {
-        return Err("git worktree list failed".into());
-    }
-    // Porcelain records are NUL-delimited and separated by empty fields. The
-    // first record identifies the registered main checkout, independent of ROOT.
-    let mut fields = listing.stdout.split(|b| *b == 0);
-    let mut owner = None;
-    for field in fields.by_ref() {
-        if field.is_empty() {
-            break;
-        }
-        if let Some(path) = field
-            .strip_prefix(b"worktree ")
-            .and_then(registration::git_path)
-        {
-            owner = path.canonicalize().ok();
-        }
-    }
-    let Some(owner) = owner else {
-        return Err("could not identify registered main worktree".into());
-    };
-    let cutoff = SystemTime::now()
-        .checked_sub(Duration::from_secs(days.saturating_mul(86400)))
-        .unwrap_or(SystemTime::UNIX_EPOCH);
-    let mut record = Vec::new();
-    for field in fields {
-        if field.is_empty() {
-            if !record.is_empty() {
-                project_record(&owner, &requested, &record, clean, days, cutoff)?;
-                record.clear();
-            }
-        } else {
-            record.push(field);
-        }
-    }
-    if !record.is_empty() {
-        project_record(&owner, &requested, &record, clean, days, cutoff)?;
-    }
-    Ok(())
-}
-
-fn project_record(
-    owner: &Path,
-    requested: &Path,
-    record: &[&[u8]],
-    clean: bool,
-    days: u64,
-    cutoff: SystemTime,
-) -> Result<()> {
-    let Some(raw) = record
-        .first()
-        .and_then(|f| f.strip_prefix(b"worktree "))
-        .and_then(registration::git_path)
-    else {
-        return Ok(());
-    };
-    let shown = raw;
-    let path = raw.canonicalize().ok();
-    let Some(path) = path else {
-        println!("KEEP {:?} (unavailable; registration retained)", shown);
-        return Ok(());
-    };
-    if path == owner {
-        return Ok(());
-    }
-    let disposition = || -> Result<std::result::Result<Candidate, &'static str>> {
-        if requested.starts_with(&path) || contains_working_directory(&path)? {
-            return Ok(Err("contains current working directory"));
-        }
-        let Some(candidate) = removable(owner, &path)? else {
-            return Ok(Err(
-                "dirty, locked, detached, current, or unsafe registration",
-            ));
-        };
-        if candidate.owner != owner || tree::kept_by_ancestor(&path)? {
-            return Ok(Err("different owner or keep marker"));
-        }
-        if !tree::check_root_boundary(&path)?
-            || !matches!(
-                tree::tree_size(&path, TreeKind::LinkedCheckoutRoot)?,
-                Measurement::Bytes(_)
-            )
-        {
-            return Ok(Err(
-                "filesystem boundary, nested administration, or keep marker",
-            ));
-        }
-        if activity_time(&candidate)? > cutoff {
-            return Ok(Err("recent activity"));
-        }
-        Ok(Ok(candidate))
-    };
-    match disposition()? {
-        Err(reason) => println!("KEEP {:?} ({reason})", shown),
-        Ok(candidate) => {
-            println!(
-                "WORKTREE {:?} (branch {}; activity at least {days} days ago)",
-                path, candidate.branch
-            );
-            if clean {
-                if disposition()?.ok().as_ref() != Some(&candidate) {
-                    println!("KEEP {:?} (changed during revalidation)", path);
-                    return Ok(());
-                }
-                let output = git(owner, &["worktree", "remove", "--"], Some(path.as_os_str()))?;
-                if !output.status.success() {
-                    return Err(format!(
-                        "git worktree remove failed: {}",
-                        String::from_utf8_lossy(&output.stderr).trim()
-                    )
-                    .into());
-                }
-                println!("REMOVED {:?}", path);
-            }
-        }
     }
     Ok(())
 }
@@ -221,16 +251,16 @@ fn project_record(
 /// so recent checkout, index, HEAD, reflog, or branch activity keeps the tree.
 fn activity_time(candidate: &Candidate) -> std::io::Result<SystemTime> {
     let mut newest = fs::metadata(&candidate.checkout)?.modified()?;
-    let common = candidate.git_dir.parent().and_then(Path::parent);
-    let mut paths = vec![
+    let common = candidate.owner.join(".git");
+    let paths = [
+        candidate.checkout.join(".git"),
+        candidate.git_dir.clone(),
         candidate.git_dir.join("index"),
         candidate.git_dir.join("HEAD"),
         candidate.git_dir.join("logs/HEAD"),
+        common.join("refs/heads").join(&candidate.branch),
+        common.join("logs/refs/heads").join(&candidate.branch),
     ];
-    if let Some(common) = common {
-        paths.push(common.join("refs/heads").join(&candidate.branch));
-        paths.push(common.join("logs/refs/heads").join(&candidate.branch));
-    }
     for path in paths {
         match fs::metadata(path) {
             Ok(metadata) => newest = newest.max(metadata.modified()?),

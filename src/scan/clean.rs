@@ -3,7 +3,7 @@
 use super::{Candidate, Plan};
 use crate::protection::Protection;
 use crate::{
-    Result, compression, removal,
+    Result, compression,
     tree::{self, Identity},
     vcs::VerifiedWorktrees,
 };
@@ -11,9 +11,13 @@ use crate::{
 impl Plan {
     /// Revalidate one candidate's route, protection status, and identity, then remove it.
     fn apply(&self, item: &Candidate) -> Result<()> {
+        self.check_checkout_scope()?;
         let path = tree::validate_route(&self.root, &item.path, |ancestor| {
-            removal::blocks_descendants(&self.root, ancestor, self.worktrees)
+            self.blocks_descendants(ancestor)
         })?;
+        if crate::worktrees::opaque_checkout(&path)? {
+            return Err(format!("candidate is a Git checkout: {path:?}").into());
+        }
         if tree::kept_by_ancestor(&path)? {
             return Err(format!("refusing to remove {path:?}: {}", Protection::KeepMarker).into());
         }
@@ -27,8 +31,9 @@ impl Plan {
     fn compress(&self, item: &super::CompressionCandidate) -> Result<Option<u64>> {
         let path = self.root.join(item.path.as_path());
         let validate = || -> Result<()> {
+            self.check_checkout_scope()?;
             tree::validate_file_route(&self.root, &item.path, |ancestor| {
-                removal::blocks_descendants(&self.root, ancestor, self.worktrees)
+                self.blocks_descendants(ancestor)
             })?;
             let parent = path.parent().ok_or("missing compression parent")?;
             if tree::kept_by_ancestor(parent)? {
@@ -60,25 +65,36 @@ impl Plan {
     /// a failed directory removal may itself be partial.
     pub(crate) fn delete(self) -> Result<()> {
         let mut bytes = 0_u128;
-        for (index, item) in self.items.iter().enumerate() {
+        let mut deleted = 0;
+        for item in &self.worktrees {
+            let path = self.display_path(item.path());
+            self.remove_worktree(item).map_err(|err| {
+                format!("stopped at {path:?}: {err}; {deleted} prior candidates deleted")
+            })?;
+            bytes += u128::from(item.bytes);
+            deleted += 1;
+            println!("DELETED   {:>12} B  {path:?}", item.bytes);
+        }
+        for item in &self.items {
             self.apply(item).map_err(|err| {
                 format!(
-                    "stopped at {:?}: {err}; {index} prior candidates deleted",
+                    "stopped at {:?}: {err}; {deleted} prior candidates deleted",
                     item.path
                 )
             })?;
             bytes += u128::from(item.removal.bytes);
+            deleted += 1;
             println!("DELETED   {:>12} B  {:?}", item.removal.bytes, item.path);
         }
-        for (index, item) in self.files.iter().enumerate() {
+        for item in &self.files {
             self.remove_file(item).map_err(|err| {
                 format!(
-                    "stopped at {:?}: {err}; {} prior candidates deleted",
-                    item.path,
-                    self.items.len() + index
+                    "stopped at {:?}: {err}; {deleted} prior candidates deleted",
+                    item.path
                 )
             })?;
             bytes += u128::from(item.bytes);
+            deleted += 1;
             println!(
                 "DELETED   {:>12} B  {:?}  [{}]",
                 item.bytes,
@@ -98,10 +114,7 @@ impl Plan {
                 println!("NOT COMPRESSED             {:?}", item.path);
             }
         }
-        println!(
-            "Deleted {} outputs ({bytes} logical bytes).",
-            self.items.len() + self.files.len()
-        );
+        println!("Deleted {deleted} outputs ({bytes} logical bytes).");
         if self.compress_level.is_some() {
             println!("Compressed {compressed} files ({reduced} logical bytes saved).");
         }
@@ -109,8 +122,9 @@ impl Plan {
     }
 
     fn remove_file(&self, item: &super::FileCandidate) -> Result<()> {
+        self.check_checkout_scope()?;
         let path = tree::validate_file_route(&self.root, &item.path, |ancestor| {
-            removal::blocks_descendants(&self.root, ancestor, self.worktrees)
+            self.blocks_descendants(ancestor)
         })?;
         let parent = path.parent().ok_or("missing generated file parent")?;
         if tree::kept_by_ancestor(parent)? {
@@ -149,6 +163,49 @@ mod tests {
         assert!(output.status.success(), "{output:?}");
     }
 
+    #[test]
+    fn worktree_activity_is_revalidated_after_planning() {
+        let temp = tempfile::tempdir().unwrap();
+        let owner = temp.path().join("project");
+        let checkout = temp.path().join("external");
+        fs::create_dir(&owner).unwrap();
+        git(&owner, &["init", "-qb", "main"]);
+        fs::write(owner.join("tracked"), "source").unwrap();
+        git(&owner, &["add", "tracked"]);
+        git(
+            &owner,
+            &[
+                "-c",
+                "user.name=Test",
+                "-c",
+                "user.email=test@example.com",
+                "-c",
+                "commit.gpgsign=false",
+                "commit",
+                "-qm",
+                "initial",
+            ],
+        );
+        git(
+            &owner,
+            &[
+                "worktree",
+                "add",
+                "-qb",
+                "topic",
+                checkout.to_str().unwrap(),
+            ],
+        );
+        let plan = scan::scan(&owner, 50, 0, false, None).unwrap();
+        assert_eq!(plan.worktrees.len(), 1);
+        fs::File::open(checkout.join(".git"))
+            .unwrap()
+            .set_modified(std::time::SystemTime::now() + std::time::Duration::from_secs(60))
+            .unwrap();
+        assert!(plan.delete().is_err());
+        assert!(checkout.join("tracked").exists());
+    }
+
     fn plan_ignored_targets(root: &Path, projects: &[&str]) -> scan::Plan {
         git(root, &["init", "-q"]);
         fs::write(root.join(".gitignore"), "target/\n").unwrap();
@@ -158,7 +215,7 @@ mod tests {
             fs::write(dir.join("Cargo.toml"), "").unwrap();
             fs::write(dir.join("target/.rustc_info.json"), "{}").unwrap();
         }
-        let plan = scan::scan(root, 50, false, false, None).unwrap();
+        let plan = scan::scan(root, 50, 30, false, None).unwrap();
         assert_eq!(plan.items.len(), projects.len());
         plan
     }
@@ -187,7 +244,7 @@ mod tests {
         fs::create_dir_all(&unrelated).unwrap();
         fs::write(unrelated.join("keep.txt"), "not output").unwrap();
 
-        let plan = scan::scan(root, 50, false, false, None).unwrap();
+        let plan = scan::scan(root, 50, 30, false, None).unwrap();
         assert_eq!(plan.items.len(), 1);
         plan.delete().unwrap();
         assert!(!output.exists());
@@ -217,7 +274,7 @@ mod tests {
         fs::write(vite_deps.join("_metadata.json"), "{}").unwrap();
         fs::write(root.join("node_modules/.vite/neighbor.txt"), "preserve").unwrap();
 
-        let plan = scan::scan(root, 0, false, false, None).unwrap();
+        let plan = scan::scan(root, 0, 30, false, None).unwrap();
         assert!(
             plan.items
                 .iter()
@@ -253,7 +310,7 @@ mod tests {
         let root = temp.path();
         let object = object_fixture(root);
         fs::write(root.join("unrelated.obj"), b"MZnot-object").unwrap();
-        let plan = scan::scan(root, 0, false, false, None).unwrap();
+        let plan = scan::scan(root, 0, 30, false, None).unwrap();
         assert_eq!(plan.files.len(), 1);
         plan.delete().unwrap();
         assert!(!object.exists());
@@ -272,7 +329,7 @@ mod tests {
         fs::write(root.join(".ninja_deps"), deps).unwrap();
         fs::write(root.join(".ninja_log.backup"), "# ninja log v7\n").unwrap();
 
-        let plan = scan::scan(root, 0, false, false, None).unwrap();
+        let plan = scan::scan(root, 0, 30, false, None).unwrap();
         assert_eq!(plan.files.len(), 2);
         fs::write(root.join(".ninja_log"), "replaced").unwrap();
         assert!(plan.delete().is_err());
@@ -293,7 +350,7 @@ mod tests {
         fs::write(root.join(".ninja_deps"), deps).unwrap();
         fs::write(root.join(".ninja_log.backup"), "keep").unwrap();
 
-        let plan = scan::scan(root, 0, false, false, None).unwrap();
+        let plan = scan::scan(root, 0, 30, false, None).unwrap();
         assert_eq!(plan.files.len(), 2);
         plan.delete().unwrap();
         assert!(!root.join(".ninja_log").exists());
@@ -309,7 +366,7 @@ mod tests {
         git(root, &["init", "-q"]);
         fs::write(root.join(".gitignore"), "*.o\n").unwrap();
         let object = object_fixture(root);
-        let plan = scan::scan(root, 0, false, false, None).unwrap();
+        let plan = scan::scan(root, 0, 30, false, None).unwrap();
         assert_eq!(plan.files.len(), 1);
         plan.delete().unwrap();
         assert!(!object.exists());
@@ -334,7 +391,7 @@ mod tests {
         assert!(!crate::scan::files::generated_object(&object, project));
         fs::write(&makefile, "obj/unit.obj: src/unit.cpp\n").unwrap();
         assert!(!crate::scan::files::generated_object(&object, &objects));
-        scan::scan(project, 0, false, false, None)
+        scan::scan(project, 0, 30, false, None)
             .unwrap()
             .delete()
             .unwrap();
@@ -378,7 +435,7 @@ mod tests {
 
         assert!(!crate::scan::files::generated_object(&executable, root));
         assert!(crate::scan::files::generated_object(&dotted, root));
-        let plan = scan::scan(root, 0, false, false, None).unwrap();
+        let plan = scan::scan(root, 0, 30, false, None).unwrap();
         assert_eq!(plan.files.len(), 1);
         plan.delete().unwrap();
         assert!(executable.exists());
@@ -397,7 +454,7 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path();
         let object = object_fixture(root);
-        let plan = scan::scan(root, 0, false, false, None).unwrap();
+        let plan = scan::scan(root, 0, 30, false, None).unwrap();
         fs::remove_file(root.join("unit.c")).unwrap();
         assert!(plan.delete().is_err());
         assert!(object.exists());
@@ -452,7 +509,7 @@ mod tests {
         fs::create_dir(root.join("target")).unwrap();
         fs::write(root.join("Cargo.toml"), "").unwrap();
         fs::write(root.join("target/.rustc_info.json"), "{}").unwrap();
-        let plan = scan::scan(root, 50, false, false, None).unwrap();
+        let plan = scan::scan(root, 50, 30, false, None).unwrap();
 
         fs::remove_file(root.join("Cargo.toml")).unwrap();
         assert!(plan.delete().is_err());
@@ -468,7 +525,7 @@ mod tests {
         fs::create_dir(&target).unwrap();
         fs::write(root.join("Cargo.toml"), "").unwrap();
         fs::write(target.join(".rustc_info.json"), "{}").unwrap();
-        let plan = scan::scan(root, 50, false, false, None).unwrap();
+        let plan = scan::scan(root, 50, 30, false, None).unwrap();
 
         fs::rename(&target, root.join("old-target")).unwrap();
         fs::create_dir(&target).unwrap();
@@ -484,7 +541,7 @@ mod tests {
         let root = temp.path();
         let source = root.join("large.bin");
         fs::write(&source, vec![b'x'; 1024 * 1024]).unwrap();
-        let plan = scan::scan(root, 0, false, false, Some(3)).unwrap();
+        let plan = scan::scan(root, 0, 30, false, Some(3)).unwrap();
         assert_eq!(plan.compressions.len(), 1);
         fs::write(root.join(crate::tree::KEEP_MARKER), "").unwrap();
         assert!(plan.delete().is_err());

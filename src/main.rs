@@ -5,7 +5,7 @@
 //! purgo                              # Preview the current directory
 //! purgo scan ~/projects --large-mib 100
 //! purgo scan ~/projects --json       # Emit the read-only preview as JSON
-//! purgo worktrees ~/projects/app    # Find this project’s registered linked checkouts
+//! purgo scan ~/projects/app --older-than-days 60  # Keep Git checkouts with activity in the last 60 days
 //! purgo scan ~/projects --compress-large=7  # Preview large files to replace with .zst archives
 //! purgo unpack archive.zst           # Restore an archive (Linux, macOS, Windows)
 //! purgo clean ~/projects             # Rescan and permanently delete eligible outputs
@@ -50,6 +50,7 @@ use std::{
 };
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
+const DEFAULT_WORKTREE_AGE_DAYS: u64 = 7;
 
 /// Count a dangling symlink as present; propagate lookup errors other than `NotFound`.
 fn present(path: &Path) -> io::Result<bool> {
@@ -72,7 +73,7 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Action {
-    /// Preview recognizable build outputs and flag large files for review.
+    /// Preview generated files, caches, and stale registered Git worktrees.
     Scan {
         #[command(flatten)]
         args: ScanArgs,
@@ -80,21 +81,10 @@ enum Action {
         #[arg(long)]
         json: bool,
     },
-    /// Permanently delete recognized outputs. Use `scan` for a read-only preview.
+    /// Delete verified outputs and stale registered Git worktrees. Preview with `scan`.
     Clean(ScanArgs),
     /// Decode a `.zst` archive beside itself without replacing an existing path (Linux/macOS/Windows).
     Unpack { file: PathBuf },
-    /// Preview or conservatively remove clean, stale linked Git worktrees owned by ROOT.
-    Worktrees {
-        #[arg(default_value = ".")]
-        root: PathBuf,
-        /// Remove eligible worktrees; without this option the command is read-only.
-        #[arg(long)]
-        clean: bool,
-        /// Minimum age in days (based on observable checkout and Git activity; default 30).
-        #[arg(long, default_value_t = 30)]
-        older_than_days: u64,
-    },
 }
 
 #[derive(Args)]
@@ -104,41 +94,32 @@ struct ScanArgs {
     /// Minimum size in MiB for large-file review and optional compression.
     #[arg(long, default_value_t = 50)]
     large_mib: u64,
-    /// Include clean, branch-backed Git linked checkouts under ROOT.
-    #[arg(long)]
-    worktrees: bool,
+    /// Minimum age of registered Git worktrees (including external checkouts), in days.
+    #[arg(long, default_value_t = DEFAULT_WORKTREE_AGE_DAYS)]
+    older_than_days: u64,
     /// Replace eligible large files with .zst archives (Linux/macOS/Windows; 1–10, default 3, 0 disables).
     #[arg(long, value_name = "LEVEL", num_args = 0..=1, require_equals = true, default_missing_value = "3", value_parser = clap::value_parser!(u8).range(0..=10))]
     compress_large: Option<u8>,
 }
 
+impl ScanArgs {
+    fn scan(&self, json: bool) -> Result<scan::Plan> {
+        scan::scan(
+            &self.root,
+            self.large_mib,
+            self.older_than_days,
+            json,
+            self.compress_large,
+        )
+    }
+}
+
 /// Dispatch the requested action, defaulting to a preview of the current directory.
 fn main() -> Result<()> {
     match Cli::parse().command {
-        Some(Action::Clean(args)) => scan::scan(
-            &args.root,
-            args.large_mib,
-            args.worktrees,
-            false,
-            args.compress_large,
-        )?
-        .delete(),
+        Some(Action::Clean(args)) => args.scan(false)?.delete(),
         Some(Action::Unpack { file }) => unpack::unpack(&file),
-        Some(Action::Worktrees {
-            root,
-            clean,
-            older_than_days,
-        }) => worktrees::project_command(&root, clean, older_than_days),
-        Some(Action::Scan { args, json }) => {
-            scan::scan(
-                &args.root,
-                args.large_mib,
-                args.worktrees,
-                json,
-                args.compress_large,
-            )?;
-            Ok(())
-        }
-        None => scan::scan(Path::new("."), 50, false, false, None).map(|_| ()),
+        Some(Action::Scan { args, json }) => args.scan(json).map(|_| ()),
+        None => scan::scan(Path::new("."), 50, DEFAULT_WORKTREE_AGE_DAYS, false, None).map(|_| ()),
     }
 }

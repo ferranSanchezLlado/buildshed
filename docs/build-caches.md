@@ -12,6 +12,9 @@
 | Zig | `.zig-cache/`, `zig-cache/` | `build.zig`, hash manifests and a cached build runner; mixed global caches and installed `zig-out/` binaries stay |
 | Mix / rebar3 | One compiled app (Mix) or one `ebin/` (rebar3) under `_build/` | Generated `.app` and BEAM files plus a Mix compiler manifest or corresponding local Erlang sources; the shared `_build/` stays |
 | tox | One `.tox/<env>/` | `tox.ini`, virtualenv metadata and a matching tox runner identity; sibling environments stay |
+| pre-commit (multiple languages) | One completed hook environment | Explicit local cache setting, install-state metadata, and the store database linking the repository to the project's config. Hook repositories stay |
+| Terraform / OpenTofu | One installed provider version and platform | Project configuration and a matching `h1:` package hash in `.terraform.lock.hcl`. Other providers, backend metadata and state stay |
+| Julia | `.julia/compiled/vX.Y/<package>/` inside a project | Package UUID, Julia cache filename and binary precompile header agree. Mixed directories, native package images and the user's default depot stay |
 | Dune / Cabal | `_build/`, `dist-newstyle/` | Dune's `.db` and `.digest-db`, or Cabal's build plan and compiler cache |
 | Maven / sbt / Gradle | `target/`, `build/` | Project manifest and tool-specific compiler or build metadata |
 | Gradle | `.gradle/buildOutputCleanup/` | Settings file plus `cache.properties`; the rest of `.gradle` stays |

@@ -2,6 +2,9 @@
 
 use std::{fs, io::Read, path::Path};
 
+#[path = "typescript.rs"]
+mod typescript;
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum Hint {
     CompilerObject,
@@ -9,6 +12,7 @@ pub(super) enum Hint {
     NinjaDeps,
     SConsign,
     JavaClass,
+    TypeScriptBuildInfo,
 }
 
 impl Hint {
@@ -19,6 +23,7 @@ impl Hint {
             Self::NinjaDeps => "Ninja dependency database",
             Self::SConsign => "SCons signature database",
             Self::JavaClass => "Java class output",
+            Self::TypeScriptBuildInfo => "TypeScript incremental build info",
         }
     }
 }
@@ -27,7 +32,7 @@ impl Hint {
 pub(super) fn possible_name(path: &Path) -> bool {
     matches!(
         path.extension().and_then(|e| e.to_str()),
-        Some("o" | "obj" | "class")
+        Some("o" | "obj" | "class" | "tsbuildinfo")
     ) || matches!(
         path.file_name().and_then(|n| n.to_str()),
         Some(".ninja_log" | ".ninja_deps" | ".sconsign.dblite")
@@ -53,6 +58,9 @@ pub(super) fn recognize(path: &Path, scope: &Path) -> Option<Hint> {
         }
         _ if name.ends_with(".class") && java_class(path) && java_source_evidence(path, scope) => {
             Hint::JavaClass
+        }
+        _ if name.ends_with(".tsbuildinfo") && typescript::matches(path) => {
+            Hint::TypeScriptBuildInfo
         }
         _ => return None,
     };

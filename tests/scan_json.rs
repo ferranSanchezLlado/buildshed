@@ -144,7 +144,7 @@ fn clean_json_is_rejected_and_failed_scan_has_no_summary() {
 }
 
 #[test]
-fn mid_scan_git_failure_leaves_partial_records_without_summary() {
+fn malformed_git_pointer_preserves_subtree_and_allows_scan_to_finish() {
     let tmp = tempdir().unwrap();
     let project = tmp.path().join("broken");
     fs::write(tmp.path().join(".DS_Store"), "review first").unwrap();
@@ -153,10 +153,11 @@ fn mid_scan_git_failure_leaves_partial_records_without_summary() {
     fs::write(project.join("target/.rustc_info.json"), "{}").unwrap();
     fs::write(project.join(".git"), "invalid pointer").unwrap();
     let output = scan(tmp.path(), &[]);
-    assert!(!output.status.success() && !output.stderr.is_empty());
-    let rows = jsonl(&String::from_utf8(output.stdout).unwrap());
-    assert_eq!(rows.len(), 1);
+    let rows = successful_rows(&output);
     assert_eq!(rows[0]["type"], "review");
+    assert_eq!(rows.last().unwrap()["type"], "summary");
+    assert_eq!(rows.last().unwrap()["candidates"], 0);
+    assert!(project.join("target/.rustc_info.json").is_file());
 }
 
 #[test]
@@ -192,7 +193,7 @@ fn worktree_records_include_path_and_branch() {
         ],
     );
 
-    let output = scan(&root, &["--worktrees"]);
+    let output = scan(&root, &["--older-than-days", "0"]);
     let rows = successful_rows(&output);
     assert!(rows.iter().any(|r| {
         r["v"] == 1
@@ -203,4 +204,11 @@ fn worktree_records_include_path_and_branch() {
     }));
     assert_eq!(rows.last().unwrap()["type"], "summary");
     assert!(linked.join("tracked").is_file());
+
+    let rows = successful_rows(&scan(&main, &["--older-than-days", "0"]));
+    let external = linked.canonicalize().unwrap();
+    assert!(rows.iter().any(|r| r["type"] == "worktree"
+        && r["branch"] == "json-topic"
+        && r["path"]["text"].as_str().map(Path::new) == Some(external.as_path())));
+    assert_eq!(rows.last().unwrap()["candidates"], 1);
 }
