@@ -31,7 +31,8 @@ pub(super) fn recognize(ctx: &Context<'_>) -> crate::Result<Option<super::Match>
 }
 
 /// Find the nearest Maven project in scope and recognize its configured output.
-pub(super) fn recognize_scoped(parent: &Path, output: &Path, scope: &Path) -> Option<super::Match> {
+pub(super) fn maven(ctx: &Context<'_>) -> Option<super::Match> {
+    let (parent, output, scope) = (ctx.parent, ctx.output, ctx.scope);
     if !output.starts_with(scope) || !directory(output, "maven-status") {
         return None;
     }
@@ -46,7 +47,7 @@ pub(super) fn recognize_scoped(parent: &Path, output: &Path, scope: &Path) -> Op
 
 fn maven_build_directory(project: &Path) -> Option<PathBuf> {
     let path = project.join("pom.xml");
-    let xml = super::read_regular(&path, 128 * 1024)?;
+    let xml = crate::file_io::read_regular(&path, 128 * 1024)?;
     let doc = roxmltree::Document::parse(std::str::from_utf8(&xml).ok()?).ok()?;
     let root = doc.root_element();
     if root.tag_name().name() != "project"
@@ -111,6 +112,7 @@ mod tests {
             parent: project,
             output: &output,
             name: "build",
+            scope: project,
         };
         assert!(recognize(&ctx).unwrap().is_some());
 
@@ -123,6 +125,7 @@ mod tests {
             parent: unrelated,
             output: &output,
             name: "build",
+            scope: unrelated,
         };
         assert!(recognize(&ctx).unwrap().is_none());
     }

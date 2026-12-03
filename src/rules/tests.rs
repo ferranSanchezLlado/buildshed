@@ -1,6 +1,6 @@
 //! Cross-ecosystem fixtures for signatures, near misses, and nested-project policies.
 
-use super::{NestedProjectPolicy, is_project_manifest, recognize};
+use super::{Match, NestedProjectPolicy, is_project_manifest, recognize};
 use std::ffi::OsStr;
 use std::fs;
 use tempfile::tempdir;
@@ -18,12 +18,68 @@ fn nested_project_gates_cover_build_outputs_but_not_dependency_or_env_dirs() {
         "App.csproj",
         "App.fsproj",
         "App.vbproj",
+        "App.VCXPROJ",
+        "Project.toml",
+        "JuliaProject.toml",
+        ".terraform.lock.hcl",
+        "composer.json",
+        "project.pbxproj",
+        "contents.xcworkspacedata",
+        "meson.build",
+        "MODULE.bazel",
+        ".pre-commit-config.yaml",
+        "Makefile",
+        "makefile",
+        "GNUmakefile",
     ] {
         assert!(is_project_manifest(OsStr::new(name)), "{name}");
     }
     for name in ["README.md", "package-lock.json", "project.assets.json"] {
         assert!(!is_project_manifest(OsStr::new(name)), "{name}");
     }
+}
+
+#[test]
+fn cargo_markers_block_jvm_fallback_and_maven_precedes_sbt() {
+    let root = tempdir().unwrap();
+    let project = root.path();
+    let output = project.join("target");
+    fs::create_dir_all(output.join("maven-status")).unwrap();
+    fs::create_dir(output.join("streams")).unwrap();
+    let pom = project.join("pom.xml");
+    fs::write(&pom, "<project/>").unwrap();
+    fs::write(project.join("build.sbt"), "").unwrap();
+    let decide = || recognize(project, &output).unwrap();
+    assert_eq!(
+        decide(),
+        Some(Match::build(
+            "use the project's Maven wrapper or mvn package"
+        ))
+    );
+
+    let cargo_marker = output.join(".rustc_info.json");
+    fs::write(&cargo_marker, "{}").unwrap();
+    assert_eq!(decide(), None);
+
+    fs::remove_file(cargo_marker).unwrap();
+    fs::remove_file(pom).unwrap();
+    assert_eq!(decide(), Some(Match::build("sbt compile")));
+}
+
+#[test]
+fn composer_markers_block_phpunit_fallback_without_a_locked_install() {
+    let root = tempdir().unwrap();
+    let project = root.path();
+    let output = project.join(".phpunit.cache");
+    fs::create_dir_all(output.join("composer")).unwrap();
+    fs::write(project.join("composer.json"), "{}").unwrap();
+    fs::write(project.join("phpunit.xml"), "<phpunit/>").unwrap();
+    fs::write(output.join("test-results"), "").unwrap();
+    let decide = || recognize(project, &output).unwrap();
+    assert_eq!(decide(), Some(Match::build("rerun the PHPUnit test suite")));
+
+    fs::write(output.join("composer/installed.json"), "{}").unwrap();
+    assert_eq!(decide(), None);
 }
 
 #[test]

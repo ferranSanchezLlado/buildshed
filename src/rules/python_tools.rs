@@ -1,13 +1,16 @@
 //! Recognize individual tox environments; a container or generic virtualenv is insufficient.
-use super::{Context, Match, file, read_regular};
-use std::path::Path;
+use super::{Context, Match, file};
+use crate::file_io::read_regular;
 
-pub(super) fn recognize(ctx: &Context<'_>, scope: &Path) -> Option<Match> {
+pub(super) fn recognize(ctx: &Context<'_>) -> Option<Match> {
     if ctx.parent.file_name().is_none_or(|name| name != ".tox") {
         return None;
     }
     let project = ctx.parent.parent()?;
-    if !project.starts_with(scope) || !file(project, "tox.ini") || !file(ctx.output, "pyvenv.cfg") {
+    if !project.starts_with(ctx.scope)
+        || !file(project, "tox.ini")
+        || !file(ctx.output, "pyvenv.cfg")
+    {
         return None;
     }
     let bytes = read_regular(&ctx.output.join(".tox-info.json"), 16 * 1024)?;

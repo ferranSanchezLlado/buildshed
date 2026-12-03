@@ -1,6 +1,7 @@
 //! Recognize completed hook environments beneath an explicitly project-local pre-commit store.
 
-use super::{Context, Match, file, read_regular};
+use super::{Context, Match, file};
+use crate::file_io::read_regular;
 use rusqlite::{Connection, OpenFlags};
 use std::{env, path::Path};
 
@@ -26,7 +27,7 @@ const ENVIRONMENT_PREFIXES: &[&str] = &[
     "swift_env",
 ];
 
-pub(super) fn recognize(ctx: &Context<'_>, scope: &Path) -> Option<Match> {
+pub(super) fn recognize(ctx: &Context<'_>) -> Option<Match> {
     let (language_dir, version) = ctx.name.split_once('-')?;
     if version.is_empty()
         || !ENVIRONMENT_PREFIXES.contains(&language_dir)
@@ -36,7 +37,7 @@ pub(super) fn recognize(ctx: &Context<'_>, scope: &Path) -> Option<Match> {
     }
 
     let store = ctx.parent.parent()?;
-    if store == scope || !store.starts_with(scope) || !file(store, "db.db") {
+    if store == ctx.scope || !store.starts_with(ctx.scope) || !file(store, "db.db") {
         return None;
     }
     // pre_commit.store._get_default_directory: an empty setting acts as unset.
@@ -56,7 +57,7 @@ pub(super) fn recognize(ctx: &Context<'_>, scope: &Path) -> Option<Match> {
     let project = store
         .ancestors()
         .skip(1)
-        .take_while(|ancestor| ancestor.starts_with(scope))
+        .take_while(|ancestor| ancestor.starts_with(ctx.scope))
         .find(|ancestor| file(ancestor, MANIFESTS[0]))?;
     if !completed_install(ctx.output) || !registered(store, ctx.parent, &project.join(MANIFESTS[0]))
     {
@@ -92,7 +93,7 @@ fn registered(store: &Path, repository: &Path, config: &Path) -> bool {
         .is_ok_and(|m| m.is_file() && m.len() <= 16 * 1024 * 1024)
         || ["db.db-wal", "db.db-shm", "db.db-journal"]
             .iter()
-            .any(|name| crate::present(&store.join(name)).unwrap_or(true))
+            .any(|name| crate::file_io::present(&store.join(name)).unwrap_or(true))
     {
         return false;
     }

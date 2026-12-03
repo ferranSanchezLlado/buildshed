@@ -46,44 +46,35 @@ const ENTRIES: &[Entry] = &[
     },
 ];
 
-pub(super) fn recognize(ctx: &Context<'_>) -> crate::Result<Option<Match>> {
-    Ok(ENTRIES
-        .iter()
-        .find(|e| {
-            ctx.name == e.output
-                && any(ctx.parent, e.manifests)
-                && e.markers.iter().all(|m| file(ctx.output, m))
-        })
-        .map(|entry| Match::build(entry.hint)))
-}
-
-/// Gradle's `buildOutputCleanup` is only meaningful in a project whose
-/// settings file is inside the active scan scope.
-pub(super) fn recognize_scoped(
-    ctx: &Context<'_>,
-    scope: &std::path::Path,
-) -> crate::Result<Option<Match>> {
-    if mix_app(ctx, scope) {
-        return Ok(Some(Match::build("rerun mix compile")));
+pub(super) fn recognize(ctx: &Context<'_>) -> Option<Match> {
+    if mix_app(ctx) {
+        return Some(Match::build("rerun mix compile"));
     }
-    if ctx.name == "ebin" && rebar_ebin(ctx, scope) {
-        return Ok(Some(Match::build("rebar3 compile")));
+    if ctx.name == "ebin" && rebar_ebin(ctx) {
+        return Some(Match::build("rebar3 compile"));
     }
     if ctx.name == "buildOutputCleanup"
         && ctx.parent.ends_with(".gradle")
         && file(ctx.output, "cache.properties")
         && let Some(project) = ctx.parent.parent()
-        && project.starts_with(scope)
+        && project.starts_with(ctx.scope)
         && any(project, &["settings.gradle", "settings.gradle.kts"])
     {
-        return Ok(Some(Match::build("rerun the Gradle build")));
+        return Some(Match::build("rerun the Gradle build"));
     }
-    recognize(ctx)
+    ENTRIES
+        .iter()
+        .find(|entry| {
+            ctx.name == entry.output
+                && any(ctx.parent, entry.manifests)
+                && entry.markers.iter().all(|marker| file(ctx.output, marker))
+        })
+        .map(|entry| Match::build(entry.hint))
 }
 
 // Mix writes compiler manifests and the application's .app descriptor inside
 // each app's own build subtree. Never match the shared `_build` root.
-fn mix_app(ctx: &Context<'_>, scope: &std::path::Path) -> bool {
+fn mix_app(ctx: &Context<'_>) -> bool {
     if !ctx.parent.ends_with("lib") {
         return false;
     }
@@ -98,7 +89,7 @@ fn mix_app(ctx: &Context<'_>, scope: &std::path::Path) -> bool {
     };
     let app = ctx.name;
     if build.file_name().is_none_or(|name| name != "_build")
-        || !project.starts_with(scope)
+        || !project.starts_with(ctx.scope)
         || !file(project, "mix.exs")
         || !file(ctx.output, ".mix/compile.elixir")
         || !file(ctx.output, &format!("ebin/{app}.app"))
@@ -117,7 +108,7 @@ fn mix_app(ctx: &Context<'_>, scope: &std::path::Path) -> bool {
 
 fn beam_file(path: &std::path::Path) -> bool {
     use std::io::Read;
-    let Ok(mut file) = crate::compression::open_source(path) else {
+    let Ok(mut file) = crate::file_io::open_regular(path) else {
         return false;
     };
     let mut header = [0; 12];
@@ -126,7 +117,7 @@ fn beam_file(path: &std::path::Path) -> bool {
 
 /// Rebar can also store downloaded dependency sources under `_build`.
 /// Only accept an ebin whose modules can all be rebuilt from this project's src/.
-fn rebar_ebin(ctx: &Context<'_>, scope: &std::path::Path) -> bool {
+fn rebar_ebin(ctx: &Context<'_>) -> bool {
     let app = ctx.parent;
     let Some(lib) = app.parent().filter(|p| p.ends_with("lib")) else {
         return false;
@@ -140,7 +131,7 @@ fn rebar_ebin(ctx: &Context<'_>, scope: &std::path::Path) -> bool {
     };
     let Some(owner) = build
         .parent()
-        .filter(|p| p.starts_with(scope) && file(p, "rebar.config"))
+        .filter(|p| p.starts_with(ctx.scope) && file(p, "rebar.config"))
     else {
         return false;
     };
@@ -188,15 +179,16 @@ mod tests {
                 parent,
                 output: &output,
                 name: entry.output,
+                scope: parent,
             };
             fs::write(parent.join(entry.manifests[0]), "").unwrap();
             for marker in entry.markers {
-                assert!(recognize(&ctx).unwrap().is_none());
+                assert!(recognize(&ctx).is_none());
                 let path = output.join(marker);
                 fs::create_dir_all(path.parent().unwrap()).unwrap();
                 fs::write(path, "").unwrap();
             }
-            assert!(recognize(&ctx).unwrap().is_some());
+            assert!(recognize(&ctx).is_some());
         }
     }
 
@@ -211,19 +203,19 @@ mod tests {
         fs::write(output.join(".mix/compile.elixir"), "").unwrap();
         fs::write(output.join("ebin/example.app"), "").unwrap();
         fs::write(output.join("ebin/Elixir.Example.beam"), b"FOR1\0\0\0\0BEAM").unwrap();
-        let ctx = Context {
+        let mut ctx = Context {
             parent: output.parent().unwrap(),
             output: &output,
             name: "example",
+            scope: project,
         };
-        assert!(recognize_scoped(&ctx, project).unwrap().is_some());
-        assert!(
-            recognize_scoped(&ctx, &project.join("elsewhere"))
-                .unwrap()
-                .is_none()
-        );
+        assert!(recognize(&ctx).is_some());
+        let elsewhere = project.join("elsewhere");
+        ctx.scope = &elsewhere;
+        assert!(recognize(&ctx).is_none());
+        ctx.scope = project;
         fs::remove_file(output.join(".mix/compile.elixir")).unwrap();
-        assert!(recognize_scoped(&ctx, project).unwrap().is_none());
+        assert!(recognize(&ctx).is_none());
     }
 
     #[cfg(unix)]
@@ -244,7 +236,8 @@ mod tests {
             parent: output.parent().unwrap(),
             output: &output,
             name: "example",
+            scope: project,
         };
-        assert!(recognize_scoped(&ctx, project).unwrap().is_none());
+        assert!(recognize(&ctx).is_none());
     }
 }

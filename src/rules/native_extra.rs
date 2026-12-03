@@ -13,14 +13,12 @@ pub(super) const MANIFESTS: &[&str] = &[
     "build.zig.zon",
 ];
 
-pub(super) fn recognize(ctx: &Context<'_>, scope: &Path) -> crate::Result<Option<Match>> {
+pub(super) fn recognize(ctx: &Context<'_>) -> crate::Result<Option<Match>> {
     let matched = match ctx.name {
-        ".zig-cache" | "zig-cache" if ctx.parent.starts_with(scope) => {
+        ".zig-cache" | "zig-cache" if ctx.parent.starts_with(ctx.scope) => {
             zig_cache(ctx)?.then(|| Match::build("zig build"))
         }
-        "bazel-out" => {
-            bazel_output(ctx, scope)?.then(|| Match::build("rerun the project's Bazel build"))
-        }
+        "bazel-out" => bazel_output(ctx)?.then(|| Match::build("rerun the project's Bazel build")),
         _ => None,
     };
     Ok(matched)
@@ -33,8 +31,8 @@ fn zig_cache(ctx: &Context<'_>) -> io::Result<bool> {
     if !file(ctx.parent, "build.zig")
         || !directory(ctx.output, "h")
         || !directory(ctx.output, "o")
-        || crate::present(&ctx.output.join("b"))?
-        || crate::present(&ctx.output.join("p"))?
+        || crate::file_io::present(&ctx.output.join("b"))?
+        || crate::file_io::present(&ctx.output.join("p"))?
     {
         return Ok(false);
     }
@@ -75,11 +73,11 @@ fn digest(name: &[u8]) -> bool {
     name.len() == 32 && name.iter().all(u8::is_ascii_hexdigit)
 }
 
-fn bazel_output(ctx: &Context<'_>, scope: &Path) -> io::Result<bool> {
+fn bazel_output(ctx: &Context<'_>) -> io::Result<bool> {
     let Some(execroot) = ctx.parent.parent().filter(|p| p.ends_with("execroot")) else {
         return Ok(false);
     };
-    let Some(output_base) = execroot.parent().filter(|base| base.starts_with(scope)) else {
+    let Some(output_base) = execroot.parent().filter(|base| base.starts_with(ctx.scope)) else {
         return Ok(false);
     };
     if !file(ctx.output, "stable-status.txt") || !file(ctx.output, "volatile-status.txt") {
@@ -88,7 +86,7 @@ fn bazel_output(ctx: &Context<'_>, scope: &Path) -> io::Result<bool> {
     let Some(workspace) = output_base
         .ancestors()
         .skip(1)
-        .take_while(|path| path.starts_with(scope))
+        .take_while(|path| path.starts_with(ctx.scope))
         .find(|path| any(path, BAZEL_MANIFESTS))
     else {
         return Ok(false);
@@ -102,7 +100,7 @@ fn bazel_output(ctx: &Context<'_>, scope: &Path) -> io::Result<bool> {
     }
     let workspace_path = workspace.as_os_str().as_encoded_bytes();
     let mut recorded_path = Vec::new();
-    crate::compression::open_source(&output_base.join(marker))?
+    crate::file_io::open_regular(&output_base.join(marker))?
         .take(workspace_path.len() as u64 + 1)
         .read_to_end(&mut recorded_path)?;
     if recorded_path != workspace_path {
@@ -116,5 +114,5 @@ fn bazel_output(ctx: &Context<'_>, scope: &Path) -> io::Result<bool> {
     } else {
         output_base.join("server")
     };
-    Ok(!crate::present(&daemon_state)?)
+    Ok(!crate::file_io::present(&daemon_state)?)
 }

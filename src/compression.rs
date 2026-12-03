@@ -41,36 +41,6 @@ pub(crate) fn destination(path: &Path) -> PathBuf {
     PathBuf::from(name)
 }
 
-/// Open a source for streaming without following the last path component.
-/// On supported platforms, links and special files cannot become codec input.
-pub(crate) fn open_source(path: &Path) -> io::Result<File> {
-    #[cfg(unix)]
-    let file = {
-        use std::os::unix::fs::OpenOptionsExt;
-        File::options()
-            .read(true)
-            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-            .open(path)?
-    };
-    #[cfg(windows)]
-    let file = windows::open_source(path)?;
-    #[cfg(not(any(unix, windows)))]
-    let file = File::open(path)?;
-    let metadata = file.metadata()?;
-    if !metadata.is_file() {
-        return Err(io::Error::other("input is not a regular file"));
-    }
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::MetadataExt;
-        use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
-        if metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
-            return Err(io::Error::other("input is a reparse point"));
-        }
-    }
-    Ok(file)
-}
-
 /// Compress a regular file beside itself, removing it only after a verified,
 /// collision-safe archive has been durably published.
 ///
@@ -85,11 +55,11 @@ pub(crate) fn archive(
 ) -> crate::Result<Option<u64>> {
     validate()?;
     let dest = destination(path);
-    if crate::present(&dest)? {
+    if crate::file_io::present(&dest)? {
         return Err(format!("archive already exists: {dest:?}").into());
     }
     let parent = path.parent().ok_or("missing archive parent")?;
-    let mut source = open_source(path)?;
+    let mut source = crate::file_io::open_regular(path)?;
     let original = source.metadata()?;
     if original.len() != stamp.bytes {
         return Err("source length changed".into());

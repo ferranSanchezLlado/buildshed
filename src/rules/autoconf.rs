@@ -28,7 +28,8 @@ mod tests {
             recognize(&Context {
                 parent: root.path(),
                 output: &output,
-                name: "autom4te.cache"
+                name: "autom4te.cache",
+                scope: root.path(),
             })
             .unwrap()
             .is_none()

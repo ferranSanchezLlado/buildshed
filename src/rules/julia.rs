@@ -2,12 +2,14 @@
 use super::{Context, Match};
 use std::{fs, io::Read, path::Path};
 
+pub(super) const MANIFESTS: &[&str] = &["Project.toml", "JuliaProject.toml"];
+
 const JI_MAGIC: &[u8; 8] = b"\xfbjli\r\n\x1a\n";
 const TOML_LIMIT: u64 = 4 * 1024 * 1024;
 const JI_HEADER_LIMIT: u64 = 16 * 1024;
 const SLUG_CHARS: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
 
-pub(super) fn recognize(ctx: &Context<'_>, scope: &Path) -> crate::Result<Option<Match>> {
+pub(super) fn recognize(ctx: &Context<'_>) -> crate::Result<Option<Match>> {
     let output = ctx.output;
     let Some((project, package_name, version_dir)) = project_layout(output) else {
         return Ok(None);
@@ -18,7 +20,7 @@ pub(super) fn recognize(ctx: &Context<'_>, scope: &Path) -> crate::Result<Option
     // authority to this recognizer.
     let (Ok(real_output), Ok(real_scope), Ok(real_project)) = (
         output.canonicalize(),
-        scope.canonicalize(),
+        ctx.scope.canonicalize(),
         project.canonicalize(),
     ) else {
         return Ok(None);
@@ -30,8 +32,7 @@ pub(super) fn recognize(ctx: &Context<'_>, scope: &Path) -> crate::Result<Option
         return Ok(None);
     }
 
-    let Some(project_toml) = read_toml_marker(project, &["Project.toml", "JuliaProject.toml"])?
-    else {
+    let Some(project_toml) = read_toml_marker(project, MANIFESTS)? else {
         return Ok(None);
     };
     let Some(manifest) = read_manifest(project, version_dir)? else {
@@ -121,7 +122,7 @@ fn valid_version_dir(name: &str) -> bool {
 fn read_toml_marker(dir: &Path, names: &[&str]) -> crate::Result<Option<toml::Value>> {
     for name in names {
         let path = dir.join(name);
-        let Some(bytes) = super::read_regular(&path, TOML_LIMIT) else {
+        let Some(bytes) = crate::file_io::read_regular(&path, TOML_LIMIT) else {
             continue;
         };
         if let Ok(value) = toml::from_str::<toml::Value>(&String::from_utf8_lossy(&bytes)) {
@@ -142,7 +143,7 @@ fn read_manifest(project: &Path, version_dir: &str) -> crate::Result<Option<toml
         "JuliaManifest.toml".to_owned(),
     ];
     for name in candidates {
-        let Some(bytes) = super::read_regular(&project.join(name), TOML_LIMIT) else {
+        let Some(bytes) = crate::file_io::read_regular(&project.join(name), TOML_LIMIT) else {
             continue;
         };
         if let Ok(parsed) = toml::from_str::<toml::Value>(&String::from_utf8_lossy(&bytes))
@@ -241,7 +242,7 @@ fn ji_slug(name: &str) -> Option<&str> {
 }
 
 fn julia_ji_header(path: &Path) -> crate::Result<bool> {
-    let Ok(file) = crate::compression::open_source(path) else {
+    let Ok(file) = crate::file_io::open_regular(path) else {
         return Ok(false);
     };
     let mut header = Vec::new();

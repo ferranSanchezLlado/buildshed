@@ -28,14 +28,6 @@ mod security;
 pub(super) use publish::publish;
 pub(super) use security::security_matches;
 
-pub(super) fn open_source(path: &Path) -> io::Result<File> {
-    File::options()
-        .read(true)
-        .share_mode(FILE_SHARE_READ | FILE_SHARE_DELETE)
-        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS)
-        .open(path)
-}
-
 fn info<T>(handle: HANDLE, class: FILE_INFO_BY_HANDLE_CLASS) -> io::Result<T> {
     let mut value = std::mem::MaybeUninit::<T>::uninit();
     let ok = unsafe {
@@ -103,7 +95,7 @@ fn has_extended_attributes(handle: HANDLE) -> io::Result<bool> {
 }
 
 pub(super) fn read_stamp(path: &Path) -> io::Result<Option<super::eligible::Stamp>> {
-    let file = open_source(path)?;
+    let file = crate::file_io::open_reparse_point(path)?;
     let handle = file.as_raw_handle().cast();
     let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
     const EXECUTABLE_EXTENSIONS: &[&str] = &[

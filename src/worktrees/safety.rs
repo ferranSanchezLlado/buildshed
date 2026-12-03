@@ -2,7 +2,8 @@
 
 use super::{Candidate, git_outputs};
 use crate::{
-    Result, present,
+    Result,
+    file_io::present,
     vcs::{git, git_has_output},
 };
 use std::{ffi::OsStr, path::Path};

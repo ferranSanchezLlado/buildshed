@@ -20,11 +20,11 @@ struct ArchiveInfo {
     hashes: Option<std::collections::BTreeMap<String, String>>,
 }
 
-pub(super) fn recognize(ctx: &Context<'_>, scope: &Path) -> crate::Result<Option<Match>> {
+pub(super) fn recognize(ctx: &Context<'_>) -> crate::Result<Option<Match>> {
     let Some((project, pip, cache_leaf)) = pip_layout(ctx.output) else {
         return Ok(None);
     };
-    if !project.starts_with(scope) {
+    if !project.starts_with(ctx.scope) {
         return Ok(None);
     }
     if std::env::var_os("HOME").is_some_and(|home| is_home_root(project, Path::new(&home))) {
@@ -142,26 +142,11 @@ fn read_bounded_nofollow(path: &Path, limit: u64) -> std::io::Result<Option<Vec<
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(e),
     };
-    #[cfg(unix)]
-    let file = {
-        use std::os::unix::fs::OpenOptionsExt;
-        match fs::OpenOptions::new()
-            .read(true)
-            .custom_flags(libc::O_NOFOLLOW)
-            .open(path)
-        {
-            Ok(f) => f,
-            Err(e)
-                if e.kind() == std::io::ErrorKind::NotFound
-                    || e.raw_os_error() == Some(libc::ELOOP) =>
-            {
-                return Ok(None);
-            }
-            Err(e) => return Err(e),
-        }
+    let file = match crate::file_io::open_regular(path) {
+        Ok(file) => file,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error),
     };
-    #[cfg(not(unix))]
-    let file = fs::File::open(path)?;
     let actual = file.metadata()?;
     if !actual.is_file() || actual.len() != metadata.len() || actual.len() > limit {
         return Ok(None);
@@ -187,7 +172,7 @@ fn valid_wheel(name: &str) -> bool {
 /// Check normal ZIP local-header, central-directory, and EOCD indicators
 /// without loading potentially large cached wheels into memory.
 fn zip_wheel(path: &Path) -> std::io::Result<bool> {
-    let mut f = match fs::File::open(path) {
+    let mut f = match crate::file_io::open_regular(path) {
         Ok(f) => f,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
         Err(e) => return Err(e),
@@ -237,8 +222,9 @@ mod tests {
             parent: &parent,
             output: &output,
             name,
+            scope: &root,
         };
-        assert!(recognize(&ctx, &root).unwrap().is_some());
+        assert!(recognize(&ctx).unwrap().is_some());
     }
 
     #[test]
@@ -278,8 +264,9 @@ mod tests {
                 parent: &parent,
                 output: &entry,
                 name,
+                scope: &root,
             };
-            assert!(recognize(&ctx, &root).unwrap().is_none(), "{label}");
+            assert!(recognize(&ctx).unwrap().is_none(), "{label}");
         }
     }
 
@@ -304,8 +291,9 @@ mod tests {
             parent: &parent,
             output: &entry,
             name,
+            scope: &root.join("sub"),
         };
-        assert!(recognize(&ctx, &root.join("sub")).unwrap().is_none());
+        assert!(recognize(&ctx).unwrap().is_none());
     }
 
     #[test]
@@ -330,8 +318,9 @@ mod tests {
             parent: &parent,
             output: &entry,
             name,
+            scope: root,
         };
-        assert!(recognize(&ctx, root).unwrap().is_none());
+        assert!(recognize(&ctx).unwrap().is_none());
 
         assert!(is_home_root(root, root));
     }

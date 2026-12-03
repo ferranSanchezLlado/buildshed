@@ -28,11 +28,15 @@
 //! before cleaning: revalidation and deletion are not atomic.
 //!
 //! # Extending purgo
-//! Add output signatures to [`rules`], review hints to [`rules::review`], and
-//! new reasons to keep an output to [`protection::Protection`].
+//! Register directory recognizers and their project manifests in [`rules`].
+//! Use [`file_io`] to read evidence files; [`boundary`] and [`tree`] check
+//! the route to a candidate. [`scan`] builds a plan, and cleanup revalidates
+//! its entries before changing the filesystem. Review-only hints belong in
+//! [`rules::review`].
 //!
 mod boundary;
 mod compression;
+mod file_io;
 mod protection;
 mod relative_path;
 mod removal;
@@ -45,22 +49,12 @@ mod worktrees;
 
 use clap::{Args, Parser, Subcommand};
 use std::{
-    io,
     num::NonZeroUsize,
     path::{Path, PathBuf},
 };
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 const DEFAULT_WORKTREE_AGE_DAYS: u64 = 7;
-
-/// Count a dangling symlink as present; propagate lookup errors other than `NotFound`.
-fn present(path: &Path) -> io::Result<bool> {
-    match path.symlink_metadata() {
-        Ok(_) => Ok(true),
-        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
-        Err(e) => Err(e),
-    }
-}
 
 #[derive(Parser)]
 #[command(

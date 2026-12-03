@@ -14,8 +14,8 @@ pub(crate) fn unpack(archive: &Path) -> crate::Result<()> {
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or(Path::new("."));
 
-    let source = crate::compression::open_source(archive)?;
-    if crate::present(&dest)? {
+    let source = crate::file_io::open_regular(archive)?;
+    if crate::file_io::present(&dest)? {
         return Err(format!("output already exists: {dest:?}").into());
     }
 

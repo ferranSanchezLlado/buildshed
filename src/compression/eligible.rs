@@ -323,7 +323,7 @@ mod windows_tests {
         let path = dir.path().join("ordinary.bin");
         fs::write(&path, b"ordinary payload").unwrap();
         let stamp = Stamp::read(&path).unwrap().expect("ordinary NTFS file");
-        let file = super::super::windows::open_source(&path).unwrap();
+        let file = crate::file_io::open_regular(&path).unwrap();
         assert!(super::super::windows::matches_stamp(&file, &stamp).unwrap());
         assert!(super::super::windows::allocated(&file).unwrap() > 0);
     }

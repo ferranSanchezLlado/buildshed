@@ -1,0 +1,266 @@
+//! Read-only discovery. Findings are delivered in traversal order.
+
+use super::{
+    build_files, display_path,
+    plan::{Candidate, CompressionCandidate, DirectoryCandidate, FileCandidate},
+    projects::ScanScope,
+};
+use crate::{
+    Result,
+    boundary::{EntryKind, EntryMetadata},
+    compression::{self, eligible::Stamp},
+    file_io::present,
+    protection::Protection,
+    relative_path::RelativePath,
+    removal::{self, Decision},
+    rules::review::{self, ReviewFiles},
+    tree::{self, Identity},
+    vcs::VerifiedWorktrees,
+    worktrees::{self, Inspection},
+};
+use std::{
+    collections::HashSet,
+    fs::{self, DirEntry},
+    path::{Path, PathBuf},
+};
+
+pub(super) enum Finding<'a> {
+    Candidate(Candidate),
+    Compression(CompressionCandidate),
+    Protected { path: &'a Path, reason: Protection },
+    Review { path: &'a Path, bytes: u64 },
+}
+
+pub(super) struct ReviewOptions {
+    pub(super) threshold: u64,
+    pub(super) compress_level: Option<u8>,
+}
+
+pub(super) fn discover(
+    scope: &ScanScope,
+    root_metadata: &EntryMetadata,
+    inherited_keep: bool,
+    allow_cleanup: bool,
+    review: Option<ReviewOptions>,
+    mut emit: impl FnMut(Finding<'_>) -> Result<()>,
+) -> Result<()> {
+    let mut walker = Walker {
+        scope,
+        review,
+        verified: VerifiedWorktrees::default(),
+        seen_checkouts: HashSet::new(),
+        emit: &mut emit,
+    };
+    if inherited_keep {
+        walker.protected(&scope.root, Protection::KeepMarker)?;
+    }
+    if let Some(linked) = &scope.linked_root
+        && !tree::kept_by_ancestor(&scope.root)?
+    {
+        walker.visit_project(&linked.owner)?;
+    }
+    walker.walk(&scope.root, root_metadata, allow_cleanup)
+}
+
+struct Walker<'a> {
+    scope: &'a ScanScope,
+    review: Option<ReviewOptions>,
+    verified: VerifiedWorktrees,
+    seen_checkouts: HashSet<PathBuf>,
+    emit: &'a mut dyn FnMut(Finding<'_>) -> Result<()>,
+}
+
+impl Walker<'_> {
+    fn walk(
+        &mut self,
+        dir: &Path,
+        metadata: &EntryMetadata,
+        mut allow_cleanup: bool,
+    ) -> Result<()> {
+        if tree::administrative_dir(dir)? {
+            return Ok(());
+        }
+        let mut entries = fs::read_dir(dir)?
+            .map(|entry| entry.map(|entry| (entry.file_name(), entry)))
+            .collect::<std::io::Result<Vec<_>>>()?;
+        let is_main_project = match entries.iter().find(|(name, _)| name == ".git") {
+            Some((_, entry)) if entry.file_type()?.is_dir() => true,
+            Some(_) if dir != self.scope.root || self.scope.linked_root.is_none() => return Ok(()),
+            _ => false,
+        };
+        entries.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+        if allow_cleanup && entries.iter().any(|(name, _)| name == tree::KEEP_MARKER) {
+            self.protected(dir, Protection::KeepMarker)?;
+            allow_cleanup = false;
+        }
+        if is_main_project && allow_cleanup && !self.visit_project(dir)? {
+            return Ok(());
+        }
+        let review = self
+            .review
+            .as_ref()
+            .map(|_| review::for_directory(dir, entries.iter().map(|(name, _)| name.as_os_str())));
+        for (name, entry) in entries {
+            if tree::metadata_name(&name) {
+                continue;
+            }
+            let ty = entry.file_type()?;
+            if ty.is_dir() {
+                self.visit_directory(&dir.join(&name), metadata, allow_cleanup)?;
+            } else if ty.is_file() {
+                self.visit_file(dir, &entry, metadata, allow_cleanup, review.as_ref())?;
+            }
+        }
+        Ok(())
+    }
+
+    fn visit_directory(
+        &mut self,
+        path: &Path,
+        parent_metadata: &EntryMetadata,
+        mut allow_cleanup: bool,
+    ) -> Result<()> {
+        let metadata = EntryMetadata::read(path)?;
+        if !matches!(metadata.kind, EntryKind::Directory)
+            || metadata.crosses_from(parent_metadata)?
+        {
+            return Ok(());
+        }
+        if allow_cleanup {
+            match removal::inspect(&self.scope.root, path, &mut self.verified)? {
+                Decision::Eligible(removal) => {
+                    let item = DirectoryCandidate {
+                        path: self.relative(path)?,
+                        identity: Identity::from_metadata(&path.symlink_metadata()?),
+                        removal,
+                    };
+                    return (self.emit)(Finding::Candidate(Candidate::Directory(item)));
+                }
+                Decision::Protected(reason) => {
+                    self.protected(path, reason)?;
+                    allow_cleanup = false;
+                }
+                Decision::Unrecognized => (),
+            }
+        }
+        self.walk(path, &metadata, allow_cleanup)
+    }
+
+    fn visit_file(
+        &mut self,
+        dir: &Path,
+        entry: &DirEntry,
+        parent_metadata: &EntryMetadata,
+        allow_cleanup: bool,
+        review: Option<&ReviewFiles>,
+    ) -> Result<()> {
+        let bytes = entry.metadata()?.len();
+        let path = entry.path();
+        if allow_cleanup
+            && build_files::possible_name(&path)
+            && !EntryMetadata::read(&path)?.crosses_from(parent_metadata)?
+            && let Some(hint) = build_files::recognize(&path, &self.scope.root)
+            && removal::protection_during_scan(&mut self.verified, dir, &path).is_none()
+        {
+            let item = FileCandidate {
+                path: self.relative(&path)?,
+                bytes,
+                identity: Identity::from_metadata(&entry.metadata()?),
+                hint,
+            };
+            return (self.emit)(Finding::Candidate(Candidate::File(item)));
+        }
+        let Some((options, review)) = self.review.as_ref().zip(review) else {
+            return Ok(());
+        };
+        let large = bytes >= options.threshold;
+        if !large && !review.matches(dir, &entry.file_name()) {
+            return Ok(());
+        }
+        if allow_cleanup
+            && large
+            && bytes != 0
+            && let Some(level) = options.compress_level
+            && let Some(item) = self.compression_candidate(&path, parent_metadata, level)?
+        {
+            return (self.emit)(Finding::Compression(item));
+        }
+        (self.emit)(Finding::Review {
+            path: path.strip_prefix(&self.scope.root)?,
+            bytes,
+        })
+    }
+
+    /// Require both the source and destination names to be eligible in every enclosing repository.
+    fn compression_candidate(
+        &mut self,
+        path: &Path,
+        parent_metadata: &EntryMetadata,
+        level: u8,
+    ) -> Result<Option<CompressionCandidate>> {
+        let destination = compression::destination(path);
+        if compression::reserved(path) || present(&destination)? {
+            return Ok(None);
+        }
+        if EntryMetadata::read(path)?.crosses_from(parent_metadata)? {
+            return Ok(None);
+        }
+        let Some(stamp) = Stamp::read(path)? else {
+            return Ok(None);
+        };
+        let parent = path.parent().ok_or("missing compression parent")?;
+        if removal::protection_during_scan(&mut self.verified, parent, path).is_some()
+            || removal::protection_during_scan(&mut self.verified, parent, &destination).is_some()
+        {
+            return Ok(None);
+        }
+        Ok(Some(CompressionCandidate {
+            path: self.relative(path)?,
+            stamp,
+            level,
+        }))
+    }
+
+    /// Return whether independent cleanup may proceed in this directory.
+    fn visit_project(&mut self, dir: &Path) -> Result<bool> {
+        let Some(checkouts) = worktrees::checkouts(dir)? else {
+            self.protected(dir, Protection::VersionControlMetadata)?;
+            return Ok(false);
+        };
+        for registration in checkouts {
+            let path = &registration.path;
+            if self.seen_checkouts.contains(path) || !self.scope.checkout_route(path) {
+                continue;
+            }
+            match worktrees::inspect_registered(
+                &self.scope.root,
+                dir,
+                &registration,
+                self.scope.worktree_cutoff,
+            )? {
+                Inspection::Eligible(item) => {
+                    (self.emit)(Finding::Candidate(Candidate::Worktree(item)))?;
+                }
+                Inspection::Protected(reason) => self.protected(path, reason)?,
+                Inspection::Retained => continue,
+            }
+            self.seen_checkouts.insert(registration.path);
+        }
+        Ok(true)
+    }
+
+    fn protected(&mut self, path: &Path, reason: Protection) -> Result<()> {
+        let path = if path == self.scope.root {
+            Path::new(".")
+        } else {
+            display_path(&self.scope.root, path)
+        };
+        (self.emit)(Finding::Protected { path, reason })
+    }
+
+    fn relative(&self, path: &Path) -> Result<RelativePath> {
+        Ok(RelativePath::try_from(
+            path.strip_prefix(&self.scope.root)?.to_owned(),
+        )?)
+    }
+}

@@ -38,6 +38,7 @@ mod tests {
             parent: project,
             output: &output,
             name: ".build",
+            scope: project,
         };
         assert_eq!(
             recognize(&ctx).unwrap().unwrap().nested_projects,

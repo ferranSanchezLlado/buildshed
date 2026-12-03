@@ -4,7 +4,7 @@ use crate::protection::Protection;
 use crate::{
     Result,
     boundary::{EntryKind, EntryMetadata},
-    present,
+    file_io::present,
     relative_path::RelativePath,
     rules,
     vcs::OTHER_VCS,
@@ -211,7 +211,7 @@ fn generated_makefile(path: &Path) -> bool {
         return false;
     }
     let mut header = [0; b"# CMAKE generated file: DO NOT EDIT!".len()];
-    crate::compression::open_source(path).is_ok_and(|mut file| {
+    crate::file_io::open_regular(path).is_ok_and(|mut file| {
         file.read_exact(&mut header).is_ok() && &header == b"# CMAKE generated file: DO NOT EDIT!"
     })
 }

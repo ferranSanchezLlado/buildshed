@@ -4,7 +4,7 @@ use crate::protection::Protection;
 mod ignore;
 mod index;
 
-use crate::{Result, present};
+use crate::{Result, file_io::present};
 use ignore::IgnoreProcess;
 use index::{INDEX_LIMIT, TOTAL_INDEX_LIMIT, TrackedPaths, git_tracked};
 use std::{

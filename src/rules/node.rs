@@ -102,7 +102,8 @@ pub(super) fn recognize(ctx: &Context<'_>) -> crate::Result<Option<super::Match>
 /// Scoped project-local cache recognition. The candidate must be directly
 /// inside the cache directory, and ownership is the manifest immediately
 /// above that candidate's `node_modules`.
-pub(super) fn recognize_scoped(parent: &Path, output: &Path, scope: &Path) -> Option<Match> {
+pub(super) fn tool_cache(ctx: &Context<'_>) -> Option<Match> {
+    let (parent, output, scope) = (ctx.parent, ctx.output, ctx.scope);
     let name = output.file_name()?.to_str()?;
     if parent.file_name()? == ".cache" {
         let nm = parent.parent()?;
@@ -138,20 +139,9 @@ pub(super) fn recognize_scoped(parent: &Path, output: &Path, scope: &Path) -> Op
 /// dependency declaration in the nearest package manifest.
 fn package_has_dependency(project: &Path, package: &str) -> bool {
     let path = project.join("package.json");
-    let Ok(meta) = path.symlink_metadata() else {
+    let Some(bytes) = crate::file_io::read_regular(&path, 1024 * 1024) else {
         return false;
     };
-    if !meta.file_type().is_file() || meta.len() > 1024 * 1024 {
-        return false;
-    }
-    use std::io::Read;
-    let Ok(file) = crate::compression::open_source(&path) else {
-        return false;
-    };
-    let mut bytes = Vec::new();
-    if file.take(1024 * 1024 + 1).read_to_end(&mut bytes).is_err() || bytes.len() > 1024 * 1024 {
-        return false;
-    }
     let Ok(manifest) = serde_json::from_slice::<serde_json::Value>(&bytes) else {
         return false;
     };
@@ -174,6 +164,7 @@ pub(super) fn review_file(name: &OsStr) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::rules::recognize_in_scope;
     use std::fs;
 
     #[test]
@@ -198,7 +189,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(
-            recognize_scoped(cache.parent().unwrap(), &cache, root),
+            recognize_in_scope(cache.parent().unwrap(), &cache, root).unwrap(),
             Some(Match::cache("rerun the Node.js build or tool"))
         );
 
@@ -214,12 +205,16 @@ mod tests {
             r#"{"dependencies":{"webpack":"^5"}}"#,
         )
         .unwrap();
-        assert!(recognize_scoped(nested.parent().unwrap(), &nested, root).is_some());
+        assert!(
+            recognize_in_scope(nested.parent().unwrap(), &nested, root)
+                .unwrap()
+                .is_some()
+        );
 
         let counterfeit = root.join("node_modules/.cache/user-data");
         fs::create_dir(&counterfeit).unwrap();
         assert_eq!(
-            recognize_scoped(counterfeit.parent().unwrap(), &counterfeit, root),
+            recognize_in_scope(counterfeit.parent().unwrap(), &counterfeit, root).unwrap(),
             None
         );
     }
@@ -236,9 +231,10 @@ mod tests {
             r#"{"devDependencies":{"vite":"^5"}}"#,
         )
         .unwrap();
-        assert!(recognize_scoped(&root.join("node_modules/.vite"), &deps, root).is_some());
+        let recognize_deps = || recognize_in_scope(deps.parent().unwrap(), &deps, root).unwrap();
+        assert!(recognize_deps().is_some());
         fs::write(root.join("package.json"), "{}").unwrap();
-        assert!(recognize_scoped(&root.join("node_modules/.vite"), &deps, root).is_none());
+        assert!(recognize_deps().is_none());
     }
 
     #[test]
@@ -254,6 +250,7 @@ mod tests {
             parent,
             output: &output,
             name: ".parcel-cache",
+            scope: parent,
         };
         assert_eq!(recognize(&ctx).unwrap(), None);
         fs::write(parent.join(".parcelrc"), "{}").unwrap();

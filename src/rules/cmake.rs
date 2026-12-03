@@ -20,11 +20,11 @@ pub(super) fn recognize(ctx: &Context<'_>) -> crate::Result<Option<super::Match>
 /// CMake records both sides of `cmake -S SOURCE -B OUTPUT` in its cache.
 /// Compare those paths with directories already reached by the scanner; never
 /// follow a path supplied by the cache to establish ownership.
-pub(super) fn configured(ctx: &Context<'_>, scope: &Path) -> Option<super::Match> {
+pub(super) fn configured(ctx: &Context<'_>) -> Option<super::Match> {
     if !file(ctx.output, "CMakeCache.txt") || !file(ctx.output, "CMakeFiles/cmake.check_cache") {
         return None;
     }
-    let bytes = super::read_regular(&ctx.output.join("CMakeCache.txt"), 512 * 1024)?;
+    let bytes = crate::file_io::read_regular(&ctx.output.join("CMakeCache.txt"), 512 * 1024)?;
     let text = std::str::from_utf8(&bytes).ok()?;
     let cached = |key| {
         let mut values = text.lines().filter_map(|line| line.strip_prefix(key));
@@ -38,7 +38,7 @@ pub(super) fn configured(ctx: &Context<'_>, scope: &Path) -> Option<super::Match
     let owner = ctx
         .parent
         .ancestors()
-        .take_while(|p| p.starts_with(scope))
+        .take_while(|p| p.starts_with(ctx.scope))
         .find(|p| file(p, "CMakeLists.txt"))?;
     (source == owner).then(|| super::Match::build(HINT))
 }
@@ -66,17 +66,18 @@ mod tests {
             output.display()
         );
         fs::write(&cache, &text).unwrap();
-        let ctx = Context {
+        let context = |scope| Context {
             parent: &parent,
             output: &output,
             name: "debug",
+            scope,
         };
-        assert!(super::configured(&ctx, owner).is_some());
-        assert!(super::configured(&ctx, &parent).is_none());
+        assert!(super::configured(&context(owner)).is_some());
+        assert!(super::configured(&context(&parent)).is_none());
         fs::write(&cache, text.replace("debug", "release")).unwrap();
-        assert!(super::configured(&ctx, owner).is_none());
+        assert!(super::configured(&context(owner)).is_none());
         fs::write(&cache, format!("{text}{text}")).unwrap();
-        assert!(super::configured(&ctx, owner).is_none());
+        assert!(super::configured(&context(owner)).is_none());
     }
 
     #[test]
@@ -93,6 +94,7 @@ mod tests {
             parent: project,
             output: &output,
             name: "build",
+            scope: project,
         };
         assert!(recognize(&ctx).unwrap().is_some());
 

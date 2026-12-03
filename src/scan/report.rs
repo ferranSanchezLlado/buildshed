@@ -1,8 +1,9 @@
 //! Text and JSON Lines reporting for scan results.
 
+use super::{Output, Plan, plan::Candidate, walker::Finding};
 use crate::{Result, protection::Protection, removal::Description};
 use serde::Serialize;
-use std::{io::Write, path::Path};
+use std::{cmp::Reverse, collections::BTreeMap, io::Write, path::Path};
 
 /// Writes scan records in the selected output format.
 pub(super) struct Reporter<W: Write> {
@@ -90,6 +91,64 @@ impl<W: Write> Reporter<W> {
         }
     }
 
+    /// Report a discovery as soon as the walker finds it.
+    pub(super) fn finding(&mut self, root: &Path, finding: &Finding<'_>) -> Result<()> {
+        match finding {
+            Finding::Candidate(item) => self.candidate(root, item),
+            Finding::Compression(item) => {
+                self.compress(item.path.as_path(), item.stamp.bytes, item.level)
+            }
+            Finding::Protected { path, reason } => self.protected(path, *reason),
+            Finding::Review { path, bytes } => self.review(path, *bytes),
+        }
+    }
+
+    /// Write deferred preview records, if any, followed by final totals.
+    pub(super) fn finish(&mut self, plan: &Plan, output: Output<'_>) -> Result<()> {
+        let count = plan.candidates.len();
+        let bytes = plan
+            .candidates
+            .iter()
+            .map(|item| u128::from(item.bytes()))
+            .sum();
+        let root = &plan.scope.root;
+        match output {
+            Output::Full { .. } => self.summary(
+                count,
+                bytes,
+                plan.compression_enabled.then_some(plan.compressions.len()),
+                None,
+            ),
+            Output::Largest { limit, .. } => {
+                let mut largest = BTreeMap::new();
+                for item in &plan.candidates {
+                    largest.insert((Reverse(item.bytes()), item.path(root).as_os_str()), item);
+                    if largest.len() > limit {
+                        largest.pop_last();
+                    }
+                }
+                let shown = largest.len();
+                let mut shown_bytes = 0;
+                for item in largest.into_values() {
+                    self.candidate(root, item)?;
+                    shown_bytes += u128::from(item.bytes());
+                }
+                self.summary(
+                    shown,
+                    shown_bytes,
+                    None,
+                    Some((count - shown, bytes - shown_bytes)),
+                )
+            }
+            Output::Selected(_) => {
+                for item in &plan.candidates {
+                    self.candidate(root, item)?;
+                }
+                self.summary(count, bytes, None, None)
+            }
+        }
+    }
+
     /// Write one versioned JSON object followed by a line terminator.
     fn json_line(&mut self, event: Event<'_>) -> Result<()> {
         #[derive(Serialize)]
@@ -106,12 +165,10 @@ impl<W: Write> Reporter<W> {
     }
 
     /// Report a removable artifact or worktree.
-    pub(super) fn candidate(
-        &mut self,
-        path: &Path,
-        bytes: u64,
-        detail: Description<'_>,
-    ) -> Result<()> {
+    fn candidate(&mut self, root: &Path, item: &Candidate) -> Result<()> {
+        let path = item.path(root);
+        let bytes = item.bytes();
+        let detail = item.description();
         if self.json {
             let path = path.into();
             self.json_line(match detail {
@@ -136,7 +193,7 @@ impl<W: Write> Reporter<W> {
     }
 
     /// Report why a path is protected from cleanup.
-    pub(super) fn protected(&mut self, path: &Path, reason: Protection) -> Result<()> {
+    fn protected(&mut self, path: &Path, reason: Protection) -> Result<()> {
         if self.json {
             self.json_line(Event::Protected {
                 path: path.into(),
@@ -152,7 +209,7 @@ impl<W: Write> Reporter<W> {
     }
 
     /// Report a file selected for review.
-    pub(super) fn review(&mut self, path: &Path, bytes: u64) -> Result<()> {
+    fn review(&mut self, path: &Path, bytes: u64) -> Result<()> {
         if self.json {
             self.json_line(Event::Review {
                 path: path.into(),
@@ -165,7 +222,7 @@ impl<W: Write> Reporter<W> {
     }
 
     /// Report a file selected for compression.
-    pub(super) fn compress(&mut self, path: &Path, bytes: u64, level: u8) -> Result<()> {
+    fn compress(&mut self, path: &Path, bytes: u64, level: u8) -> Result<()> {
         if self.json {
             self.json_line(Event::Compress {
                 path: path.into(),
@@ -182,7 +239,7 @@ impl<W: Write> Reporter<W> {
     }
 
     /// Report final totals and flush the output.
-    pub(super) fn summary(
+    fn summary(
         &mut self,
         candidates: usize,
         bytes: u128,

@@ -2,21 +2,23 @@
 use super::{Context, Match, file};
 use std::path::Path;
 
+pub(super) const MANIFESTS: &[&str] = &["project.pbxproj", "contents.xcworkspacedata"];
+
 /// Recognize only generated intermediate data tied to project evidence inside the scan scope.
-pub(super) fn recognize(ctx: &Context<'_>, scope: &Path) -> crate::Result<Option<Match>> {
-    if !ctx.parent.starts_with(scope) {
+pub(super) fn recognize(ctx: &Context<'_>) -> crate::Result<Option<Match>> {
+    if !ctx.parent.starts_with(ctx.scope) {
         return Ok(None);
     }
 
     let hint = match ctx.name {
-        "XCBuildData" if xcode(ctx, scope) => "rebuild the Xcode project",
-        name if name.ends_with(".tlog") && msbuild(ctx, scope) => "rebuild the Visual C++ project",
+        "XCBuildData" if xcode(ctx) => "rebuild the Xcode project",
+        name if name.ends_with(".tlog") && msbuild(ctx) => "rebuild the Visual C++ project",
         _ => return Ok(None),
     };
     Ok(Some(Match::build(hint)))
 }
 
-fn xcode(ctx: &Context<'_>, scope: &Path) -> bool {
+fn xcode(ctx: &Context<'_>) -> bool {
     // XCBuildData contains the build database and per-target .xcbuilddata
     // manifests. Do not rely on info.plist, which is not a stable marker.
     if !ctx.parent.ends_with("Build/Intermediates.noindex") {
@@ -30,7 +32,7 @@ fn xcode(ctx: &Context<'_>, scope: &Path) -> bool {
         .any(|p| p.ends_with("Library/Developer/Xcode/DerivedData"))
         && derived
             .parent()
-            .is_some_and(|p| p.starts_with(scope) && xcode_project_at(p))
+            .is_some_and(|p| p.starts_with(ctx.scope) && xcode_project_at(p))
         && file(ctx.output, "build.db")
         && has_build_manifest(ctx.output)
 }
@@ -65,7 +67,7 @@ fn xcode_project_at(dir: &Path) -> bool {
     })
 }
 
-fn msbuild(ctx: &Context<'_>, scope: &Path) -> bool {
+fn msbuild(ctx: &Context<'_>) -> bool {
     let Some(stem) = ctx.name.strip_suffix(".tlog") else {
         return false;
     };
@@ -75,6 +77,6 @@ fn msbuild(ctx: &Context<'_>, scope: &Path) -> bool {
         && ctx
             .parent
             .ancestors()
-            .take_while(|p| p.starts_with(scope))
+            .take_while(|p| p.starts_with(ctx.scope))
             .any(|p| file(p, &manifest))
 }

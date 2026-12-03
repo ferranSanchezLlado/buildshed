@@ -2,9 +2,6 @@
 use super::{Context, file};
 use std::{ffi::OsStr, fs};
 
-/// No fixed manifest names; .NET project files are identified by extension.
-pub(super) const MANIFESTS: &[&str] = &[];
-
 /// Matches an `obj` directory when project assets and a project file are present.
 pub(super) fn recognize(ctx: &Context<'_>) -> crate::Result<Option<super::Match>> {
     if ctx.name != "obj" || !file(ctx.output, "project.assets.json") {

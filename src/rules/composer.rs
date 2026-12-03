@@ -1,22 +1,22 @@
 //! Recognizes Composer dependency installs and PHPUnit caches.
 use super::{Context, Match, any, file};
-use std::{ffi::OsStr, fs, io::Read, path::Path};
+use std::{ffi::OsStr, path::Path};
 
-/// Matches Composer's installed vendor tree or PHPUnit's result cache directory.
-pub(super) fn recognize(ctx: &Context<'_>) -> crate::Result<Option<super::Match>> {
-    if ctx.name == ".phpunit.cache"
+pub(super) const MANIFESTS: &[&str] = &["composer.json"];
+
+/// Matches PHPUnit's result cache directory.
+pub(super) fn phpunit(ctx: &Context<'_>) -> Option<Match> {
+    (ctx.name == ".phpunit.cache"
         && file(ctx.parent, "composer.json")
         && any(ctx.parent, &["phpunit.xml", "phpunit.xml.dist"])
-        && file(ctx.output, "test-results")
-    {
-        return Ok(Some(Match::build("rerun the PHPUnit test suite")));
-    }
-
-    Ok(None)
+        && file(ctx.output, "test-results"))
+    .then(|| Match::build("rerun the PHPUnit test suite"))
 }
 
-pub(super) fn recognize_scoped(parent: &Path, output: &Path, scope: &Path) -> Option<Match> {
-    if !output.starts_with(scope) || !file(output, "composer/installed.json") {
+/// Matches Composer's installed vendor tree in its configured location.
+pub(super) fn vendor(ctx: &Context<'_>) -> Option<Match> {
+    let (parent, output, scope) = (ctx.parent, ctx.output, ctx.scope);
+    if !output.starts_with(scope) || !has_output_markers(output) {
         return None;
     }
     let project = parent
@@ -53,19 +53,7 @@ const MANIFEST_LIMIT: u64 = 256 * 1024;
 
 fn configured_vendor_dir(project: &Path) -> Option<std::path::PathBuf> {
     let path = project.join("composer.json");
-    let metadata = fs::symlink_metadata(&path).ok()?;
-    if !metadata.file_type().is_file() || metadata.len() > MANIFEST_LIMIT {
-        return None;
-    }
-    let mut bytes = Vec::new();
-    fs::File::open(path)
-        .ok()?
-        .take(MANIFEST_LIMIT + 1)
-        .read_to_end(&mut bytes)
-        .ok()?;
-    if bytes.len() as u64 > MANIFEST_LIMIT {
-        return None;
-    }
+    let bytes = crate::file_io::read_regular(&path, MANIFEST_LIMIT)?;
     let value: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
     value.as_object()?;
     if let Some(config) = value.get("config") {
@@ -85,6 +73,7 @@ pub(super) fn review_file(name: &OsStr) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::rules::recognize;
     use std::fs;
 
     #[test]
@@ -106,16 +95,17 @@ mod tests {
             parent,
             output: &output,
             name: ".phpunit.cache",
+            scope: parent,
         };
-        assert_eq!(recognize(&ctx).unwrap(), None);
+        assert_eq!(phpunit(&ctx), None);
         fs::write(parent.join("phpunit.xml.dist"), "<phpunit/>").unwrap();
         assert_eq!(
-            recognize(&ctx).unwrap(),
+            phpunit(&ctx),
             Some(Match::build("rerun the PHPUnit test suite"))
         );
         fs::remove_file(output.join("test-results")).unwrap();
         fs::create_dir(output.join("test-results")).unwrap();
-        assert_eq!(recognize(&ctx).unwrap(), None);
+        assert_eq!(phpunit(&ctx), None);
     }
 
     #[test]
@@ -130,18 +120,23 @@ mod tests {
         )
         .unwrap();
         fs::write(parent.join("composer.lock"), "{}").unwrap();
-        assert_eq!(recognize_scoped(&parent, &output, &parent), None);
+        assert_eq!(recognize(&parent, &output).unwrap(), None);
         fs::write(output.join("composer/installed.json"), "{}").unwrap();
         assert_eq!(
-            recognize_scoped(&parent, &output, &parent),
+            recognize(&parent, &output).unwrap(),
             Some(Match::cache("composer install"))
         );
+
+        let cargo_marker = output.join(".rustc_info.json");
+        fs::write(&cargo_marker, "{}").unwrap();
+        assert_eq!(recognize(&parent, &output).unwrap(), None);
+        fs::remove_file(cargo_marker).unwrap();
 
         fs::write(
             parent.join("composer.json"),
             r#"{"config":{"vendor-dir":"../outside"}}"#,
         )
         .unwrap();
-        assert_eq!(recognize_scoped(&parent, &output, &parent), None);
+        assert_eq!(recognize(&parent, &output).unwrap(), None);
     }
 }

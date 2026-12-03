@@ -34,11 +34,12 @@ mod terraform;
 #[cfg(test)]
 mod tests;
 
-/// Paths and basename passed to a tool-specific output recognizer.
+/// Candidate paths and the active scan root passed to an output recognizer.
 struct Context<'a> {
     parent: &'a Path,
     output: &'a Path,
     name: &'a str,
+    scope: &'a Path,
 }
 
 #[derive(Debug, PartialEq)]
@@ -78,26 +79,65 @@ impl Match {
 
 type Recognizer = for<'a> fn(&Context<'a>) -> crate::Result<Option<Match>>;
 
-/// A recognizer and the project-manifest names relevant to it.
+/// A recognizer and the exact manifest names it contributes to project protection.
 struct Rule {
     recognize: Recognizer,
     manifests: &'static [&'static str],
+    claims: Option<fn(&Path) -> bool>,
 }
 
 impl Rule {
-    /// Creates a rule with its recognizer and manifest names.
     const fn new(recognize: Recognizer, manifests: &'static [&'static str]) -> Self {
         Self {
             recognize,
             manifests,
+            claims: None,
+        }
+    }
+
+    /// Once the marker claims a candidate, even a no-match stops dispatch.
+    const fn terminal(
+        claims: fn(&Path) -> bool,
+        recognize: Recognizer,
+        manifests: &'static [&'static str],
+    ) -> Self {
+        Self {
+            recognize,
+            manifests,
+            claims: Some(claims),
         }
     }
 }
 
+// Configured outputs can collide with conventional names. The first match,
+// error, or terminal marker claim ends dispatch.
 const RULES: &[Rule] = &[
+    Rule::terminal(
+        cargo::has_output_markers,
+        cargo::recognize,
+        cargo::MANIFESTS,
+    ),
+    Rule::terminal(
+        composer::has_output_markers,
+        |ctx| Ok(composer::vendor(ctx)),
+        composer::MANIFESTS,
+    ),
+    Rule::new(|ctx| Ok(composer::phpunit(ctx)), &[]),
+    Rule::new(|ctx| Ok(node::tool_cache(ctx)), &[]),
+    Rule::new(|ctx| Ok(package_store::recognize(ctx)), &[]),
+    Rule::new(|ctx| Ok(cmake::configured(ctx)), &[]),
+    Rule::new(julia::recognize, julia::MANIFESTS),
+    Rule::new(terraform::recognize, terraform::MANIFESTS),
+    Rule::new(|ctx| Ok(pre_commit::recognize(ctx)), pre_commit::MANIFESTS),
+    Rule::new(native_extra::recognize, native_extra::MANIFESTS),
+    Rule::new(ide::recognize, ide::MANIFESTS),
+    Rule::new(|ctx| Ok(catalog::recognize(ctx)), catalog::MANIFESTS),
+    Rule::new(python_cache::recognize, &[]),
+    Rule::new(|ctx| Ok(jvm::maven(ctx)), &[]),
+    Rule::new(|ctx| Ok(python_tools::recognize(ctx)), &[]),
     Rule::new(jvm::recognize, jvm::MANIFESTS),
     Rule::new(cmake::recognize, cmake::MANIFESTS),
-    Rule::new(dotnet::recognize, dotnet::MANIFESTS),
+    Rule::new(dotnet::recognize, &[]),
     Rule::new(swift::recognize, swift::MANIFESTS),
     Rule::new(autoconf::recognize, autoconf::MANIFESTS),
     Rule::new(node::recognize, node::MANIFESTS),
@@ -119,60 +159,18 @@ pub(crate) fn recognize_in_scope(
         return Ok(None);
     };
     let name = name.to_string_lossy();
-    let context = Context {
+    let ctx = Context {
         parent,
         output,
         name: &name,
+        scope,
     };
-    if cargo::has_output_markers(output) {
-        return cargo::recognize_scoped(parent, output, scope);
-    }
-    if composer::has_output_markers(output) {
-        return Ok(composer::recognize_scoped(parent, output, scope));
-    }
-    if name == ".phpunit.cache"
-        && let Some(found) = composer::recognize(&context)?
-    {
-        return Ok(Some(found));
-    }
-    if let Some(found) = node::recognize_scoped(parent, output, scope) {
-        return Ok(Some(found));
-    }
-    if let Some(found) = package_store::recognize_scoped(parent, output, scope) {
-        return Ok(Some(found));
-    }
-    if let Some(found) = cmake::configured(&context, scope) {
-        return Ok(Some(found));
-    }
-    if let Some(found) = julia::recognize(&context, scope)? {
-        return Ok(Some(found));
-    }
-    if let Some(found) = terraform::recognize(&context, scope)? {
-        return Ok(Some(found));
-    }
-    if let Some(found) = pre_commit::recognize(&context, scope) {
-        return Ok(Some(found));
-    }
-    if let Some(found) = native_extra::recognize(&context, scope)? {
-        return Ok(Some(found));
-    }
-    if let Some(found) = ide::recognize(&context, scope)? {
-        return Ok(Some(found));
-    }
-    if let Some(found) = catalog::recognize_scoped(&context, scope)? {
-        return Ok(Some(found));
-    }
-    if let Some(found) = python_cache::recognize(&context, scope)? {
-        return Ok(Some(found));
-    }
-    if let Some(found) = jvm::recognize_scoped(parent, output, scope) {
-        return Ok(Some(found));
-    }
-    if let Some(found) = python_tools::recognize(&context, scope) {
-        return Ok(Some(found));
-    }
     for rule in RULES {
-        if let Some(found) = (rule.recognize)(&context)? {
+        if let Some(claims) = rule.claims {
+            if claims(output) {
+                return (rule.recognize)(&ctx);
+            }
+        } else if let Some(found) = (rule.recognize)(&ctx)? {
             return Ok(Some(found));
         }
     }
@@ -188,18 +186,9 @@ pub(crate) fn recognize(parent: &Path, output: &Path) -> crate::Result<Option<Ma
 pub(crate) fn is_project_manifest(name: &OsStr) -> bool {
     RULES
         .iter()
-        .any(|rule| rule.manifests.iter().any(|manifest| name == *manifest))
-        || catalog::MANIFESTS.iter().any(|marker| name == *marker)
-        || native_extra::MANIFESTS.iter().any(|marker| name == *marker)
-        || pre_commit::MANIFESTS.iter().any(|marker| name == *marker)
-        || name == "Cargo.toml"
-        || name == "Project.toml"
-        || name == "JuliaProject.toml"
-        || name == ".terraform.lock.hcl"
-        || name == "composer.json"
+        .flat_map(|rule| rule.manifests)
+        .any(|manifest| name == *manifest)
         || microsoft_project(name)
-        || name == "project.pbxproj"
-        || name == "contents.xcworkspacedata"
         || matches!(name, n if n == "Makefile" || n == "makefile" || n == "GNUmakefile")
 }
 
@@ -238,19 +227,6 @@ pub(crate) fn regular_relative(dir: &Path, path: &Path) -> bool {
 /// Returns true when `name` resolves to a regular file beneath `dir`.
 fn file(dir: &Path, name: &str) -> bool {
     evidence(dir, name).is_some_and(|kind| kind.is_file())
-}
-
-/// Read a bounded regular metadata file, including the case where it grows after open.
-pub(crate) fn read_regular(path: &Path, limit: u64) -> Option<Vec<u8>> {
-    use std::io::Read;
-    let file = crate::compression::open_source(path).ok()?;
-    let length = file.metadata().ok()?.len();
-    if length > limit {
-        return None;
-    }
-    let mut bytes = Vec::with_capacity(length as usize);
-    file.take(limit + 1).read_to_end(&mut bytes).ok()?;
-    (bytes.len() as u64 == length).then_some(bytes)
 }
 
 /// Returns true when `name` resolves to a directory beneath `dir`.

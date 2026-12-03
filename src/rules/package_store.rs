@@ -1,5 +1,6 @@
 //! npm's project-owned cacache content blobs.
-use super::{Match, read_regular};
+use super::Match;
+use crate::file_io::read_regular;
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use sha2::{Digest, Sha512};
 use std::{
@@ -15,7 +16,8 @@ const BLOB_LIMIT: u64 = 512 * 1024 * 1024;
 /// Match a complete cacache shard (`content-v2/sha512/aa/bb`).
 /// Each file in the shard is independently verified against its SHA-512 name
 /// and a public-registry lockfile entry before the shard can be removed.
-pub(super) fn recognize_scoped(parent: &Path, output: &Path, scope: &Path) -> Option<Match> {
+pub(super) fn recognize(ctx: &super::Context<'_>) -> Option<Match> {
+    let (parent, output, scope) = (ctx.parent, ctx.output, ctx.scope);
     let second = output.file_name()?.to_str()?;
     let first = parent.file_name()?.to_str()?;
     if second.len() != 2 || first.len() != 2 || !hex(first) || !hex(second) {
@@ -155,7 +157,7 @@ fn public_registry_url(url: &str) -> bool {
 }
 
 fn verify_blob(path: &Path, expected: &[u8; 64]) -> bool {
-    let Ok(file) = crate::compression::open_source(path) else {
+    let Ok(file) = crate::file_io::open_regular(path) else {
         return false;
     };
     let Ok(meta) = file.metadata() else {
@@ -176,6 +178,7 @@ fn hex(s: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::rules::recognize_in_scope;
     use std::{fs, path::Path};
     use tempfile::tempdir;
 
@@ -214,13 +217,14 @@ mod tests {
         );
         let shard = blob.parent().unwrap();
         let first = shard.parent().unwrap();
-        assert!(recognize_scoped(first, shard, root).is_some());
+        let recognize_shard = || recognize_in_scope(first, shard, root).unwrap();
+        assert!(recognize_shard().is_some());
 
         fs::write(&blob, b"tampered").unwrap();
-        assert!(recognize_scoped(first, shard, root).is_none());
+        assert!(recognize_shard().is_none());
         fs::write(&blob, body).unwrap();
         fs::write(root.join(".npmrc"), "cache=../shared\n").unwrap();
-        assert!(recognize_scoped(first, shard, root).is_none());
+        assert!(recognize_shard().is_none());
         fs::write(root.join(".npmrc"), "cache=./cache\n").unwrap();
         let lock = serde_json::json!({"packages":{"node_modules/p":{"resolved":"https://registry.example/p.tgz","integrity":format!("sha512-{}", STANDARD.encode(Sha512::digest(body)))}}});
         fs::write(
@@ -228,7 +232,7 @@ mod tests {
             serde_json::to_vec(&lock).unwrap(),
         )
         .unwrap();
-        assert!(recognize_scoped(first, shard, root).is_none());
+        assert!(recognize_shard().is_none());
     }
 
     #[test]
@@ -246,7 +250,9 @@ mod tests {
         fs::rename(project.join("cache"), nested.join("cache")).unwrap();
         let moved = nested.join(blob.strip_prefix(project).unwrap());
         let shard = moved.parent().unwrap();
-        assert!(recognize_scoped(shard.parent().unwrap(), shard, project).is_some());
-        assert!(recognize_scoped(shard.parent().unwrap(), shard, &nested).is_none());
+        let recognize_shard =
+            |scope| recognize_in_scope(shard.parent().unwrap(), shard, scope).unwrap();
+        assert!(recognize_shard(project).is_some());
+        assert!(recognize_shard(&nested).is_none());
     }
 }

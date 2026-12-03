@@ -90,6 +90,7 @@ mod tests {
             parent,
             output: &output,
             name: ".jekyll-cache",
+            scope: parent,
         };
         assert_eq!(recognize(&ctx).unwrap(), None);
         fs::write(output.join(".gitignore"), "*\n").unwrap();

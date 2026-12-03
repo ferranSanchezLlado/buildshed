@@ -9,11 +9,13 @@ use sha2::{Digest, Sha256};
 
 use super::{Context, Match};
 
+pub(super) const MANIFESTS: &[&str] = &[".terraform.lock.hcl"];
+
 const LOCK_LIMIT: u64 = 1024 * 1024;
 const PACKAGE_LIMIT: u64 = 256 * 1024 * 1024;
 
 /// Checks one platform-specific provider directory, never its parent cache.
-pub(super) fn recognize(ctx: &Context<'_>, scope: &Path) -> crate::Result<Option<Match>> {
+pub(super) fn recognize(ctx: &Context<'_>) -> crate::Result<Option<Match>> {
     if !valid_platform(ctx.name) {
         return Ok(None);
     }
@@ -36,7 +38,7 @@ pub(super) fn recognize(ctx: &Context<'_>, scope: &Path) -> crate::Result<Option
     let Some(root) = providers
         .parent()
         .and_then(Path::parent)
-        .filter(|p| p.starts_with(scope))
+        .filter(|p| p.starts_with(ctx.scope))
     else {
         return Ok(None);
     };
@@ -139,7 +141,7 @@ fn lock_hashes(
     provider: &str,
     version: &str,
 ) -> Option<Vec<String>> {
-    let bytes = super::read_regular(&root.join(".terraform.lock.hcl"), LOCK_LIMIT)?;
+    let bytes = crate::file_io::read_regular(&root.join(".terraform.lock.hcl"), LOCK_LIMIT)?;
     let text = std::str::from_utf8(&bytes).ok()?;
     let target = format!("{host}/{namespace}/{provider}");
     let mut lines = text
@@ -222,7 +224,7 @@ fn package_hash(directory: &Path) -> Option<String> {
     let mut total = 0u64;
     let mut list = Sha256::new();
     for (name, path) in files {
-        let file = crate::compression::open_source(&path).ok()?;
+        let file = crate::file_io::open_regular(&path).ok()?;
         let length = file.metadata().ok()?.len();
         total = total.checked_add(length)?;
         if total > PACKAGE_LIMIT {
@@ -274,13 +276,14 @@ mod tests {
             parent: output.parent().unwrap(),
             output: &output,
             name: "darwin_arm64",
+            scope: tmp.path(),
         };
         assert_eq!(
-            recognize(&ctx, tmp.path()).unwrap(),
+            recognize(&ctx).unwrap(),
             Some(Match::cache("terraform init or tofu init"))
         );
         fs::write(output.join("terraform-provider-null_v3.2.2"), b"changed").unwrap();
-        assert_eq!(recognize(&ctx, tmp.path()).unwrap(), None);
+        assert_eq!(recognize(&ctx).unwrap(), None);
     }
 
     #[test]
@@ -291,16 +294,17 @@ mod tests {
             parent: output.parent().unwrap(),
             output: &output,
             name: "darwin_arm64",
+            scope: tmp.path(),
         };
         fs::write(&lock, format!("provider \"registry.terraform.io/hashicorp/random\" {{\n version = \"3.2.2\"\n hashes = [\"{hash}\"]\n}}\n")).unwrap();
-        assert_eq!(recognize(&ctx, tmp.path()).unwrap(), None);
+        assert_eq!(recognize(&ctx).unwrap(), None);
         fs::write(&lock, format!("provider \"registry.terraform.io/hashicorp/null\" {{\n version = \"3.2.1\"\n hashes = [\"{hash}\"]\n}}\n")).unwrap();
-        assert_eq!(recognize(&ctx, tmp.path()).unwrap(), None);
+        assert_eq!(recognize(&ctx).unwrap(), None);
         fs::write(&lock, format!("provider \"example.com/hashicorp/null\" {{\n version = \"3.2.2\"\n hashes = [\"{hash}\"]\n}}\n")).unwrap();
-        assert_eq!(recognize(&ctx, tmp.path()).unwrap(), None);
+        assert_eq!(recognize(&ctx).unwrap(), None);
         fs::write(&lock, format!("provider \"registry.terraform.io/hashicorp/null\" {{\n version = \"3.2.2\"\n hashes = [\"{hash}\"]\n}}\n")).unwrap();
         fs::write(output.join("unexpected.txt"), "").unwrap();
-        assert_eq!(recognize(&ctx, tmp.path()).unwrap(), None);
+        assert_eq!(recognize(&ctx).unwrap(), None);
     }
 
     #[test]
@@ -313,8 +317,9 @@ mod tests {
             parent: output.parent().unwrap(),
             output: &output,
             name: "darwin_arm64",
+            scope: tmp.path(),
         };
-        assert_eq!(recognize(&ctx, tmp.path()).unwrap(), None);
+        assert_eq!(recognize(&ctx).unwrap(), None);
     }
 
     #[test]
@@ -339,7 +344,8 @@ mod tests {
             parent: output.parent().unwrap(),
             output: &output,
             name: "darwin_arm64",
+            scope: tmp.path(),
         };
-        assert!(recognize(&ctx, tmp.path()).unwrap().is_some());
+        assert!(recognize(&ctx).unwrap().is_some());
     }
 }

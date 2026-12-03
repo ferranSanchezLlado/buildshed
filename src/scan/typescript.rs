@@ -1,5 +1,5 @@
 //! TypeScript 5 incremental compiler state, verified against a local root source.
-use crate::rules::read_regular;
+use crate::file_io::read_regular;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use std::path::{Component, Path};
