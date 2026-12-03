@@ -260,7 +260,12 @@ def snapshot(root):
                         backlink = entry.name == "gitdir" and relative.parts[-4:-2] == (".git", "worktrees")
                         if entry.name == ".git" or backlink:
                             # Linked checkout pointers contain this copy's absolute root.
-                            digest.update(stream.read().replace(os.fsencode(root) + b"/", b"<root>/"))
+                            pointer = stream.read()
+                            # Git for Windows can write forward slashes even
+                            # when Python represents the same root with backslashes.
+                            for prefix in (root.as_posix() + "/", str(root) + os.sep):
+                                pointer = pointer.replace(os.fsencode(prefix), b"<root>/")
+                            digest.update(pointer)
                         else:
                             for block in iter(lambda: stream.read(MIB), b""):
                                 digest.update(block)
