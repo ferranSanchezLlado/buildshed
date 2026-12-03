@@ -24,7 +24,7 @@ fn project(root: &Path) {
 }
 
 #[test]
-fn bare_preview_and_default_clean_differ_only_in_reporting_and_deletion() {
+fn bare_invocation_previews_and_clean_reports_only_deletions() {
     let tmp = tempdir().unwrap();
     let root = tmp.path();
     let target = root.join("app/target");
@@ -54,10 +54,14 @@ fn bare_preview_and_default_clean_differ_only_in_reporting_and_deletion() {
         }
         assert!(target.is_dir());
         let clean = invoke(Some("clean"));
+        let lines: Vec<_> = clean.lines().collect();
+        assert_eq!(lines.len(), 2, "{clean}");
         assert!(
-            clean.contains("DELETED") && clean.contains("Deleted 1 output"),
+            lines[0].starts_with("DELETED ")
+                && lines[0].contains(&format!("{:?}", Path::new("app").join("target"))),
             "{clean}"
         );
+        assert!(lines[1].starts_with("Deleted 1 output "), "{clean}");
         for label in ["CANDIDATE", "PROTECTED", "REVIEW"] {
             assert!(!clean.contains(label), "{clean}");
         }

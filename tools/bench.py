@@ -337,14 +337,13 @@ def check_scan(stdout, outcomes, reviews, label):
         raise RuntimeError(f"{label} scan: unexpected entries\n{''.join(diff)}")
 
 
-def check_clean(stdout, deleted, label):
-    # Older binaries include a full preview and may format sizes differently.
-    # Validate the completed removals independently of either presentation.
-    reported = [line.partition(b'"')[2].partition(b'"')[0] for line in stdout.splitlines()
-                if line.startswith(b"DELETED ")]
-    expected = [json.dumps(str(path)).encode()[1:-1] for path in deleted]
-    if sorted(reported) != sorted(expected):
-        raise RuntimeError(f"{label} clean: expected {sorted(expected)}, got {sorted(reported)}")
+def deletion_report(stdout):
+    # Older binaries print the full scan before reporting completed deletions.
+    lines = stdout.splitlines(keepends=True)
+    for index, line in enumerate(lines):
+        if line.startswith((b"DELETED ", b"Deleted ")):
+            return b"".join(lines[index:])
+    raise RuntimeError("clean did not report completed deletions")
 
 
 def benchmark_pair(binaries, seed, round_number, order, env, temp, worktrees):
@@ -359,9 +358,8 @@ def benchmark_pair(binaries, seed, round_number, order, env, temp, worktrees):
         baseline_tree, candidate_tree = (comparable_tree(before[side]) for side in ("baseline", "candidate"))
         compare_trees(baseline_tree, candidate_tree, f"{label} fixture setup")
 
-        deleted = {path for path, role in outcomes.items()
+        removed = {path for path, role in outcomes.items()
                    if role.startswith(("ignored", "unversioned", "remove clean checkout"))}
-        removed = deleted.copy()
         if worktrees:
             removed.add(WORKTREE_OWNER / ".git/worktrees" / CLEAN_CHECKOUT.name)
         timings = {}
@@ -373,11 +371,13 @@ def benchmark_pair(binaries, seed, round_number, order, env, temp, worktrees):
             if command == "scan":
                 compare_stdout(baseline_stdout, candidate_stdout, f"{label} scan")
                 check_scan(baseline_stdout, outcomes, reviews, label)
+            else:
+                compare_stdout(deletion_report(baseline_stdout), deletion_report(candidate_stdout),
+                               f"{label} clean")
 
             for side in order:
                 expected = before[side]
                 if command == "clean":
-                    check_clean(results[side][1], deleted, f"{label} {side}")
                     expected = {path: value for path, value in expected.items()
                                 if path not in removed and removed.isdisjoint(path.parents)}
                 compare_trees(expected, snapshot(roots[side]), f"{label} {side} {command}")
