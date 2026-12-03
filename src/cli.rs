@@ -49,6 +49,12 @@ struct Preview {
     /// Show only the N largest verified removal candidates.
     #[arg(long, value_name = "N", conflicts_with = "compress_large")]
     largest: Option<NonZeroUsize>,
+    /// Group verified removal candidates by first containing directory below the scan root.
+    ///
+    /// Direct children use `.`, and external worktrees use their absolute checkout paths.
+    /// Directory buckets are totals, not paths to pass to `clean --candidate`.
+    #[arg(long, conflicts_with_all = ["largest", "compress_large"])]
+    by_directory: bool,
 }
 
 impl Preview {
@@ -58,6 +64,7 @@ impl Preview {
                 json: self.json,
                 limit: limit.get(),
             },
+            None if self.by_directory => scan::Output::ByDirectory { json: self.json },
             None => scan::Output::Full { json: self.json },
         };
         self.args.scan(output)?;

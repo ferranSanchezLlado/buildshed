@@ -1,6 +1,6 @@
-//! CLI coverage for bounded scan previews and explicitly selected cleanup.
+//! CLI coverage for ranked and grouped scan previews and explicitly selected cleanup.
 
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::{fs, path::Path, process::Command};
 use tempfile::tempdir;
 
@@ -88,6 +88,85 @@ fn largest_limits_sorted_candidate_rows_and_reports_subset_totals() {
 }
 
 #[test]
+fn directory_preview_totals_removals_by_first_containing_directory() {
+    let temp = tempdir().unwrap();
+    let root = temp.path();
+    cargo_candidate(root, "target", 40);
+    let ninja_log = b"# ninja log v7\n";
+    fs::write(root.join(".ninja_log"), ninja_log).unwrap();
+    fs::write(root.join("build.ninja"), "").unwrap();
+    for (project, bytes) in [("b", 10), ("a", 10), ("group/one", 200), ("group/two", 100)] {
+        cargo_candidate(&root.join(project), "target", bytes);
+    }
+    cargo_candidate(&root.join("kept"), "target", 400);
+    fs::write(root.join("kept/target/.purgokeep"), "").unwrap();
+    fs::write(root.join("review.bin"), vec![b'x'; 800]).unwrap();
+
+    let full = rows(&run("scan", root, &["--json", "--large-mib", "0"]));
+    assert!(full.iter().any(|row| row["type"] == "protected"));
+    assert!(full.iter().any(|row| row["type"] == "review"));
+
+    let grouped = rows(&run(
+        "scan",
+        root,
+        &["--by-directory", "--json", "--large-mib", "0"],
+    ));
+    let expected: Vec<_> = [
+        ("group", 2, 304),
+        (".", 2, 42 + ninja_log.len()),
+        ("a", 1, 12),
+        ("b", 1, 12),
+    ]
+    .into_iter()
+    .map(|(bucket, candidates, bytes)| {
+        json!({"v": 1, "type": "directory", "bucket": {"text": bucket}, "candidates": candidates, "bytes": bytes})
+    })
+    .collect();
+    assert_eq!(&grouped[..grouped.len() - 1], expected);
+    assert_eq!(grouped.last(), full.last());
+
+    let bare = Command::new(env!("CARGO_BIN_EXE_purgo"))
+        .current_dir(root)
+        .arg("--by-directory")
+        .output()
+        .unwrap();
+    assert!(bare.status.success(), "{bare:?}");
+    let stdout = String::from_utf8(bare.stdout).unwrap();
+    assert!(stdout.lines().next().unwrap().starts_with("DIRECTORY"));
+    assert!(stdout.contains(r#""group"  [2 candidates]"#));
+    assert!(stdout.ends_with("6 candidates, 385 logical bytes\n"));
+    assert!(root.join("target/release/app").exists());
+    assert!(root.join("group/two/target/release/app").exists());
+
+    let selected = run("clean", root, &["--candidate", "group"]);
+    assert!(!selected.status.success());
+    assert!(root.join("group/two/target/release/app").exists());
+}
+
+#[test]
+fn directory_preview_handles_empty_scans_and_conflicting_modes() {
+    let temp = tempdir().unwrap();
+    let root = temp.path();
+    let empty = rows(&run("scan", root, &["--by-directory", "--json"]));
+    assert_eq!(
+        empty,
+        [json!({"v": 1, "type": "summary", "candidates": 0, "bytes": 0})]
+    );
+    for (action, args) in [
+        ("clean", vec!["--by-directory"]),
+        ("scan", vec!["--by-directory", "--largest", "1"]),
+        ("scan", vec!["--by-directory", "--compress-large=0"]),
+    ] {
+        let output = run(action, root, &args);
+        assert!(!output.status.success(), "accepted {action} {args:?}");
+        assert!(String::from_utf8_lossy(&output.stderr).contains("--by-directory"));
+    }
+    let help = run("scan", root, &["--help"]);
+    assert!(help.status.success());
+    assert!(String::from_utf8_lossy(&help.stdout).contains("--by-directory"));
+}
+
+#[test]
 fn clean_candidate_removes_only_exact_selected_paths_and_deduplicates() {
     let temp = tempdir().unwrap();
     let root = temp.path();
@@ -170,6 +249,18 @@ fn explicitly_selected_external_worktree_is_removed_without_deleting_branch() {
     );
 
     let reported = outside.canonicalize().unwrap();
+    let grouped = rows(&run(
+        "scan",
+        &main,
+        &["--by-directory", "--json", "--older-than-days", "0"],
+    ));
+    assert_eq!(grouped.len(), 2);
+    assert_eq!(grouped[0]["type"], "directory");
+    assert_eq!(grouped[0]["bucket"]["text"].as_str(), reported.to_str());
+    assert_eq!(grouped[0]["candidates"], 1);
+    assert_eq!(grouped[0]["bytes"], grouped[1]["bytes"]);
+    assert!(outside.exists());
+
     let output = run(
         "clean",
         &main,

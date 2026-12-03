@@ -20,6 +20,7 @@ executables.
 | Clean another directory | `purgo clean ~/projects` |
 | See the full preview while cleaning | `purgo clean --verbose` |
 | Show the largest eligible outputs | `purgo ~/projects --largest 3` |
+| See which top-level directories account for the most cleanup | `purgo ~/projects --by-directory` |
 | Clean only an exact preview match | `purgo clean ~/projects --candidate cli/target` |
 | Stream a versioned JSONL preview | `purgo ~/projects --json` |
 | Preview large-file compression (default threshold: 50 MiB) | `purgo ~/archives --compress-large=3` |
@@ -65,6 +66,14 @@ Project tree
 Sizes are **logical bytes**, not estimates of disk space reclaimed.
 `--largest N` ranks verified removal candidates by logical size, not all large
 files on disk.
+
+Use `--by-directory` when several small outputs together matter more than any
+single large one. For example, `apps/web/node_modules` and `apps/cli/target`
+both count toward `apps`. A candidate directly inside the scan root counts
+toward `.`, and each external worktree appears under its absolute path. These
+are read-only subtotals of eligible removals; use the ordinary preview to get
+exact paths for `clean --candidate`. Add `--json` for one `directory` record
+per group followed by the overall summary.
 
 For example, in a workspace with a 1 KiB Cargo output, you can copy the
 candidate path from the preview and remove just that output:

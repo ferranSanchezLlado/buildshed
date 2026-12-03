@@ -27,6 +27,7 @@ pub(crate) enum Output<'a> {
     Clean,
     Full { json: bool },
     Largest { json: bool, limit: usize },
+    ByDirectory { json: bool },
     Selected(&'a [PathBuf]),
 }
 
@@ -81,7 +82,7 @@ pub(crate) fn scan(
     };
 
     let json = match output {
-        Output::Full { json } | Output::Largest { json, .. } => json,
+        Output::Full { json } | Output::Largest { json, .. } | Output::ByDirectory { json } => json,
         Output::Clean | Output::Selected(_) => false,
     };
     let stdout = std::io::stdout();

@@ -3,7 +3,7 @@
 use super::{Output, Plan, plan::Candidate, walker::Finding};
 use crate::{Result, protection::Protection, removal::Description};
 use serde::Serialize;
-use std::{cmp::Reverse, collections::BTreeMap, io::Write, path::Path};
+use std::{cmp::Reverse, collections::BTreeMap, ffi::OsStr, io::Write, path::Path};
 
 /// Writes scan records in the selected output format.
 pub(super) struct Reporter<W: Write> {
@@ -68,6 +68,11 @@ enum Event<'a> {
         path: PathRecord<'a>,
         bytes: u64,
         level: u8,
+    },
+    Directory {
+        bucket: PathRecord<'a>,
+        candidates: usize,
+        bytes: u128,
     },
     Summary {
         candidates: usize,
@@ -146,11 +151,52 @@ impl<W: Write> Reporter<W> {
                     Some((count - shown, total_bytes - shown_bytes)),
                 )
             }
+            Output::ByDirectory { .. } => self.by_directory(plan),
             Output::Selected(_) => {
                 let bytes = self.preview(root, &plan.candidates)?;
                 self.summary(count, bytes, None, None)
             }
         }
+    }
+
+    /// Group removal candidates by their first containing directory, using only plan paths.
+    fn by_directory(&mut self, plan: &Plan) -> Result<()> {
+        let mut buckets = BTreeMap::<&OsStr, (usize, u128)>::new();
+        for item in &plan.candidates {
+            let path = item.path(&plan.scope.root);
+            let bucket = if path.is_absolute() {
+                // An external worktree gets its own bucket.
+                path.as_os_str()
+            } else {
+                path.parent()
+                    .and_then(|parent| parent.iter().next())
+                    .unwrap_or(OsStr::new("."))
+            };
+            let (count, bytes) = buckets.entry(bucket).or_default();
+            *count += 1;
+            *bytes += u128::from(item.bytes());
+        }
+
+        let mut buckets: Vec<_> = buckets.into_iter().collect();
+        buckets.sort_unstable_by_key(|&(bucket, (_, bytes))| (Reverse(bytes), bucket));
+        let mut total_bytes = 0;
+        for (bucket, (candidates, bytes)) in buckets {
+            let bucket = Path::new(bucket);
+            if self.json {
+                self.json_line(Event::Directory {
+                    bucket: bucket.into(),
+                    candidates,
+                    bytes,
+                })?;
+            } else {
+                writeln!(
+                    self.writer,
+                    "DIRECTORY {bytes:>12} B  {bucket:?}  [{candidates} candidates]"
+                )?;
+            }
+            total_bytes += bytes;
+        }
+        self.summary(plan.candidates.len(), total_bytes, None, None)
     }
 
     /// Write deferred candidates in preview order and total their logical bytes.
@@ -318,6 +364,65 @@ mod tests {
             serde_json::to_string(&PathRecord::from(Path::new(name))).unwrap(),
             r#"{"unix_bytes":[120,255]}"#
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn directory_preview_groups_and_orders_non_utf8_names_losslessly() {
+        use crate::scan::{build_files::Hint, plan::FileCandidate, projects::ScanScope};
+        use std::{os::unix::ffi::OsStrExt, time::SystemTime};
+
+        let temp = tempfile::tempdir().unwrap();
+        let metadata = temp.path().metadata().unwrap();
+        // These names have the same lossy spelling. Use synthetic paths so the
+        // test also works on Unix filesystems that reject malformed UTF-8.
+        let candidates = [
+            (b"x\xff/one/output", u64::MAX),
+            (b"x\xfe/one/output", u64::MAX),
+            (b"x\xff/two/output", 1),
+            (b"x\xfe/two/output", 1),
+        ]
+        .into_iter()
+        .map(|(path, bytes)| {
+            Candidate::File(FileCandidate {
+                path: Path::new(OsStr::from_bytes(path))
+                    .to_owned()
+                    .try_into()
+                    .unwrap(),
+                bytes,
+                identity: crate::tree::Identity::from_metadata(&metadata),
+                hint: Hint::CompilerObject,
+            })
+        })
+        .collect();
+        let plan = Plan {
+            scope: ScanScope {
+                root: temp.path().to_owned(),
+                linked_root: None,
+                worktree_cutoff: SystemTime::UNIX_EPOCH,
+            },
+            candidates,
+            compressions: Vec::new(),
+            compression_enabled: false,
+        };
+        let mut output = Vec::new();
+        Reporter::new(&mut output, true)
+            .finish(&plan, Output::ByDirectory { json: true })
+            .unwrap();
+        let output = String::from_utf8(output).unwrap();
+        let lines: Vec<_> = output.lines().collect();
+        assert_eq!(lines.len(), 3);
+        for (line, byte) in lines[..2].iter().zip([254, 255]) {
+            let row: serde_json::Value = serde_json::from_str(line).unwrap();
+            assert_eq!(row["type"], "directory");
+            assert_eq!(
+                row["bucket"],
+                serde_json::json!({"unix_bytes": [120, byte]})
+            );
+            assert_eq!(row["candidates"], 2);
+            assert!(line.contains("\"bytes\":18446744073709551616"));
+        }
+        assert!(lines[2].contains("\"bytes\":36893488147419103232"));
     }
 
     #[cfg(windows)]
