@@ -1,5 +1,5 @@
 //! Strict recognition of pip's project-local persistent wheel cache.
-use super::{Context, Match};
+use super::{Context, Match, ancestors_in_scope, any};
 use serde::Deserialize;
 use std::{
     fs,
@@ -13,15 +13,15 @@ const WHEEL_TAIL_LIMIT: usize = 65_557;
 #[derive(Deserialize)]
 struct Origin {
     url: String,
-    archive_info: Option<ArchiveInfo>,
+    archive_info: ArchiveInfo,
 }
 #[derive(Deserialize)]
 struct ArchiveInfo {
-    hashes: Option<std::collections::BTreeMap<String, String>>,
+    hashes: std::collections::BTreeMap<String, String>,
 }
 
 pub(super) fn recognize(ctx: &Context<'_>) -> crate::Result<Option<Match>> {
-    let Some((project, pip, cache_leaf)) = pip_layout(ctx.output) else {
+    let Some(project) = pip_layout(ctx.output) else {
         return Ok(None);
     };
     if !project.starts_with(ctx.scope) {
@@ -32,10 +32,9 @@ pub(super) fn recognize(ctx: &Context<'_>) -> crate::Result<Option<Match>> {
     }
     // The .cache/pip directory must be directly owned by this project, not
     // merely found somewhere below an unrelated ancestor or scan root.
-    if !has_project_marker(project) || !pip.is_dir() {
+    if !has_project_marker(project) {
         return Ok(None);
     }
-    let _ = cache_leaf;
     let origin_path = ctx.output.join("origin.json");
     let Some(data) = read_bounded_nofollow(&origin_path, ORIGIN_LIMIT)? else {
         return Ok(None);
@@ -51,9 +50,9 @@ pub(super) fn recognize(ctx: &Context<'_>) -> crate::Result<Option<Match>> {
     }
     let sha256_ok = origin
         .archive_info
-        .and_then(|a| a.hashes)
-        .and_then(|h| h.get("sha256").cloned())
-        .is_some_and(|s| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit()));
+        .hashes
+        .get("sha256")
+        .is_some_and(|s| hex(s, 64));
     if !sha256_ok {
         return Ok(None);
     }
@@ -78,58 +77,41 @@ pub(super) fn recognize(ctx: &Context<'_>) -> crate::Result<Option<Match>> {
     }))
 }
 
-/// Return project root, pip cache root, and final hash component iff exactly
-/// `.cache/pip/wheels/aa/bb/cc/<50 hex>` is present without symlink ancestry.
-fn pip_layout(output: &Path) -> Option<(&Path, &Path, &str)> {
-    let leaf = output.file_name()?.to_str()?;
-    if leaf.len() != 50 || !hex(leaf) || !output.symlink_metadata().ok()?.is_dir() {
-        return None;
-    }
-    let c = output.parent()?;
-    let b = c.parent()?;
-    let a = b.parent()?;
-    let wheels = a.parent()?;
-    if c.file_name()?.to_str()?.len() != 2
-        || !hex(c.file_name()?.to_str()?)
-        || b.file_name()?.to_str()?.len() != 2
-        || !hex(b.file_name()?.to_str()?)
-        || a.file_name()?.to_str()?.len() != 2
-        || !hex(a.file_name()?.to_str()?)
-        || wheels.file_name()? != "wheels"
-    {
-        return None;
-    }
-    let pip = wheels.parent()?;
-    let dotcache = pip.parent()?;
-    let project = dotcache.parent()?;
-    if pip.file_name()? != "pip" || dotcache.file_name()? != ".cache" {
-        return None;
-    }
-    for path in [c, b, a, wheels, pip, dotcache, project] {
-        if path.symlink_metadata().ok()?.file_type().is_symlink() {
+/// Return the project owning `.cache/pip/wheels/aa/bb/cc/<50 hex>` if every
+/// directory from the project through the cache entry is a real directory.
+fn pip_layout(output: &Path) -> Option<&Path> {
+    let mut ancestors = output.ancestors();
+    for length in [50, 2, 2, 2] {
+        if !hex(ancestors.next()?.file_name()?.to_str()?, length) {
             return None;
         }
     }
-    Some((project, pip, leaf))
+    for name in ["wheels", "pip", ".cache"] {
+        if ancestors.next()?.file_name()? != name {
+            return None;
+        }
+    }
+    let project = ancestors.next()?;
+    ancestors_in_scope(output, project)
+        .all(|path| path.symlink_metadata().is_ok_and(|m| m.is_dir()))
+        .then_some(project)
 }
 
-fn hex(s: &str) -> bool {
-    s.bytes().all(|b| b.is_ascii_hexdigit())
-}
-fn regular(dir: &Path, name: &str) -> bool {
-    dir.join(name).symlink_metadata().is_ok_and(|m| m.is_file())
+fn hex(s: &str, length: usize) -> bool {
+    s.len() == length && s.bytes().all(|b| b.is_ascii_hexdigit())
 }
 fn has_project_marker(project: &Path) -> bool {
-    [
-        "pyproject.toml",
-        "setup.py",
-        "setup.cfg",
-        "requirements.txt",
-        "Pipfile",
-        "uv.lock",
-    ]
-    .iter()
-    .any(|name| regular(project, name))
+    any(
+        project,
+        &[
+            "pyproject.toml",
+            "setup.py",
+            "setup.cfg",
+            "requirements.txt",
+            "Pipfile",
+            "uv.lock",
+        ],
+    )
 }
 fn is_home_root(project: &Path, home: &Path) -> bool {
     project == home
