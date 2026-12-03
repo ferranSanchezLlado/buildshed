@@ -3,6 +3,7 @@
 use super::{
     Plan, build_files,
     plan::{Candidate, CompressionCandidate, DirectoryCandidate, FileCandidate},
+    projects::RouteTarget,
 };
 use crate::{
     Result, compression,
@@ -92,9 +93,7 @@ impl Plan {
     fn remove_directory(&self, item: &DirectoryCandidate) -> Result<()> {
         let scope = &self.scope;
         scope.revalidate()?;
-        let path = tree::validate_route(&scope.root, &item.path, |ancestor| {
-            scope.blocks_descendants(ancestor)
-        })?;
+        let path = scope.validate_route(&item.path, RouteTarget::Directory)?;
         if worktrees::opaque_checkout(&path)? {
             return Err(format!("candidate is a Git checkout: {path:?}").into());
         }
@@ -110,9 +109,7 @@ impl Plan {
     fn remove_file(&self, item: &FileCandidate) -> Result<()> {
         let scope = &self.scope;
         scope.revalidate()?;
-        let path = tree::validate_file_route(&scope.root, &item.path, |ancestor| {
-            scope.blocks_descendants(ancestor)
-        })?;
+        let path = scope.validate_route(&item.path, RouteTarget::File)?;
         let parent = path.parent().ok_or("missing generated file parent")?;
         if tree::kept_by_ancestor(parent)? {
             return Err(format!("refusing to remove {path:?}: {}", Protection::KeepMarker).into());
@@ -141,9 +138,7 @@ impl Plan {
         let path = scope.root.join(item.path.as_path());
         let validate = || -> Result<()> {
             scope.revalidate()?;
-            tree::validate_file_route(&scope.root, &item.path, |ancestor| {
-                scope.blocks_descendants(ancestor)
-            })?;
+            scope.validate_route(&item.path, RouteTarget::File)?;
             let parent = path.parent().ok_or("missing compression parent")?;
             if tree::kept_by_ancestor(parent)? {
                 return Err(
