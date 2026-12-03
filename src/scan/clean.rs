@@ -1,14 +1,45 @@
 //! Revalidate and apply candidates collected by [`super::scan`].
 
-use super::{Candidate, Plan};
+use super::{Candidate, Plan, display_path};
 use crate::protection::Protection;
 use crate::{
     Result, compression,
     tree::{self, Identity},
     vcs::VerifiedWorktrees,
 };
+use std::{
+    collections::HashSet,
+    path::{Component, PathBuf},
+};
 
 impl Plan {
+    /// Keep only exact preview paths. All requests must match before the plan can be applied.
+    pub(super) fn select(mut self, paths: &[PathBuf]) -> Result<Self> {
+        let mut unmatched = HashSet::with_capacity(paths.len());
+        for path in paths {
+            if path.as_os_str().is_empty()
+                || path.components().any(|part| part == Component::ParentDir)
+            {
+                return Err(format!("invalid candidate path: {path:?}").into());
+            }
+            // Path equality normalizes some spellings; match native units instead.
+            unmatched.insert(path.as_os_str());
+        }
+        self.worktrees
+            .retain(|item| unmatched.remove(display_path(&self.root, item.path()).as_os_str()));
+        self.items
+            .retain(|item| unmatched.remove(item.path.as_path().as_os_str()));
+        self.files
+            .retain(|item| unmatched.remove(item.path.as_path().as_os_str()));
+        if let Some(path) = paths
+            .iter()
+            .find(|path| unmatched.contains(path.as_os_str()))
+        {
+            return Err(format!("not a verified removal candidate: {path:?}").into());
+        }
+        Ok(self)
+    }
+
     /// Revalidate one candidate's route, protection status, and identity, then remove it.
     fn apply(&self, item: &Candidate) -> Result<()> {
         self.check_checkout_scope()?;
@@ -67,7 +98,7 @@ impl Plan {
         let mut bytes = 0_u128;
         let mut deleted = 0;
         for item in &self.worktrees {
-            let path = self.display_path(item.path());
+            let path = display_path(&self.root, item.path());
             self.remove_worktree(item).map_err(|err| {
                 format!("stopped at {path:?}: {err}; {deleted} prior candidates deleted")
             })?;
@@ -154,6 +185,8 @@ mod tests {
     use crate::scan;
     use std::{fs, path::Path};
 
+    const TEXT: scan::Output<'static> = scan::Output::Full { json: false };
+
     fn git(root: &Path, args: &[&str]) {
         let output = std::process::Command::new("git")
             .args(args)
@@ -196,7 +229,7 @@ mod tests {
                 checkout.to_str().unwrap(),
             ],
         );
-        let plan = scan::scan(&owner, 50, 0, false, None).unwrap();
+        let plan = scan::scan(&owner, 50, 0, TEXT, None).unwrap();
         assert_eq!(plan.worktrees.len(), 1);
         fs::File::open(checkout.join(".git"))
             .unwrap()
@@ -215,7 +248,7 @@ mod tests {
             fs::write(dir.join("Cargo.toml"), "").unwrap();
             fs::write(dir.join("target/.rustc_info.json"), "{}").unwrap();
         }
-        let plan = scan::scan(root, 50, 30, false, None).unwrap();
+        let plan = scan::scan(root, 50, 30, TEXT, None).unwrap();
         assert_eq!(plan.items.len(), projects.len());
         plan
     }
@@ -244,7 +277,7 @@ mod tests {
         fs::create_dir_all(&unrelated).unwrap();
         fs::write(unrelated.join("keep.txt"), "not output").unwrap();
 
-        let plan = scan::scan(root, 50, 30, false, None).unwrap();
+        let plan = scan::scan(root, 50, 30, TEXT, None).unwrap();
         assert_eq!(plan.items.len(), 1);
         plan.delete().unwrap();
         assert!(!output.exists());
@@ -274,7 +307,7 @@ mod tests {
         fs::write(vite_deps.join("_metadata.json"), "{}").unwrap();
         fs::write(root.join("node_modules/.vite/neighbor.txt"), "preserve").unwrap();
 
-        let plan = scan::scan(root, 0, 30, false, None).unwrap();
+        let plan = scan::scan(root, 0, 30, TEXT, None).unwrap();
         assert!(
             plan.items
                 .iter()
@@ -310,7 +343,7 @@ mod tests {
         let root = temp.path();
         let object = object_fixture(root);
         fs::write(root.join("unrelated.obj"), b"MZnot-object").unwrap();
-        let plan = scan::scan(root, 0, 30, false, None).unwrap();
+        let plan = scan::scan(root, 0, 30, TEXT, None).unwrap();
         assert_eq!(plan.files.len(), 1);
         plan.delete().unwrap();
         assert!(!object.exists());
@@ -329,7 +362,7 @@ mod tests {
         fs::write(root.join(".ninja_deps"), deps).unwrap();
         fs::write(root.join(".ninja_log.backup"), "# ninja log v7\n").unwrap();
 
-        let plan = scan::scan(root, 0, 30, false, None).unwrap();
+        let plan = scan::scan(root, 0, 30, TEXT, None).unwrap();
         assert_eq!(plan.files.len(), 2);
         fs::write(root.join(".ninja_log"), "replaced").unwrap();
         assert!(plan.delete().is_err());
@@ -350,7 +383,7 @@ mod tests {
         fs::write(root.join(".ninja_deps"), deps).unwrap();
         fs::write(root.join(".ninja_log.backup"), "keep").unwrap();
 
-        let plan = scan::scan(root, 0, 30, false, None).unwrap();
+        let plan = scan::scan(root, 0, 30, TEXT, None).unwrap();
         assert_eq!(plan.files.len(), 2);
         plan.delete().unwrap();
         assert!(!root.join(".ninja_log").exists());
@@ -366,7 +399,7 @@ mod tests {
         git(root, &["init", "-q"]);
         fs::write(root.join(".gitignore"), "*.o\n").unwrap();
         let object = object_fixture(root);
-        let plan = scan::scan(root, 0, 30, false, None).unwrap();
+        let plan = scan::scan(root, 0, 30, TEXT, None).unwrap();
         assert_eq!(plan.files.len(), 1);
         plan.delete().unwrap();
         assert!(!object.exists());
@@ -391,7 +424,7 @@ mod tests {
         assert!(!crate::scan::files::generated_object(&object, project));
         fs::write(&makefile, "obj/unit.obj: src/unit.cpp\n").unwrap();
         assert!(!crate::scan::files::generated_object(&object, &objects));
-        scan::scan(project, 0, 30, false, None)
+        scan::scan(project, 0, 30, TEXT, None)
             .unwrap()
             .delete()
             .unwrap();
@@ -435,7 +468,7 @@ mod tests {
 
         assert!(!crate::scan::files::generated_object(&executable, root));
         assert!(crate::scan::files::generated_object(&dotted, root));
-        let plan = scan::scan(root, 0, 30, false, None).unwrap();
+        let plan = scan::scan(root, 0, 30, TEXT, None).unwrap();
         assert_eq!(plan.files.len(), 1);
         plan.delete().unwrap();
         assert!(executable.exists());
@@ -454,7 +487,7 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path();
         let object = object_fixture(root);
-        let plan = scan::scan(root, 0, 30, false, None).unwrap();
+        let plan = scan::scan(root, 0, 30, TEXT, None).unwrap();
         fs::remove_file(root.join("unit.c")).unwrap();
         assert!(plan.delete().is_err());
         assert!(object.exists());
@@ -509,7 +542,7 @@ mod tests {
         fs::create_dir(root.join("target")).unwrap();
         fs::write(root.join("Cargo.toml"), "").unwrap();
         fs::write(root.join("target/.rustc_info.json"), "{}").unwrap();
-        let plan = scan::scan(root, 50, 30, false, None).unwrap();
+        let plan = scan::scan(root, 50, 30, TEXT, None).unwrap();
 
         fs::remove_file(root.join("Cargo.toml")).unwrap();
         assert!(plan.delete().is_err());
@@ -525,7 +558,7 @@ mod tests {
         fs::create_dir(&target).unwrap();
         fs::write(root.join("Cargo.toml"), "").unwrap();
         fs::write(target.join(".rustc_info.json"), "{}").unwrap();
-        let plan = scan::scan(root, 50, 30, false, None).unwrap();
+        let plan = scan::scan(root, 50, 30, TEXT, None).unwrap();
 
         fs::rename(&target, root.join("old-target")).unwrap();
         fs::create_dir(&target).unwrap();
@@ -541,7 +574,7 @@ mod tests {
         let root = temp.path();
         let source = root.join("large.bin");
         fs::write(&source, vec![b'x'; 1024 * 1024]).unwrap();
-        let plan = scan::scan(root, 0, 30, false, Some(3)).unwrap();
+        let plan = scan::scan(root, 0, 30, TEXT, Some(3)).unwrap();
         assert_eq!(plan.compressions.len(), 1);
         fs::write(root.join(crate::tree::KEEP_MARKER), "").unwrap();
         assert!(plan.delete().is_err());

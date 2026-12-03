@@ -20,12 +20,19 @@ use crate::{
     worktrees::{self, LinkedRoot, Measured},
 };
 use std::{
-    collections::HashSet,
+    cmp::Reverse,
+    collections::{BTreeMap, HashSet},
     fs,
     io::Write,
     path::{Path, PathBuf},
     time::SystemTime,
 };
+
+pub(crate) enum Output<'a> {
+    Full { json: bool },
+    Largest { json: bool, limit: usize },
+    Selected(&'a [PathBuf]),
+}
 
 /// A scan's root and the eligible cleanup candidates discovered beneath it.
 pub(crate) struct Plan {
@@ -59,15 +66,15 @@ struct Candidate {
 }
 
 /// State shared by one traversal. Git caches and reporting are dropped before the plan is used.
-struct Walker<W: Write> {
+struct Walker<'a, W: Write> {
     plan: Plan,
     threshold: u64,
     verified: VerifiedWorktrees,
-    reporter: Reporter<W>,
+    reporter: Option<&'a mut Reporter<W>>,
     seen_checkouts: HashSet<PathBuf>,
 }
 
-impl<W: Write> Walker<W> {
+impl<W: Write> Walker<'_, W> {
     /// Walk a directory, reporting review files and collecting eligible removals.
     fn walk(
         &mut self,
@@ -97,8 +104,9 @@ impl<W: Write> Walker<W> {
         if is_main_project && allow_cleanup && !self.visit_project(dir)? {
             return Ok(());
         }
-        let review =
-            rules::review::for_directory(dir, entries.iter().map(|(name, _)| name.as_os_str()));
+        let review = self.reporter.is_some().then(|| {
+            rules::review::for_directory(dir, entries.iter().map(|(name, _)| name.as_os_str()))
+        });
         for (name, entry) in entries {
             if tree::metadata_name(&name) {
                 continue;
@@ -141,11 +149,13 @@ impl<W: Write> Walker<W> {
                     let relative =
                         RelativePath::try_from(path.strip_prefix(&self.plan.root)?.to_owned())?;
                     let identity = Identity::from_metadata(&entry.metadata()?);
-                    self.reporter.candidate(
-                        relative.as_path(),
-                        bytes,
-                        removal::Description::Artifact(hint.label()),
-                    )?;
+                    if let Some(reporter) = &mut self.reporter {
+                        reporter.candidate(
+                            relative.as_path(),
+                            bytes,
+                            removal::Description::Artifact(hint.label()),
+                        )?;
+                    }
                     self.plan.files.push(FileCandidate {
                         path: relative,
                         bytes,
@@ -154,8 +164,9 @@ impl<W: Write> Walker<W> {
                     });
                     continue;
                 }
-                if bytes >= self.threshold || review.matches(&name) {
-                    let path = dir.join(&name);
+                if let Some(review) = &review
+                    && (bytes >= self.threshold || review.matches(dir, &name))
+                {
                     if allow_cleanup
                         && bytes >= self.threshold
                         && bytes != 0
@@ -164,8 +175,9 @@ impl<W: Write> Walker<W> {
                     {
                         continue;
                     }
-                    let relative = path.strip_prefix(&self.plan.root)?;
-                    self.reporter.review(relative, bytes)?;
+                    if let Some(reporter) = &mut self.reporter {
+                        reporter.review(path.strip_prefix(&self.plan.root)?, bytes)?;
+                    }
                 }
             }
         }
@@ -200,8 +212,9 @@ impl<W: Write> Walker<W> {
             return Ok(false);
         }
         let relative = RelativePath::try_from(path.strip_prefix(&self.plan.root)?.to_owned())?;
-        self.reporter
-            .compress(relative.as_path(), stamp.bytes, level)?;
+        if let Some(reporter) = &mut self.reporter {
+            reporter.compress(relative.as_path(), stamp.bytes, level)?;
+        }
         self.plan.compressions.push(CompressionCandidate {
             path: relative,
             stamp,
@@ -212,20 +225,24 @@ impl<W: Write> Walker<W> {
 
     /// Print why cleanup is disabled for a directory.
     fn report_protected(&mut self, dir: &Path, reason: Protection) -> Result<()> {
-        let relative = if dir == self.plan.root {
-            Path::new(".")
-        } else {
-            self.plan.display_path(dir)
-        };
-        self.reporter.protected(relative, reason)
+        if let Some(reporter) = &mut self.reporter {
+            let relative = if dir == self.plan.root {
+                Path::new(".")
+            } else {
+                display_path(&self.plan.root, dir)
+            };
+            reporter.protected(relative, reason)?;
+        }
+        Ok(())
     }
 
     /// Report and retain an eligible removal candidate.
     fn record(&mut self, path: &Path, removal: Removal) -> Result<()> {
         let relative = RelativePath::try_from(path.strip_prefix(&self.plan.root)?.to_owned())?;
         let identity = Identity::from_metadata(&path.symlink_metadata()?);
-        self.reporter
-            .candidate(relative.as_path(), removal.bytes, removal.description())?;
+        if let Some(reporter) = &mut self.reporter {
+            reporter.candidate(relative.as_path(), removal.bytes, removal.description())?;
+        }
         self.plan.items.push(Candidate {
             path: relative,
             identity,
@@ -233,6 +250,81 @@ impl<W: Write> Walker<W> {
         });
         Ok(())
     }
+}
+
+impl Plan {
+    fn candidates(&self) -> impl Iterator<Item = (&Path, u64, removal::Description<'_>)> {
+        self.worktrees
+            .iter()
+            .map(|item| {
+                (
+                    display_path(&self.root, item.path()),
+                    item.bytes,
+                    removal::Description::Worktree(item.branch()),
+                )
+            })
+            .chain(self.items.iter().map(|item| {
+                (
+                    item.path.as_path(),
+                    item.removal.bytes,
+                    item.removal.description(),
+                )
+            }))
+            .chain(self.files.iter().map(|item| {
+                (
+                    item.path.as_path(),
+                    item.bytes,
+                    removal::Description::Artifact(item.hint.label()),
+                )
+            }))
+    }
+
+    fn report(&self, reporter: &mut Reporter<impl Write>, output: Output<'_>) -> Result<()> {
+        let count = self.items.len() + self.files.len() + self.worktrees.len();
+        let bytes = self
+            .candidates()
+            .map(|(_, bytes, _)| u128::from(bytes))
+            .sum();
+        match output {
+            Output::Full { .. } => reporter.summary(
+                count,
+                bytes,
+                self.compress_level.map(|_| self.compressions.len()),
+                None,
+            ),
+            Output::Largest { limit, .. } => {
+                let mut largest = BTreeMap::new();
+                for (path, bytes, detail) in self.candidates() {
+                    largest.insert((Reverse(bytes), path.as_os_str()), detail);
+                    if largest.len() > limit {
+                        largest.pop_last();
+                    }
+                }
+                let shown = largest.len();
+                let mut shown_bytes = 0;
+                for ((Reverse(bytes), path), detail) in largest {
+                    reporter.candidate(Path::new(path), bytes, detail)?;
+                    shown_bytes += u128::from(bytes);
+                }
+                reporter.summary(
+                    shown,
+                    shown_bytes,
+                    None,
+                    Some((count - shown, bytes - shown_bytes)),
+                )
+            }
+            Output::Selected(_) => {
+                for (path, bytes, detail) in self.candidates() {
+                    reporter.candidate(path, bytes, detail)?;
+                }
+                reporter.summary(count, bytes, None, None)
+            }
+        }
+    }
+}
+
+fn display_path<'a>(root: &Path, path: &'a Path) -> &'a Path {
+    path.strip_prefix(root).unwrap_or(path)
 }
 
 /// Print a preview and collect eligible directories. `large_mib` affects file
@@ -244,10 +336,11 @@ pub(crate) fn scan(
     root: &Path,
     large_mib: u64,
     older_than_days: u64,
-    json: bool,
+    output: Output<'_>,
     compress_level: Option<u8>,
 ) -> Result<Plan> {
-    let compress_level = compress_level.filter(|level| *level != 0);
+    let streaming = matches!(output, Output::Full { .. });
+    let compress_level = compress_level.filter(|level| streaming && *level != 0);
     if compress_level.is_some()
         && !cfg!(any(
             target_os = "macos",
@@ -278,6 +371,11 @@ pub(crate) fn scan(
     } else {
         None
     };
+    let json = match output {
+        Output::Full { json } | Output::Largest { json, .. } => json,
+        Output::Selected(_) => false,
+    };
+    let mut reporter = Reporter::new(stdout.lock(), json);
     let mut walker = Walker {
         plan: Plan {
             root: root.clone(),
@@ -291,7 +389,7 @@ pub(crate) fn scan(
         },
         threshold,
         verified: VerifiedWorktrees::default(),
-        reporter: Reporter::new(stdout.lock(), json),
+        reporter: streaming.then_some(&mut reporter),
         seen_checkouts: HashSet::new(),
     };
     if inherited_keep {
@@ -304,26 +402,10 @@ pub(crate) fn scan(
         walker.visit_project(&owner)?;
     }
     walker.walk(&root, &root_metadata, allow_cleanup)?;
-    let plan = walker.plan;
-    let bytes = plan
-        .items
-        .iter()
-        .map(|item| u128::from(item.removal.bytes))
-        .sum::<u128>()
-        + plan
-            .files
-            .iter()
-            .map(|item| u128::from(item.bytes))
-            .sum::<u128>()
-        + plan
-            .worktrees
-            .iter()
-            .map(|item| u128::from(item.bytes))
-            .sum::<u128>();
-    walker.reporter.summary(
-        plan.items.len() + plan.files.len() + plan.worktrees.len(),
-        bytes,
-        compress_level.map(|_| plan.compressions.len()),
-    )?;
+    let plan = match output {
+        Output::Selected(paths) => walker.plan.select(paths)?,
+        _ => walker.plan,
+    };
+    plan.report(&mut reporter, output)?;
     Ok(plan)
 }

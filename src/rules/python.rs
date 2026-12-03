@@ -2,6 +2,8 @@
 use super::{Context, any, file};
 use std::{ffi::OsStr, fs, io::Read, path::Path};
 
+const CACHEDIR_SIGNATURE: &[u8; 43] = b"Signature: 8a477f597d28d172789f06886806bc55";
+
 /// Python project metadata files.
 pub(super) const MANIFESTS: &[&str] = &["pyproject.toml", "setup.py", "setup.cfg"];
 
@@ -19,7 +21,7 @@ pub(super) fn recognize(ctx: &Context<'_>) -> crate::Result<Option<super::Match>
                 "recreate the virtualenv and install the project's declared dependencies",
             ))
         }
-        ".pytest_cache" if file(ctx.output, "CACHEDIR.TAG") && file(ctx.output, "README.md") => {
+        ".pytest_cache" if has_valid_tag(ctx.output)? && file(ctx.output, "README.md") => {
             Some(super::Match::cache("pytest"))
         }
         "__pycache__" if has_bytecode(ctx.parent, ctx.output)? => Some(super::Match::build(
@@ -86,18 +88,17 @@ fn has_matching_source(dir: &Path, filename: &OsStr) -> std::io::Result<bool> {
 }
 
 /// Checks for the standard cache-directory tag signature without following symlinks.
-fn has_valid_tag(dir: &Path) -> std::io::Result<bool> {
-    let path = dir.join("CACHEDIR.TAG");
-    const SIGNATURE: &[u8] = b"Signature: 8a477f597d28d172789f06886806bc55";
-    match fs::symlink_metadata(&path) {
-        Ok(metadata) if metadata.is_file() && metadata.len() >= SIGNATURE.len() as u64 => {}
-        Ok(_) => return Ok(false),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
-        Err(error) => return Err(error),
+pub(super) fn has_valid_tag(dir: &Path) -> std::io::Result<bool> {
+    let mut file = match crate::compression::open_source(&dir.join("CACHEDIR.TAG")) {
+        Ok(file) => file,
+        Err(_) => return Ok(false),
     };
-    let mut prefix = [0; SIGNATURE.len()];
-    fs::File::open(path)?.read_exact(&mut prefix)?;
-    Ok(prefix == SIGNATURE)
+    let mut prefix = [0; CACHEDIR_SIGNATURE.len()];
+    match file.read_exact(&mut prefix) {
+        Ok(()) => Ok(&prefix == CACHEDIR_SIGNATURE),
+        Err(error) if error.kind() == std::io::ErrorKind::UnexpectedEof => Ok(false),
+        Err(error) => Err(error),
+    }
 }
 
 // Generated reports are only review candidates: retain them unless explicitly
@@ -112,6 +113,7 @@ pub(super) fn review_file(name: &OsStr) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use super::{CACHEDIR_SIGNATURE, has_valid_tag};
     use crate::rules::{NestedProjectPolicy, recognize};
     use std::{fs, path::Path};
     use tempfile::tempdir;
@@ -189,5 +191,51 @@ mod tests {
             .unwrap();
             assert_build(&parent, &output);
         }
+    }
+
+    #[test]
+    fn pytest_cache_requires_exact_signature_prefix() {
+        let (_root, parent, output) = setup(".pytest_cache");
+        fs::write(output.join("README.md"), "").unwrap();
+        fs::write(
+            output.join("CACHEDIR.TAG"),
+            b"Signature: 8a477f597d28d172789f06886806bc55",
+        )
+        .unwrap();
+        assert!(recognize(&parent, &output).unwrap().is_some());
+        fs::write(
+            output.join("CACHEDIR.TAG"),
+            b"Signature: 8a477f597d28d172789f06886806bc5X",
+        )
+        .unwrap();
+        assert!(recognize(&parent, &output).unwrap().is_none());
+    }
+
+    #[test]
+    fn cache_tag_prefix_is_bounded_and_requires_regular_file() {
+        let (_root, _parent, output) = setup("cache");
+        let tag = output.join("CACHEDIR.TAG");
+        fs::write(
+            &tag,
+            [CACHEDIR_SIGNATURE.as_slice(), &[0; 1024 * 1024]].concat(),
+        )
+        .unwrap();
+        assert!(has_valid_tag(&output).unwrap());
+        fs::write(&tag, b"short").unwrap();
+        assert!(!has_valid_tag(&output).unwrap());
+        fs::remove_file(&tag).unwrap();
+        fs::create_dir(&tag).unwrap();
+        assert!(!has_valid_tag(&output).unwrap());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn cache_tag_rejects_symlink() {
+        use std::os::unix::fs::symlink;
+        let (_root, _parent, output) = setup("cache");
+        let external = output.with_extension("tag");
+        fs::write(&external, CACHEDIR_SIGNATURE).unwrap();
+        symlink(external, output.join("CACHEDIR.TAG")).unwrap();
+        assert!(!has_valid_tag(&output).unwrap());
     }
 }

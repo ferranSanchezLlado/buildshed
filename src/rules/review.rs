@@ -6,12 +6,12 @@ use std::{ffi::OsStr, path::Path};
 pub(crate) struct ReviewFiles(Vec<fn(&OsStr) -> bool>);
 
 impl ReviewFiles {
-    /// Returns whether a name is a common junk marker or matches a selected filter.
-    pub(crate) fn matches(&self, name: &OsStr) -> bool {
+    /// Returns whether a name merits review; a valid generic tag is never a removal rule.
+    pub(crate) fn matches(&self, dir: &Path, name: &OsStr) -> bool {
         name == ".DS_Store"
             || name.eq_ignore_ascii_case("Thumbs.db")
-            || name == "CACHEDIR.TAG"
             || self.0.iter().any(|matches| matches(name))
+            || (name == "CACHEDIR.TAG" && python::has_valid_tag(dir).unwrap_or(false))
     }
 }
 

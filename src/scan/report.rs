@@ -73,6 +73,10 @@ enum Event<'a> {
         bytes: u128,
         #[serde(skip_serializing_if = "Option::is_none")]
         compression_candidates: Option<usize>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        omitted: Option<usize>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        omitted_bytes: Option<u128>,
     },
 }
 
@@ -183,12 +187,15 @@ impl<W: Write> Reporter<W> {
         candidates: usize,
         bytes: u128,
         compression_candidates: Option<usize>,
+        omitted: Option<(usize, u128)>,
     ) -> Result<()> {
         if self.json {
             self.json_line(Event::Summary {
                 candidates,
                 bytes,
                 compression_candidates,
+                omitted: omitted.map(|(count, _)| count),
+                omitted_bytes: omitted.map(|(_, bytes)| bytes),
             })?;
         } else {
             writeln!(
@@ -197,6 +204,12 @@ impl<W: Write> Reporter<W> {
             )?;
             if let Some(count) = compression_candidates {
                 writeln!(self.writer, "{count} compression candidates")?;
+            }
+            if let Some((count, bytes)) = omitted {
+                writeln!(
+                    self.writer,
+                    "{count} candidates omitted, {bytes} logical bytes"
+                )?;
             }
         }
         self.writer.flush()?;
@@ -212,7 +225,7 @@ mod tests {
     fn summary_serializes_full_width_total() {
         let mut output = Vec::new();
         Reporter::new(&mut output, true)
-            .summary(2, u128::from(u64::MAX) + 1, None)
+            .summary(2, u128::from(u64::MAX) + 1, None, None)
             .unwrap();
         assert!(
             String::from_utf8(output)

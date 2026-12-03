@@ -3,9 +3,11 @@
 **Keep the source. Lose the build.** Find rebuildable files, package caches, and forgotten Git worktrees on Linux, macOS, and Windows.
 
 ```sh
-purgo                         # Preview the current directory
-purgo scan ~/projects         # See what can go, how big it is, and why
-purgo clean ~/projects        # Recheck the candidates and delete them
+purgo scan ~/projects --largest 3             # Rank eligible candidates; read-only
+purgo clean ~/projects --candidate cli/target  # Delete this exact fresh match
+purgo                                           # Preview the current directory
+purgo scan ~/projects                          # See what can go, how big it is, and why
+purgo clean ~/projects                         # Recheck candidates and delete them
 ```
 
 Install from this checkout with `cargo install --locked --path .` (Rust and a C compiler). Native [CI runs](.github/workflows/native.yml) also produce standalone binaries.

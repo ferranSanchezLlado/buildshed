@@ -46,6 +46,7 @@ mod worktrees;
 use clap::{Args, Parser, Subcommand};
 use std::{
     io,
+    num::NonZeroUsize,
     path::{Path, PathBuf},
 };
 
@@ -80,9 +81,18 @@ enum Action {
         /// Emit one JSON object per line, ending with a summary.
         #[arg(long)]
         json: bool,
+        /// Show only the N largest verified removal candidates.
+        #[arg(long, value_name = "N", conflicts_with = "compress_large")]
+        largest: Option<NonZeroUsize>,
     },
     /// Delete verified outputs and stale registered Git worktrees. Preview with `scan`.
-    Clean(ScanArgs),
+    Clean {
+        #[command(flatten)]
+        args: ScanArgs,
+        /// Delete only this exact path from the preview (repeatable).
+        #[arg(long, value_name = "PATH", conflicts_with = "compress_large")]
+        candidate: Vec<PathBuf>,
+    },
     /// Decode a `.zst` archive beside itself without replacing an existing path (Linux/macOS/Windows).
     Unpack { file: PathBuf },
 }
@@ -103,12 +113,12 @@ struct ScanArgs {
 }
 
 impl ScanArgs {
-    fn scan(&self, json: bool) -> Result<scan::Plan> {
+    fn scan(&self, output: scan::Output<'_>) -> Result<scan::Plan> {
         scan::scan(
             &self.root,
             self.large_mib,
             self.older_than_days,
-            json,
+            output,
             self.compress_large,
         )
     }
@@ -116,10 +126,31 @@ impl ScanArgs {
 
 /// Dispatch the requested action, defaulting to a preview of the current directory.
 fn main() -> Result<()> {
+    let text = scan::Output::Full { json: false };
     match Cli::parse().command {
-        Some(Action::Clean(args)) => args.scan(false)?.delete(),
+        Some(Action::Clean { args, candidate }) => {
+            let output = if candidate.is_empty() {
+                text
+            } else {
+                scan::Output::Selected(&candidate)
+            };
+            args.scan(output)?.delete()
+        }
         Some(Action::Unpack { file }) => unpack::unpack(&file),
-        Some(Action::Scan { args, json }) => args.scan(json).map(|_| ()),
-        None => scan::scan(Path::new("."), 50, DEFAULT_WORKTREE_AGE_DAYS, false, None).map(|_| ()),
+        Some(Action::Scan {
+            args,
+            json,
+            largest,
+        }) => {
+            let output = match largest {
+                Some(limit) => scan::Output::Largest {
+                    json,
+                    limit: limit.get(),
+                },
+                None => scan::Output::Full { json },
+            };
+            args.scan(output).map(|_| ())
+        }
+        None => scan::scan(Path::new("."), 50, DEFAULT_WORKTREE_AGE_DAYS, text, None).map(|_| ()),
     }
 }

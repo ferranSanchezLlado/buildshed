@@ -1,6 +1,6 @@
 //! Discover Git-managed cleanup only from main projects reached by the walker.
 
-use super::{Plan, Walker};
+use super::{Plan, Walker, display_path};
 use crate::{
     Result,
     protection::Protection,
@@ -19,7 +19,7 @@ pub(super) fn inside_opaque_checkout(path: Option<&Path>) -> Result<bool> {
     Ok(false)
 }
 
-impl<W: Write> Walker<W> {
+impl<W: Write> Walker<'_, W> {
     /// Return whether independent cleanup may proceed in this directory.
     pub(super) fn visit_project(&mut self, dir: &Path) -> Result<bool> {
         let Some(checkouts) = worktrees::checkouts(dir)? else {
@@ -38,11 +38,13 @@ impl<W: Write> Walker<W> {
                 self.plan.worktree_cutoff,
             )? {
                 Inspection::Eligible(item) => {
-                    self.reporter.candidate(
-                        self.plan.display_path(path),
-                        item.bytes,
-                        removal::Description::Worktree(item.branch()),
-                    )?;
+                    if let Some(reporter) = &mut self.reporter {
+                        reporter.candidate(
+                            display_path(&self.plan.root, path),
+                            item.bytes,
+                            removal::Description::Worktree(item.branch()),
+                        )?;
+                    }
                     self.seen_checkouts.insert(registration.path);
                     self.plan.worktrees.push(item);
                 }
@@ -58,10 +60,6 @@ impl<W: Write> Walker<W> {
 }
 
 impl Plan {
-    pub(super) fn display_path<'a>(&self, path: &'a Path) -> &'a Path {
-        path.strip_prefix(&self.root).unwrap_or(path)
-    }
-
     pub(super) fn blocks_descendants(&self, path: &Path) -> Result<bool> {
         Ok(worktrees::opaque_checkout(path)? || removal::blocks_descendants(&self.root, path)?)
     }

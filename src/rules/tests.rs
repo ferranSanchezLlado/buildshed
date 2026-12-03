@@ -122,6 +122,8 @@ fn rules_accept_signatures_and_reject_near_misses() {
                         "{}"
                     } else if marker.ends_with("pom.xml") {
                         "<project><modelVersion>4.0.0</modelVersion></project>"
+                    } else if marker.ends_with("CACHEDIR.TAG") {
+                        "Signature: 8a477f597d28d172789f06886806bc55\n"
                     } else {
                         ""
                     },

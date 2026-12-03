@@ -346,6 +346,11 @@ fn small_cache_markers_and_project_reports_are_review_only() {
         fs::create_dir_all(file.parent().unwrap()).unwrap();
         fs::write(file, "preserve").unwrap();
     }
+    fs::write(
+        root.join("other/CACHEDIR.TAG"),
+        "Signature: 8a477f597d28d172789f06886806bc55\n",
+    )
+    .unwrap();
     let report = run(&["clean".as_ref(), root], true);
     for path in reports {
         assert!(
