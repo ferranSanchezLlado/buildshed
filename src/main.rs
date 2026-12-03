@@ -3,7 +3,7 @@
 //! # Examples
 //! ```sh
 //! purgo                              # Preview the current directory
-//! purgo scan ~/projects --large-mib 100
+//! purgo ~/projects                    # Preview another directory
 //! purgo scan ~/projects --json       # Emit the read-only preview as JSON
 //! purgo scan ~/projects/app --older-than-days 60  # Keep Git checkouts with activity in the last 60 days
 //! purgo scan ~/projects --compress-large=7  # Preview large files to replace with .zst archives
@@ -48,60 +48,69 @@ mod vcs;
 mod worktrees;
 
 use clap::{Args, Parser, Subcommand};
-use std::{
-    num::NonZeroUsize,
-    path::{Path, PathBuf},
-};
+use std::{num::NonZeroUsize, path::PathBuf};
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 const DEFAULT_WORKTREE_AGE_DAYS: u64 = 7;
+const DEFAULT_LARGE_MIB: u64 = 50;
 
 #[derive(Parser)]
 #[command(
     version,
-    about = "Prepare source trees for archiving (default: preview the current directory)"
+    about = "Preview rebuildable files. Run `purgo clean` to delete them.",
+    args_conflicts_with_subcommands = true,
+    subcommand_precedence_over_arg = true,
+    after_help = "Examples:\n  purgo                    Preview this directory\n  purgo ~/projects         Preview another directory\n  purgo clean ~/projects   Delete verified outputs and stale worktrees"
 )]
 struct Cli {
     #[command(subcommand)]
     command: Option<Action>,
+    #[command(flatten)]
+    preview: Preview,
 }
 
 #[derive(Subcommand)]
 enum Action {
     /// Preview generated files, caches, and stale registered Git worktrees.
-    Scan {
-        #[command(flatten)]
-        args: ScanArgs,
-        /// Emit one JSON object per line, ending with a summary.
-        #[arg(long)]
-        json: bool,
-        /// Show only the N largest verified removal candidates.
-        #[arg(long, value_name = "N", conflicts_with = "compress_large")]
-        largest: Option<NonZeroUsize>,
-    },
-    /// Delete verified outputs and stale registered Git worktrees. Preview with `scan`.
+    Scan(Preview),
+    /// Delete verified outputs and stale worktrees; report what was removed.
     Clean {
         #[command(flatten)]
         args: ScanArgs,
         /// Delete only this exact path from the preview (repeatable).
         #[arg(long, value_name = "PATH", conflicts_with = "compress_large")]
         candidate: Vec<PathBuf>,
+        /// Also print the full preview, including protected and review-only paths.
+        #[arg(short, long, conflicts_with = "candidate")]
+        verbose: bool,
     },
     /// Decode a `.zst` archive beside itself without replacing an existing path (Linux/macOS/Windows).
     Unpack { file: PathBuf },
 }
 
 #[derive(Args)]
+struct Preview {
+    #[command(flatten)]
+    args: ScanArgs,
+    /// Emit one JSON object per line, ending with a summary.
+    #[arg(long)]
+    json: bool,
+    /// Show only the N largest verified removal candidates.
+    #[arg(long, value_name = "N", conflicts_with = "compress_large")]
+    largest: Option<NonZeroUsize>,
+}
+
+#[derive(Args)]
 struct ScanArgs {
-    #[arg(default_value = ".")]
+    #[arg(default_value = ".", value_name = "DIR")]
     root: PathBuf,
-    /// Minimum size in MiB for large-file review and optional compression.
-    #[arg(long, default_value_t = 50)]
-    large_mib: u64,
-    /// Minimum age of registered Git worktrees (including external checkouts), in days.
-    #[arg(long, default_value_t = DEFAULT_WORKTREE_AGE_DAYS)]
+    /// Report large files at or above this size (default: 50 MiB).
+    #[arg(long, value_name = "MIB")]
+    large_mib: Option<u64>,
+    /// Keep worktrees newer than this, including registered external checkouts.
+    #[arg(long, value_name = "DAYS", default_value_t = DEFAULT_WORKTREE_AGE_DAYS)]
     older_than_days: u64,
-    /// Replace eligible large files with .zst archives (Linux/macOS/Windows; 1–10, default 3, 0 disables).
+    /// Include large-file archiving (preview only unless cleaning; level 1–10, default 3).
     #[arg(long, value_name = "LEVEL", num_args = 0..=1, require_equals = true, default_missing_value = "3", value_parser = clap::value_parser!(u8).range(0..=10))]
     compress_large: Option<u8>,
 }
@@ -110,7 +119,7 @@ impl ScanArgs {
     fn scan(&self, output: scan::Output<'_>) -> Result<scan::Plan> {
         scan::scan(
             &self.root,
-            self.large_mib,
+            self.large_mib.unwrap_or(DEFAULT_LARGE_MIB),
             self.older_than_days,
             output,
             self.compress_large,
@@ -120,18 +129,27 @@ impl ScanArgs {
 
 /// Dispatch the requested action, defaulting to a preview of the current directory.
 fn main() -> Result<()> {
-    let text = scan::Output::Full { json: false };
-    match Cli::parse().command {
-        Some(Action::Clean { args, candidate }) => {
-            let output = if candidate.is_empty() {
-                text
-            } else {
+    let cli = Cli::parse();
+    match cli.command.unwrap_or(Action::Scan(cli.preview)) {
+        Action::Clean {
+            args,
+            candidate,
+            verbose,
+        } => {
+            let output = if !candidate.is_empty() {
                 scan::Output::Selected(&candidate)
+            } else if verbose
+                || args.large_mib.is_some()
+                || args.compress_large.is_some_and(|level| level > 0)
+            {
+                scan::Output::Full { json: false }
+            } else {
+                scan::Output::Clean
             };
             args.scan(output)?.delete()
         }
-        Some(Action::Unpack { file }) => unpack::unpack(&file),
-        Some(Action::Scan {
+        Action::Unpack { file } => unpack::unpack(&file),
+        Action::Scan(Preview {
             args,
             json,
             largest,
@@ -145,6 +163,5 @@ fn main() -> Result<()> {
             };
             args.scan(output).map(|_| ())
         }
-        None => scan::scan(Path::new("."), 50, DEFAULT_WORKTREE_AGE_DAYS, text, None).map(|_| ()),
     }
 }

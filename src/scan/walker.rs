@@ -88,11 +88,14 @@ impl Walker<'_> {
             Some(_) if dir != self.scope.root || self.scope.linked_root.is_none() => return Ok(()),
             _ => false,
         };
-        entries.sort_unstable_by(|a, b| a.0.cmp(&b.0));
         if allow_cleanup && entries.iter().any(|(name, _)| name == tree::KEEP_MARKER) {
             self.protected(dir, Protection::KeepMarker)?;
             allow_cleanup = false;
         }
+        if !allow_cleanup && self.review.is_none() {
+            return Ok(());
+        }
+        entries.sort_unstable_by(|a, b| a.0.cmp(&b.0));
         if is_main_project && allow_cleanup && !self.visit_project(dir)? {
             return Ok(());
         }
@@ -154,7 +157,6 @@ impl Walker<'_> {
         allow_cleanup: bool,
         review: Option<&ReviewFiles>,
     ) -> Result<()> {
-        let bytes = entry.metadata()?.len();
         let path = entry.path();
         if allow_cleanup
             && build_files::possible_name(&path)
@@ -162,10 +164,11 @@ impl Walker<'_> {
             && let Some(hint) = build_files::recognize(&path, &self.scope.root)
             && removal::protection_during_scan(&mut self.verified, dir, &path).is_none()
         {
+            let metadata = entry.metadata()?;
             let item = FileCandidate {
                 path: self.relative(&path)?,
-                bytes,
-                identity: Identity::from_metadata(&entry.metadata()?),
+                bytes: metadata.len(),
+                identity: Identity::from_metadata(&metadata),
                 hint,
             };
             return (self.emit)(Finding::Candidate(Candidate::File(item)));
@@ -173,6 +176,7 @@ impl Walker<'_> {
         let Some((options, review)) = self.review.as_ref().zip(review) else {
             return Ok(());
         };
+        let bytes = entry.metadata()?.len();
         let large = bytes >= options.threshold;
         if !large && !review.matches(dir, &entry.file_name()) {
             return Ok(());

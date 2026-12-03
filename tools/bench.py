@@ -337,6 +337,16 @@ def check_scan(stdout, outcomes, reviews, label):
         raise RuntimeError(f"{label} scan: unexpected entries\n{''.join(diff)}")
 
 
+def check_clean(stdout, deleted, label):
+    # Older binaries include a full preview and may format sizes differently.
+    # Validate the completed removals independently of either presentation.
+    reported = [line.partition(b'"')[2].partition(b'"')[0] for line in stdout.splitlines()
+                if line.startswith(b"DELETED ")]
+    expected = [json.dumps(str(path)).encode()[1:-1] for path in deleted]
+    if sorted(reported) != sorted(expected):
+        raise RuntimeError(f"{label} clean: expected {sorted(expected)}, got {sorted(reported)}")
+
+
 def benchmark_pair(binaries, seed, round_number, order, env, temp, worktrees):
     label = f"seed {seed}, round {round_number}"
     with tempfile.TemporaryDirectory(prefix="pair-", dir=temp) as pair:
@@ -349,8 +359,9 @@ def benchmark_pair(binaries, seed, round_number, order, env, temp, worktrees):
         baseline_tree, candidate_tree = (comparable_tree(before[side]) for side in ("baseline", "candidate"))
         compare_trees(baseline_tree, candidate_tree, f"{label} fixture setup")
 
-        removed = {path for path, role in outcomes.items()
+        deleted = {path for path, role in outcomes.items()
                    if role.startswith(("ignored", "unversioned", "remove clean checkout"))}
+        removed = deleted.copy()
         if worktrees:
             removed.add(WORKTREE_OWNER / ".git/worktrees" / CLEAN_CHECKOUT.name)
         timings = {}
@@ -358,14 +369,15 @@ def benchmark_pair(binaries, seed, round_number, order, env, temp, worktrees):
             results = {side: run(binaries[side], command, roots[side], env, worktrees) for side in order}
             baseline_time, baseline_stdout = results["baseline"]
             candidate_time, candidate_stdout = results["candidate"]
-            compare_stdout(baseline_stdout, candidate_stdout, f"{label} {command}")
             timings[command] = baseline_time, candidate_time
             if command == "scan":
+                compare_stdout(baseline_stdout, candidate_stdout, f"{label} scan")
                 check_scan(baseline_stdout, outcomes, reviews, label)
 
             for side in order:
                 expected = before[side]
                 if command == "clean":
+                    check_clean(results[side][1], deleted, f"{label} {side}")
                     expected = {path: value for path, value in expected.items()
                                 if path not in removed and removed.isdisjoint(path.parents)}
                 compare_trees(expected, snapshot(roots[side]), f"{label} {side} {command}")
@@ -454,7 +466,7 @@ def main():
             suffix = " (holdout)" if seed == HOLDOUT else ""
             print_timings(f"Seed {seed}{suffix}", seed_samples)
         print_timings(f"All ({len(samples)} pairs)", samples)
-        print("Verified identical stdout and expected file trees for scan and clean.")
+        print("Verified identical scan stdout, reported deletions, and expected file trees.")
 
 
 if __name__ == "__main__":

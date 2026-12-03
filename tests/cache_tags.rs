@@ -5,6 +5,7 @@ use tempfile::tempdir;
 fn clean(root: &std::path::Path) -> String {
     let output = Command::new(env!("CARGO_BIN_EXE_purgo"))
         .arg("clean")
+        .arg("--verbose")
         .arg(root)
         .output()
         .unwrap();

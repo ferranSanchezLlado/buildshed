@@ -24,6 +24,73 @@ fn project(root: &Path) {
 }
 
 #[test]
+fn bare_preview_and_default_clean_differ_only_in_reporting_and_deletion() {
+    let tmp = tempdir().unwrap();
+    let root = tmp.path();
+    let target = root.join("app/target");
+    let protected = root.join("kept/target/release/app");
+    let review = root.join(".DS_Store");
+    project(&root.join("kept"));
+    fs::write(root.join("kept/target/.purgokeep"), "").unwrap();
+    fs::write(&review, "keep").unwrap();
+
+    // Cover the explicit directory and the implicit current directory.
+    for explicit_root in [true, false] {
+        project(&root.join("app"));
+        let invoke = |command: Option<&str>| {
+            let mut cmd = Command::new(env!("CARGO_BIN_EXE_purgo"));
+            cmd.current_dir(root).args(command);
+            if explicit_root {
+                cmd.arg(root);
+            }
+            let output = cmd.output().unwrap();
+            assert!(output.status.success(), "{output:?}");
+            String::from_utf8(output.stdout).unwrap()
+        };
+        let bare = invoke(None);
+        assert_eq!(bare, invoke(Some("scan")));
+        for label in ["CANDIDATE", "PROTECTED", "REVIEW"] {
+            assert!(bare.contains(label), "{bare}");
+        }
+        assert!(target.is_dir());
+        let clean = invoke(Some("clean"));
+        assert!(
+            clean.contains("DELETED") && clean.contains("Deleted 1 output"),
+            "{clean}"
+        );
+        for label in ["CANDIDATE", "PROTECTED", "REVIEW"] {
+            assert!(!clean.contains(label), "{clean}");
+        }
+        assert!(!target.exists());
+        assert!(protected.is_file() && review.is_file());
+    }
+}
+
+#[test]
+fn explicit_clean_reporting_options_restore_preview() {
+    for flags in [
+        &["--verbose"][..],
+        &["--large-mib", "50"],
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+        &["--compress-large=3"],
+    ] {
+        let tmp = tempdir().unwrap();
+        let root = tmp.path();
+        project(root);
+        fs::write(root.join(".DS_Store"), "metadata").unwrap();
+        let mut args = vec![Path::new("clean"), root];
+        args.extend(flags.iter().map(Path::new));
+        let report = run(&args, true);
+        assert!(
+            report.contains("CANDIDATE") && report.contains("REVIEW"),
+            "{flags:?}: {report}"
+        );
+        assert!(report.contains("Deleted 1 output"), "{report}");
+        assert!(!root.join("target").exists() && root.join(".DS_Store").exists());
+    }
+}
+
+#[test]
 fn configured_and_environment_cargo_target_dirs_clean_only_the_selected_output() {
     let temp = tempdir().unwrap();
     let root = temp.path().join("archive");
@@ -183,10 +250,14 @@ fn current_output_is_protected_but_sibling_output_can_be_cleaned() {
             .unwrap();
         assert!(output.status.success(), "{output:?}");
         let report = String::from_utf8(output.stdout).unwrap();
-        assert!(
-            report.contains("PROTECTED") && report.contains("1 candidates"),
-            "{report}"
-        );
+        if command == "scan" {
+            assert!(
+                report.contains("PROTECTED") && report.contains("1 candidates"),
+                "{report}"
+            );
+        } else {
+            assert!(report.contains("Deleted 1 output"), "{report}");
+        }
         assert!(current.join("target/release/app").is_file());
         assert_eq!(sibling.join("target").exists(), command == "scan");
     }
@@ -265,9 +336,9 @@ fn keep_marker_protects_the_whole_candidate_but_not_siblings() {
         }
     }
     fs::write(root.join("patched/node_modules/lib/.purgokeep"), "").unwrap();
-    let report = run(&["clean".as_ref(), root], true);
+    let report = run(&["clean".as_ref(), root, "--verbose".as_ref()], true);
     assert!(
-        report.contains("[keep marker]") && report.contains("Deleted 1 outputs"),
+        report.contains("[keep marker]") && report.contains("Deleted 1 output"),
         "{report}"
     );
     assert!(root.join("patched/node_modules/lib/edited.js").exists());
@@ -281,7 +352,7 @@ fn project_keep_marker_applies_even_when_started_inside_its_subtree() {
     project(&root.join("subproject"));
     fs::write(root.join(".purgokeep"), "").unwrap();
     for start in [root.to_owned(), root.join("subproject")] {
-        let report = run(&["clean".as_ref(), &start], true);
+        let report = run(&["clean".as_ref(), &start, "--verbose".as_ref()], true);
         assert!(
             report.contains("\".\"  [keep marker]") && report.contains("Deleted 0 outputs"),
             "{report}"
@@ -351,7 +422,7 @@ fn small_cache_markers_and_project_reports_are_review_only() {
         "Signature: 8a477f597d28d172789f06886806bc55\n",
     )
     .unwrap();
-    let report = run(&["clean".as_ref(), root], true);
+    let report = run(&["clean".as_ref(), root, "--verbose".as_ref()], true);
     for path in reports {
         assert!(
             report.contains(&format!(
@@ -437,7 +508,7 @@ fn colocated_jujutsu_workspace_protects_ignored_outputs_and_metadata() {
             .success()
     );
     fs::write(root.join(".gitignore"), "/target/\n").unwrap();
-    let report = run(&["clean".as_ref(), root], true);
+    let report = run(&["clean".as_ref(), root, "--verbose".as_ref()], true);
     assert!(report.contains("PROTECTED") && report.contains("Deleted 0 outputs"));
     assert!(root.join("target/release/app").exists());
     assert!(root.join(".jj/target/release/app").exists());

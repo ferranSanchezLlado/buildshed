@@ -3,14 +3,14 @@
 **Keep the source. Lose the build.** Find rebuildable files, package caches, and forgotten Git worktrees on Linux, macOS, and Windows.
 
 ```sh
-purgo scan ~/projects --largest 3             # Rank eligible candidates; read-only
-purgo clean ~/projects --candidate cli/target  # Delete this exact fresh match
-purgo                                           # Preview the current directory
-purgo scan ~/projects                          # See what can go, how big it is, and why
-purgo clean ~/projects                         # Recheck candidates and delete them
+purgo                  # Preview the current directory
+purgo clean            # Delete verified outputs and stale worktrees here
+purgo clean ~/projects # Clean a different directory
 ```
 
 Install from this checkout with `cargo install --locked --path .` (Rust and a C compiler). Native [CI runs](.github/workflows/native.yml) also produce standalone binaries.
+
+For a quick clean, `purgo clean` skips review-only checks and reports what it removes. Use `purgo ~/projects` for a read-only preview, or `purgo clean --verbose` to see the full preview during cleanup.
 
 ### What gets cleaned?
 
@@ -30,7 +30,9 @@ Install from this checkout with `cargo install --locked --path .` (Rust and a C 
 ### Archive large files, or script the preview
 
 ```sh
-purgo scan ~/projects --json                          # One JSON object per line
+purgo ~/projects --largest 3                          # Preview the largest candidates
+purgo clean ~/projects --candidate cli/target         # Delete only this exact match
+purgo ~/projects --json                               # One JSON object per line
 purgo clean ~/archives --large-mib 100 --compress-large=3
 purgo unpack ~/archives/example.log.zst               # Restore beside the archive; never overwrite
 ```

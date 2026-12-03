@@ -53,7 +53,8 @@ impl Plan {
             }
         }
         let deleted = self.candidates.len();
-        println!("Deleted {deleted} outputs ({bytes} logical bytes).");
+        let noun = if deleted == 1 { "output" } else { "outputs" };
+        println!("Deleted {deleted} {noun} ({bytes} logical bytes).");
         if self.compression_enabled {
             println!("Compressed {compressed} files ({reduced} logical bytes saved).");
         }

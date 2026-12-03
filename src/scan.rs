@@ -24,6 +24,7 @@ use crate::{
 use std::path::{Path, PathBuf};
 
 pub(crate) enum Output<'a> {
+    Clean,
     Full { json: bool },
     Largest { json: bool, limit: usize },
     Selected(&'a [PathBuf]),
@@ -81,7 +82,7 @@ pub(crate) fn scan(
 
     let json = match output {
         Output::Full { json } | Output::Largest { json, .. } => json,
-        Output::Selected(_) => false,
+        Output::Clean | Output::Selected(_) => false,
     };
     let stdout = std::io::stdout();
     let mut reporter = Reporter::new(stdout.lock(), json);

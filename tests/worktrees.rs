@@ -67,8 +67,9 @@ fn keep_marker_in_a_clean_branch_prevents_worktree_removal() {
     fs::write(checkout.join("config/.purgokeep"), "").unwrap();
     git(&checkout, &["add", "config"]);
     git(&checkout, &["commit", "-m", "keep this checkout"]);
-    let (ok, report) = run(root, "clean", true);
+    let (ok, report) = run(root, "scan", true);
     assert!(ok && report.contains("[keep marker]"), "{report}");
+    assert!(run(root, "clean", true).0);
     assert!(checkout.join(".git").exists());
 }
 

@@ -106,16 +106,18 @@ impl<W: Write> Reporter<W> {
     /// Write deferred preview records, if any, followed by final totals.
     pub(super) fn finish(&mut self, plan: &Plan, output: Output<'_>) -> Result<()> {
         let count = plan.candidates.len();
-        let bytes = plan
-            .candidates
-            .iter()
-            .map(|item| u128::from(item.bytes()))
-            .sum();
+        let total_bytes = || -> u128 {
+            plan.candidates
+                .iter()
+                .map(|item| u128::from(item.bytes()))
+                .sum()
+        };
         let root = &plan.scope.root;
         match output {
+            Output::Clean => Ok(()),
             Output::Full { .. } => self.summary(
                 count,
-                bytes,
+                total_bytes(),
                 plan.compression_enabled.then_some(plan.compressions.len()),
                 None,
             ),
@@ -137,14 +139,14 @@ impl<W: Write> Reporter<W> {
                     shown,
                     shown_bytes,
                     None,
-                    Some((count - shown, bytes - shown_bytes)),
+                    Some((count - shown, total_bytes() - shown_bytes)),
                 )
             }
             Output::Selected(_) => {
                 for item in &plan.candidates {
                     self.candidate(root, item)?;
                 }
-                self.summary(count, bytes, None, None)
+                self.summary(count, total_bytes(), None, None)
             }
         }
     }

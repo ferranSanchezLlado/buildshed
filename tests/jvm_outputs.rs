@@ -19,7 +19,7 @@ fn configured_maven_output_is_cleaned_and_default_target_is_preserved() {
     fs::write(project.join("pom.xml"),
         "<project><modelVersion>4.0.0</modelVersion><build><directory>artifacts</directory></build></project>").unwrap();
     let report = clean(&project);
-    assert!(report.contains("Deleted 1 outputs"), "{report}");
+    assert!(report.contains("Deleted 1 output"), "{report}");
     assert!(!project.join("artifacts").exists());
     assert!(
         project.join("target").exists(),
