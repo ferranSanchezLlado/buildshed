@@ -188,30 +188,16 @@ fn validated_build_files_are_individual_candidates_and_revalidated_on_clean() {
 
     let plan = scan::scan(root, 0, 30, TEXT, None).unwrap();
     assert_eq!(file_count(&plan), 2);
-    fs::write(root.join(".ninja_log"), "replaced").unwrap();
+    fs::write(root.join(".ninja_log"), "not a ninja log").unwrap(); // same length
     assert!(plan.delete().is_err());
     assert!(root.join(".ninja_log").exists());
     assert!(!root.join(".ninja_deps").exists());
-    assert!(root.join(".ninja_log.backup").exists());
-}
-
-#[test]
-fn clean_removes_only_validated_build_cache_files() {
-    let temp = tempfile::tempdir().unwrap();
-    let root = temp.path();
-    fs::write(root.join("build.ninja"), "rule cc\n").unwrap();
     fs::write(root.join(".ninja_log"), "# ninja log v7\n").unwrap();
-    let mut deps = b"# ninjadeps\n".to_vec();
-    deps.extend_from_slice(&4_u32.to_le_bytes());
-    deps.extend_from_slice(&[0; 4]);
-    fs::write(root.join(".ninja_deps"), deps).unwrap();
-    fs::write(root.join(".ninja_log.backup"), "keep").unwrap();
-
-    let plan = scan::scan(root, 0, 30, TEXT, None).unwrap();
-    assert_eq!(file_count(&plan), 2);
-    plan.delete().unwrap();
+    scan::scan(root, 0, 30, TEXT, None)
+        .unwrap()
+        .delete()
+        .unwrap();
     assert!(!root.join(".ninja_log").exists());
-    assert!(!root.join(".ninja_deps").exists());
     assert!(root.join("build.ninja").exists());
     assert!(root.join(".ninja_log.backup").exists());
 }

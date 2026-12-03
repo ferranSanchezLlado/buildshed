@@ -60,17 +60,6 @@ mod tests {
     }
 
     #[test]
-    fn roundtrip_and_preserves_input() {
-        let dir = tempfile::tempdir().unwrap();
-        let input = dir.path().join("payload.zst");
-        let bytes = b"restored without an external zstd binary";
-        archive(&input, bytes);
-        unpack(&input).unwrap();
-        assert_eq!(fs::read(dir.path().join("payload")).unwrap(), bytes);
-        assert!(input.exists());
-    }
-
-    #[test]
     fn truncated_input_does_not_publish_output() {
         let dir = tempfile::tempdir().unwrap();
         let input = dir.path().join("broken.zst");

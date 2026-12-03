@@ -1,33 +1,9 @@
 use std::{fs, path::Path, process::Command};
 use tempfile::tempdir;
 
-fn git(path: &Path, args: &[&str]) {
-    let output = Command::new("git")
-        .current_dir(path)
-        .args(args)
-        .output()
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "git {args:?}: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-}
-fn repo(path: &Path) {
-    fs::create_dir_all(path).unwrap();
-    git(path, &["init", "-qb", "main"]);
-    git(path, &["config", "user.name", "Test"]);
-    git(path, &["config", "user.email", "test@example.com"]);
-    fs::write(path.join("tracked"), "base").unwrap();
-    git(path, &["add", "tracked"]);
-    git(path, &["commit", "-qm", "base"]);
-}
-fn linked(owner: &Path, path: &Path, branch: &str) {
-    git(
-        owner,
-        &["worktree", "add", "-qb", branch, path.to_str().unwrap()],
-    );
-}
+mod common;
+use common::{git, linked, repo};
+
 fn run(cwd: &Path, args: &[&str]) -> (bool, String) {
     let output = Command::new(env!("CARGO_BIN_EXE_purgo"))
         .current_dir(cwd)
@@ -173,7 +149,10 @@ fn protects_current_cwd_locked_dirty_ignored_nested_marker_and_admin() {
     fs::write(dirty.join("tracked"), "dirty").unwrap();
     fs::write(ignored.join("untracked"), "ignored").unwrap();
     git(&owner, &["worktree", "lock", locked.to_str().unwrap()]);
-    fs::write(marker.join(".purgokeep"), "").unwrap();
+    fs::create_dir(marker.join("config")).unwrap();
+    fs::write(marker.join("config/.purgokeep"), "").unwrap();
+    git(&marker, &["add", "config/.purgokeep"]);
+    git(&marker, &["commit", "-m", "keep this checkout"]);
     fs::create_dir(nested.join("vendor")).unwrap();
     git(&nested, &["init", "vendor"]);
     for (p, branch) in [
@@ -186,9 +165,17 @@ fn protects_current_cwd_locked_dirty_ignored_nested_marker_and_admin() {
     ] {
         age_tree(&owner, p, branch);
     }
-    let args = invocation(&owner, "clean", None);
+    let mut args = invocation(&owner, "clean", None);
+    args.push("--verbose".into());
     let (ok, output) = run(&current, &strings(&args));
     assert!(ok, "{output}");
+    let expected = format!("{:?}  [keep marker]", marker.canonicalize().unwrap());
+    assert!(
+        output
+            .lines()
+            .any(|line| line.starts_with("PROTECTED") && line.ends_with(&expected)),
+        "{output}"
+    );
     for p in [&current, &dirty, &ignored, &locked, &marker, &nested] {
         assert!(p.exists(), "removed {p:?}");
     }

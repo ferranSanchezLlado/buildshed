@@ -3,14 +3,8 @@
 use std::{fs, path::Path, process::Command};
 use tempfile::tempdir;
 
-fn git(cwd: &Path, args: &[&str]) {
-    let output = Command::new("git")
-        .current_dir(cwd)
-        .args(args)
-        .output()
-        .unwrap();
-    assert!(output.status.success(), "git {args:?}: {output:?}");
-}
+mod common;
+use common::{git, linked, repo};
 
 fn run(root: &Path, action: &str, include_recent: bool) -> (bool, String) {
     let mut command = Command::new(env!("CARGO_BIN_EXE_purgo"));
@@ -36,41 +30,6 @@ fn run_from(cwd: &Path, root: &Path, action: &str, include_recent: bool) -> (boo
         output.status.success(),
         String::from_utf8(output.stdout).unwrap(),
     )
-}
-
-fn repo(path: &Path) {
-    fs::create_dir_all(path).unwrap();
-    git(path, &["init", "-b", "main"]);
-    git(path, &["config", "user.email", "test@example.com"]);
-    git(path, &["config", "user.name", "Test"]);
-    fs::write(path.join("tracked"), "base").unwrap();
-    git(path, &["add", "tracked"]);
-    git(path, &["commit", "-m", "initial"]);
-}
-
-fn linked(main: &Path, path: &Path, branch: &str) {
-    git(
-        main,
-        &["worktree", "add", "-b", branch, path.to_str().unwrap()],
-    );
-}
-
-#[test]
-fn keep_marker_in_a_clean_branch_prevents_worktree_removal() {
-    let temp = tempdir().unwrap();
-    let root = temp.path();
-    let main = root.join("main");
-    let checkout = root.join("linked");
-    repo(&main);
-    linked(&main, &checkout, "topic");
-    fs::create_dir(checkout.join("config")).unwrap();
-    fs::write(checkout.join("config/.purgokeep"), "").unwrap();
-    git(&checkout, &["add", "config"]);
-    git(&checkout, &["commit", "-m", "keep this checkout"]);
-    let (ok, report) = run(root, "scan", true);
-    assert!(ok && report.contains("[keep marker]"), "{report}");
-    assert!(run(root, "clean", true).0);
-    assert!(checkout.join(".git").exists());
 }
 
 #[test]

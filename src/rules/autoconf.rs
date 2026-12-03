@@ -11,28 +11,3 @@ pub(super) fn recognize(ctx: &Context<'_>) -> crate::Result<Option<super::Match>
         && file(ctx.output, "requests"))
     .then(|| super::Match::cache("autoreconf with the project's options")))
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use std::fs;
-    use tempfile::tempdir;
-
-    #[test]
-    fn cache_requires_autoconf_input_and_cache_marker() {
-        let root = tempdir().unwrap();
-        let output = root.path().join("autom4te.cache");
-        fs::create_dir(&output).unwrap();
-        fs::write(output.join("requests"), "").unwrap();
-        assert!(
-            recognize(&Context {
-                parent: root.path(),
-                output: &output,
-                name: "autom4te.cache",
-                scope: root.path(),
-            })
-            .unwrap()
-            .is_none()
-        );
-    }
-}

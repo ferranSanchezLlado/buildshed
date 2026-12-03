@@ -85,11 +85,7 @@ fn composer_markers_block_phpunit_fallback_without_a_locked_install() {
 #[test]
 fn rules_accept_signatures_and_reject_near_misses() {
     // Markers are relative to project:/output:. A trailing slash means directory.
-    let cases: &[(&str, &[&str])] = &[
-        (
-            "autom4te.cache",
-            &["project:configure.ac", "output:requests"],
-        ),
+    let build_outputs: &[(&str, &[&str])] = &[
         ("target", &["project:Cargo.toml", "output:.rustc_info.json"]),
         ("target", &["project:pom.xml", "output:maven-status/"]),
         ("target", &["project:build.sbt", "output:streams/"]),
@@ -99,10 +95,32 @@ fn rules_accept_signatures_and_reject_near_misses() {
         ),
         (
             "build",
+            &[
+                "project:build.gradle",
+                "output:classes/java/main/",
+                "output:tmp/compileJava/previous-compilation-data.bin",
+            ],
+        ),
+        (
+            "build",
             &["project:CMakeLists.txt", "output:CMakeCache.txt"],
         ),
         ("out", &["project:CMakeLists.txt", "output:CMakeCache.txt"]),
         ("obj", &["project:App.csproj", "output:project.assets.json"]),
+        (
+            ".build",
+            &[
+                "project:Package.swift",
+                "output:workspace-state.json",
+                "output:debug.yaml",
+            ],
+        ),
+    ];
+    let dependency_and_cache_outputs: &[(&str, &[&str])] = &[
+        (
+            "autom4te.cache",
+            &["project:configure.ac", "output:requests"],
+        ),
         (".build", &["project:Package.swift", "output:build.db"]),
         (
             "node_modules",
@@ -151,7 +169,15 @@ fn rules_accept_signatures_and_reject_near_misses() {
         ("pkg.Rcheck", &["project:DESCRIPTION", "output:00check.log"]),
     ];
 
-    for (name, markers) in cases {
+    let cases = build_outputs
+        .iter()
+        .map(|case| (case, NestedProjectPolicy::Protect))
+        .chain(
+            dependency_and_cache_outputs
+                .iter()
+                .map(|case| (case, NestedProjectPolicy::IncludeContents)),
+        );
+    for ((name, markers), policy) in cases {
         let root = tempdir().unwrap();
         let parent = root.path().join("project");
         let rule_parent = if *name == "bundle" {
@@ -190,36 +216,22 @@ fn rules_accept_signatures_and_reject_near_misses() {
         let result = recognize(&rule_parent, &output)
             .unwrap()
             .unwrap_or_else(|| panic!("{name}"));
-        assert_eq!(
-            result.nested_projects,
-            if matches!(*name, "target" | "build" | "out" | "obj") {
-                NestedProjectPolicy::Protect
-            } else {
-                NestedProjectPolicy::IncludeContents
-            },
-            "{name}"
-        );
+        assert_eq!(result.nested_projects, policy, "{name}");
 
-        let missing = path_for(markers.last().unwrap());
-        if markers.last().unwrap().ends_with('/') {
-            fs::remove_dir_all(missing).unwrap();
-        } else {
-            fs::remove_file(missing).unwrap();
+        let held = root.path().join("withheld-marker");
+        for marker in *markers {
+            let path = path_for(marker);
+            fs::rename(&path, &held).unwrap();
+            assert!(
+                recognize(&rule_parent, &output).unwrap().is_none(),
+                "{name} without {marker}"
+            );
+            fs::rename(&held, path).unwrap();
         }
-        assert!(
-            recognize(&rule_parent, &output).unwrap().is_none(),
-            "{name} without final marker"
-        );
     }
 
-    // Output evidence alone must not classify a .NET obj directory.
     let root = tempdir().unwrap();
     let parent = root.path().join("project");
-    let output = parent.join("obj");
-    fs::create_dir_all(&output).unwrap();
-    fs::write(output.join("project.assets.json"), "").unwrap();
-    assert!(recognize(&parent, &output).unwrap().is_none());
-
     let target = parent.join("target");
     fs::create_dir_all(&target).unwrap();
     fs::write(parent.join("Cargo.toml"), "").unwrap();
