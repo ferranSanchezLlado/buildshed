@@ -7,7 +7,7 @@
 | Tool / source | Lesson |
 |---|---|
 | [Kondo](https://github.com/tbillington/kondo) | Project-level subtotals useful; nested candidates must count once. |
-| [npkill JSON](https://github.com/voidcosmos/npkill/blob/main/docs/json-output.md) / [profiles](https://github.com/voidcosmos/npkill/blob/main/docs/profiles.md) | Read-only JSON Lines with stable reasons/lossless paths permits consumer-side grouping; implemented in [purgo](../README.md#archive-large-files-or-script-the-preview). |
+| [npkill JSON](https://github.com/voidcosmos/npkill/blob/main/docs/json-output.md) / [profiles](https://github.com/voidcosmos/npkill/blob/main/docs/profiles.md) | Read-only JSON Lines with stable reasons/lossless paths permits consumer-side grouping; see [Purgo’s command examples](../README.md#quick-start). |
 | [pre-commit gc](https://github.com/pre-commit/pre-commit/blob/main/pre_commit/commands/gc.py) | Ownership index works only for owned caches; a root scan cannot prove shared-store entries unused. |
 | [cargo-sweep](https://github.com/holmgr/cargo-sweep) | Targeted Cargo trimming is different from archive preparation; age cannot override keep/tracked evidence. Project states unmaintained. |
 
