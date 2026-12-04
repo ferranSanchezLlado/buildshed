@@ -32,23 +32,37 @@ fn zig_cache(ctx: &Context<'_>) -> io::Result<bool> {
     {
         return Ok(false);
     }
+    // Each manifest style admits only the runner of the same Zig releases.
+    let (mut legacy, mut current) = (false, false);
     for entry in fs::read_dir(ctx.output.join("h"))? {
         let entry = entry?;
         let name = entry.file_name();
-        if name
-            .as_encoded_bytes()
-            .strip_suffix(b".txt")
-            .is_some_and(|name| hex(name, 32))
-            && entry.file_type()?.is_file()
-        {
-            return zig_build_runner(&ctx.output.join("o"));
+        let name = name.as_encoded_bytes();
+        let style = match name.strip_suffix(b".txt") {
+            Some(stem) if hex(stem, 32) => &mut legacy,
+            None if hex(name, 32) => &mut current,
+            _ => continue,
+        };
+        if !*style && entry.file_type()?.is_file() {
+            *style = true;
         }
     }
-    Ok(false)
+    let runners: &[&str] = match (legacy, current) {
+        (false, false) => return Ok(false),
+        (true, false) => ZIG_RUNNERS,
+        (false, true) => ZIG_CONFIGURERS,
+        (true, true) => &["build", "build.exe", "configurer", "configurer.exe"],
+    };
+    zig_build_runner(&ctx.output.join("o"), runners)
 }
 
+/// The build runner beside `h/<hash>.txt` manifests, through Zig 0.16.
+const ZIG_RUNNERS: &[&str] = &["build", "build.exe"];
+/// The build runner beside bare `h/<hash>` manifests, from Zig 0.17.
+const ZIG_CONFIGURERS: &[&str] = &["configurer", "configurer.exe"];
+
 /// Requires a compiled build runner and no runtime libraries from a global cache.
-fn zig_build_runner(outputs: &Path) -> io::Result<bool> {
+fn zig_build_runner(outputs: &Path, runners: &[&str]) -> io::Result<bool> {
     let mut has_runner = false;
     for entry in fs::read_dir(outputs)? {
         let entry = entry?;
@@ -61,7 +75,7 @@ fn zig_build_runner(outputs: &Path) -> io::Result<bool> {
         if any(&path, &["libcompiler_rt.a", "compiler_rt.lib"]) {
             return Ok(false);
         }
-        has_runner = has_runner || any(&path, &["build", "build.exe"]);
+        has_runner = has_runner || any(&path, runners);
     }
     Ok(has_runner)
 }

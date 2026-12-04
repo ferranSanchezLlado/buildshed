@@ -226,6 +226,7 @@ const RULES: &[(&str, Rule)] = &[
     ("node", Rule::Check(javascript::node::tool_cache)),
     ("node", Rule::Check(javascript::npm_cache::recognize)),
     ("cmake", Rule::Check(native::cmake::configured)),
+    ("meson", Rule::Check(native::meson::configured)),
     ("julia", Rule::Fallible(julia::recognize)),
     ("terraform", Rule::Check(terraform::recognize)),
     ("pre-commit", Rule::Check(python::pre_commit::recognize)),
@@ -242,7 +243,7 @@ const RULES: &[(&str, Rule)] = &[
             "build",
             &["meson.build"],
             &["meson-private/coredata.dat", "build.ninja"],
-            "meson setup and compile",
+            native::meson::HINT,
         ),
     ),
     (
@@ -270,6 +271,7 @@ const RULES: &[(&str, Rule)] = &[
         "sbt",
         Rule::build("target", &["build.sbt"], &["streams/"], "sbt compile"),
     ),
+    ("sbt", Rule::Check(jvm::sbt_meta_build)),
     ("gradle", Rule::Check(jvm::gradle)),
     (
         "cmake",

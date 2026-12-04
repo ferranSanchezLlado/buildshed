@@ -67,6 +67,39 @@ fn cargo_markers_block_jvm_fallback_and_maven_precedes_sbt() {
 }
 
 #[test]
+fn sbt_meta_build_target_needs_build_properties_and_a_build_sbt_project() {
+    let root = tempdir().unwrap();
+    let project = root.path().join("demo");
+    let meta = project.join("project");
+    let output = meta.join("target");
+    fs::create_dir_all(output.join("config-classes")).unwrap();
+    fs::create_dir_all(output.join("streams/_global")).unwrap();
+    fs::write(meta.join("build.properties"), "sbt.version=1.13.1\n").unwrap();
+    fs::write(project.join("build.sbt"), "").unwrap();
+    let decide = |scope: &std::path::Path| recognize(&output, scope).unwrap().map(|r| r.rule);
+    assert_eq!(decide(&project), Some(Match::build("sbt compile")));
+    // The project's build.sbt is out of scope when scanning only `project/`.
+    assert_eq!(decide(&meta), None);
+
+    // Near misses: each piece of evidence withheld in turn.
+    let held = root.path().join("held");
+    for path in [
+        project.join("build.sbt"),
+        meta.join("build.properties"),
+        output.join("config-classes"),
+        output.join("streams"),
+    ] {
+        fs::rename(&path, &held).unwrap();
+        assert_eq!(decide(&project), None, "{}", path.display());
+        fs::rename(&held, &path).unwrap();
+    }
+    // The same contents under a parent not named `project`.
+    let other = project.join("meta");
+    fs::rename(&meta, &other).unwrap();
+    assert_eq!(recognize(&other.join("target"), &project).unwrap(), None);
+}
+
+#[test]
 fn composer_markers_block_phpunit_fallback_without_a_locked_install() {
     let root = tempdir().unwrap();
     let project = root.path();
@@ -99,6 +132,16 @@ fn rules_accept_signatures_and_reject_near_misses() {
                 "project:build.gradle",
                 "output:classes/java/main/",
                 "output:tmp/compileJava/previous-compilation-data.bin",
+            ],
+        ),
+        // Kotlin 2.4 with Gradle 9 (`gradle init --type kotlin-application`).
+        (
+            "build",
+            &[
+                "project:build.gradle.kts",
+                "output:classes/kotlin/main/",
+                "output:kotlin/compileKotlin/cacheable/last-build.bin",
+                "output:kotlin/compileKotlin/classpath-snapshot/shrunk-classpath-snapshot.bin",
             ],
         ),
         (

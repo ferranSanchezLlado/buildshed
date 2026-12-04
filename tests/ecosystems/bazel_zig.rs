@@ -33,6 +33,52 @@ fn zig_cleans_only_project_local_build_caches() {
     assert!(root.join("zig-out/bin/sample").is_file());
 }
 
+/// Zig 0.17: bare manifests, a `configurer` runner and new `z/` and `c/` buckets.
+fn zig_017_layout(cache: &Path) {
+    write(
+        &cache.join("h/11414ac83a4304e14986519d0dc397b7"),
+        b"manifest",
+    );
+    write(&cache.join("h/timestamp"), b"");
+    write(
+        &cache.join("o/ee76c5f8460466f87d874beaba5f6fc8/configurer"),
+        b"runner",
+    );
+    write(&cache.join("z/1b57f5f415053dd5dcb7fcb135c2bd5c"), b"");
+    write(&cache.join("c/b6c3eaeb13e3f6b59deeeee3e8a6570f"), b"");
+}
+
+#[test]
+fn zig_017_cache_layout_pairs_bare_manifests_with_the_configurer() {
+    let root = tempdir().unwrap();
+    let root = root.path();
+    let cache = root.join(".zig-cache");
+    write(&root.join("build.zig"), b"// project");
+    zig_017_layout(&cache);
+    assert_eq!(candidates(root), [Path::new(".zig-cache")]);
+
+    // Near misses: each manifest style with the other style's runner.
+    let runner = cache.join("o/ee76c5f8460466f87d874beaba5f6fc8");
+    fs::rename(runner.join("configurer"), runner.join("build")).unwrap();
+    assert!(candidates(root).is_empty());
+    fs::rename(
+        cache.join("h/11414ac83a4304e14986519d0dc397b7"),
+        cache.join("h/11414ac83a4304e14986519d0dc397b7.txt"),
+    )
+    .unwrap();
+    fs::rename(runner.join("build"), runner.join("configurer")).unwrap();
+    assert!(candidates(root).is_empty());
+    // A global cache's builtin modules still disqualify the new layout.
+    fs::remove_dir_all(&cache).unwrap();
+    zig_017_layout(&cache);
+    fs::create_dir(cache.join("b")).unwrap();
+    assert!(candidates(root).is_empty());
+
+    fs::remove_dir(cache.join("b")).unwrap();
+    clean(root);
+    assert!(!cache.exists());
+}
+
 #[test]
 fn zig_requires_tool_markers_and_protects_mixed_caches_and_nested_projects() {
     let root = tempdir().unwrap();

@@ -14,8 +14,31 @@ pub(super) fn gradle(ctx: &Context<'_>) -> Option<Match> {
                 && file(
                     ctx.output,
                     "tmp/compileKotlin/previous-compilation-data.bin",
-                ))))
+                ))
+            || kotlin_incremental_state(ctx.output)))
     .then(|| Match::build("use the project's Gradle build task"))
+}
+
+/// The Kotlin Gradle plugin's state beside main classes, as Kotlin 2.4 writes it.
+fn kotlin_incremental_state(output: &Path) -> bool {
+    directory(output, "classes/kotlin/main")
+        && file(output, "kotlin/compileKotlin/cacheable/last-build.bin")
+        && file(
+            output,
+            "kotlin/compileKotlin/classpath-snapshot/shrunk-classpath-snapshot.bin",
+        )
+}
+
+/// Matches an sbt meta-build's `project/target` beside `build.properties`,
+/// under a project with `build.sbt`.
+pub(super) fn sbt_meta_build(ctx: &Context<'_>) -> Option<Match> {
+    (ctx.name == "target"
+        && file(ctx.parent, "build.properties")
+        && layout(ctx.parent, &["project"])
+            .is_some_and(|root| root.starts_with(ctx.scope) && file(root, "build.sbt"))
+        && directory(ctx.output, "config-classes")
+        && directory(ctx.output, "streams"))
+    .then(|| Match::build("sbt compile"))
 }
 
 /// Matches Gradle's `.gradle/buildOutputCleanup` cache in a settings-file project.
