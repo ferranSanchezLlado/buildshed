@@ -7,8 +7,15 @@
 pub(crate) mod eligible;
 pub(crate) mod unpack;
 
+// Platform functions: one implementation each in `unix` and `windows`.
+#[cfg(unix)]
+mod unix;
+#[cfg(unix)]
+use unix as sys;
 #[cfg(windows)]
 mod windows;
+#[cfg(windows)]
+use windows as sys;
 
 use std::{
     fs::{self, File},
@@ -59,21 +66,15 @@ pub(crate) fn archive(
     if original.len() != stamp.bytes {
         return Err("source length changed".into());
     }
-    #[cfg(unix)]
-    if &eligible::Stamp::snapshot(&original) != stamp {
-        return Err("opened source changed since scan".into());
-    }
-    #[cfg(windows)]
-    if !windows::matches_stamp(&source, stamp)? {
+    if !sys::matches_stamp(&source, &original, stamp)? {
         return Err("opened source changed since scan".into());
     }
 
     let mut compressed = NamedTempFile::with_prefix_in(TEMP_PREFIX, parent)?;
-    if !eligible::provenance_matches(path, compressed.path())? {
+    if !sys::provenance_matches(path, compressed.path())? {
         return Ok(None);
     }
-    #[cfg(windows)]
-    if !windows::security_matches(&source, compressed.as_file())? {
+    if !sys::security_matches(&source, compressed.as_file())? {
         return Ok(None);
     }
 
@@ -86,26 +87,18 @@ pub(crate) fn archive(
     if packed.len() >= original.len() {
         return Ok(None);
     }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::MetadataExt;
-        if packed.blocks() >= original.blocks() {
-            return Ok(None);
-        }
-    }
-    #[cfg(windows)]
-    if windows::allocated(compressed.as_file())? >= windows::allocated(&source)? {
+    if sys::allocated(compressed.as_file(), &packed)? >= sys::allocated(&source, &original)? {
         return Ok(None);
     }
     verify(&mut source, compressed.as_file_mut())?;
     compressed.as_file().sync_all()?;
     validate()?;
-    let published = publish(compressed, &dest)?;
+    let published = sys::publish(compressed, &dest)?;
     validate()?;
     // Do not discard the source if its verified archive was replaced during revalidation.
     let current = fs::symlink_metadata(&dest)?;
     if !current.is_file()
-        || !eligible::provenance_matches(path, &dest)?
+        || !sys::provenance_matches(path, &dest)?
         || current.len() != packed.len()
         || current.modified()? != packed.modified()?
         || crate::fs::Identity::from_metadata(&current)
@@ -120,34 +113,15 @@ pub(crate) fn archive(
     {
         return Err(format!("source path changed before unlink: {path:?}").into());
     }
-    #[cfg(windows)]
+    if !sys::same_file(&published, &dest)?
+        || !sys::same_file(&source, path)?
+        || !sys::security_matches(&source, &published)?
     {
-        if !windows::same_file(&published, &dest)?
-            || !windows::same_file(&source, path)?
-            || !windows::security_matches(&source, &published)?
-        {
-            return Err(format!("source or published archive changed: {dest:?}").into());
-        }
+        return Err(format!("source or published archive changed: {dest:?}").into());
     }
     fs::remove_file(path)?;
-    #[cfg(not(windows))]
-    sync_parent(parent)?;
+    sys::sync_parent_dir(parent)?;
     Ok(Some(packed.len()))
-}
-
-/// Durably publish a flushed sibling temporary file at `dest` without
-/// replacing any existing path, returning a handle to the file published.
-fn publish(temp: NamedTempFile, dest: &Path) -> io::Result<File> {
-    // Windows publication uses write-through; directory syncing is not available
-    // through the portable std API on that platform.
-    #[cfg(windows)]
-    return windows::publish(temp, dest);
-    #[cfg(not(windows))]
-    {
-        let published = temp.persist_noclobber(dest).map_err(|error| error.error)?;
-        sync_parent(parent_dir(dest))?;
-        Ok(published)
-    }
 }
 
 /// The directory containing `path`, using `.` for a bare relative name.
@@ -186,12 +160,6 @@ fn verify(source: &mut File, archive: &mut File) -> crate::Result<()> {
         return Err(io::Error::other("zstd archive has trailing data").into());
     }
     Ok(())
-}
-
-/// Persist publication before unlinking the original; propagate directory-open and sync errors.
-#[cfg(not(windows))]
-fn sync_parent(parent: &Path) -> io::Result<()> {
-    File::open(parent)?.sync_all()
 }
 
 #[cfg(test)]
