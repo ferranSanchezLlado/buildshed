@@ -17,7 +17,7 @@
 //! | [`scan`]              | Discovery, the [`scan::Plan`], reporting, and cleanup |
 //! | [`scan::removal`]     | Eligibility of a recognized directory and its removal |
 //! | [`rules`]             | Recognizers for tool outputs, grouped by ecosystem    |
-//! | [`rules::file`]       | Recognizers for individual generated files            |
+//! | [`rules::file`](mod@rules::file)       | Recognizers for individual generated files            |
 //! | [`protection`]        | Reasons to keep a path and the checks that find them  |
 //! | [`vcs`]               | Git index and ignore queries                          |
 //! | [`vcs::worktrees`]    | Stale linked Git checkouts                            |
@@ -26,7 +26,7 @@
 //! | [`compression`]       | Optional zstd archiving of large files                |
 //!
 //! To support a new tool, register a recognizer in [`rules`] (or
-//! [`rules::file`] for single files); review-only hints go in
+//! [`rules::file`](mod@rules::file) for single files); review-only hints go in
 //! [`rules::review`]. Discovery and revalidation pick it up unchanged.
 
 mod cli;
