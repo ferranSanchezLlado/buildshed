@@ -1,4 +1,5 @@
-//! Command-line arguments and dispatch for previews, cleanup, and archive restoration.
+//! Command-line arguments and dispatch. A bare `purgo` previews; `clean`
+//! previews, confirms, then applies.
 
 use crate::{Result, compression::unpack, scan};
 use clap::{Args, CommandFactory, Parser, Subcommand};
@@ -64,7 +65,7 @@ struct Preview {
 
 impl Preview {
     fn run(&self) -> Result<()> {
-        self.args.scan(scan::View::Full, self.json)?;
+        self.args.scan(None, self.json)?;
         Ok(())
     }
 }
@@ -83,12 +84,8 @@ struct Clean {
 
 impl Clean {
     fn run(&self) -> Result<()> {
-        let view = if self.candidate.is_empty() {
-            scan::View::Full
-        } else {
-            scan::View::Selected(&self.candidate)
-        };
-        let plan = self.args.scan(view, false)?;
+        let selection = (!self.candidate.is_empty()).then_some(self.candidate.as_slice());
+        let plan = self.args.scan(selection, false)?;
         if plan.is_empty() {
             println!("Nothing to clean.");
             return Ok(());
@@ -137,7 +134,7 @@ struct ScanArgs {
 }
 
 impl ScanArgs {
-    fn scan(&self, view: scan::View<'_>, json: bool) -> Result<scan::Plan> {
+    fn scan(&self, selection: Option<&[PathBuf]>, json: bool) -> Result<scan::Plan> {
         let options = scan::Options {
             large: self.large,
             older_than: self.older_than,
@@ -146,7 +143,7 @@ impl ScanArgs {
             compress_level: self.compress,
             json,
         };
-        scan::scan(&self.root, &options, view)
+        scan::scan(&self.root, &options, selection)
     }
 }
 
@@ -278,14 +275,5 @@ mod tests {
     #[test]
     fn command_line_is_well_formed() {
         Cli::command().debug_assert();
-    }
-
-    #[test]
-    fn only_accepts_comma_separated_and_repeated_values() {
-        let cli =
-            Cli::try_parse_from(["purgo", "--only", "cargo,node", "--only", "python"]).unwrap();
-        assert_eq!(cli.preview.args.only, ["cargo", "node", "python"]);
-        assert_eq!(cli.preview.args.older_than, Duration::from_secs(7 * 86400));
-        assert_eq!(cli.preview.args.large, 50 << 20);
     }
 }

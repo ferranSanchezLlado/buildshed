@@ -1,10 +1,24 @@
-//! Revalidate and apply candidates collected by [`super::scan`].
+//! Confirm and apply a [`Plan`]. Discovery may be minutes old, so each
+//! candidate is checked again immediately before it changes:
+//!
+//! ```text
+//!  every candidate  checkout scope unchanged, no keep marker at or above it,
+//!                   route from the root still free of links, boundaries,
+//!                   Git metadata, and recognized outputs
+//!  worktree         still registered, clean, and inactive (Measured::remove)
+//!  directory        not a checkout; same identity, rule, VCS status, size,
+//!                   and age (Removal::apply)
+//!  file             same identity, size, and rule; not recent; not protected
+//!  compression      same stamp; neither name protected, at each commit point
+//! ```
+//!
+//! The first failure stops cleanup; earlier changes stand.
 
 use super::{
     Plan,
     plan::{Candidate, CompressionCandidate, DirectoryCandidate, FileCandidate},
-    projects::RouteTarget,
-    report::{Event, Reporter, Size},
+    report::{Event, Reporter, Size, plural},
+    scope::RouteTarget,
 };
 use crate::{
     Result, compression,
@@ -48,19 +62,17 @@ impl Plan {
         output: impl Write,
         is_terminal: bool,
     ) -> Result<bool> {
-        let count = self.candidates.len();
-        let noun = if count == 1 { "output" } else { "outputs" };
-        let mut question = format!("Delete {count} {noun} ({})", Size(self.bytes()));
+        let outputs = plural(self.candidates.len(), "output", "outputs");
+        let mut question = format!("Delete {outputs} ({})", Size(self.bytes()));
         if !self.compressions.is_empty() {
-            let files = self.compressions.len();
-            let noun = if files == 1 { "file" } else { "files" };
-            question.push_str(&format!(" and compress {files} {noun}"));
+            let files = plural(self.compressions.len(), "file", "files");
+            question.push_str(&format!(" and compress {files}"));
         }
         question.push('?');
         confirm(&question, input, output, is_terminal)
     }
 
-    /// Consume this scan's candidates, revalidating each immediately before removal.
+    /// Revalidate and apply each candidate in turn, then compress.
     ///
     /// # Errors
     /// Stops at the first failed check or deletion. Earlier deletions stand;
@@ -138,7 +150,6 @@ impl Plan {
         item.remove(&scope.root, scope.cutoff)
     }
 
-    /// Revalidate the directory's route, protection status, and identity before removal.
     fn remove_directory(&self, item: &DirectoryCandidate) -> Result<()> {
         let scope = &self.scope;
         let path = scope.recheck(&item.path, RouteTarget::Directory)?;
@@ -148,7 +159,7 @@ impl Plan {
         if Identity::from_metadata(&path.symlink_metadata()?) != item.identity {
             return Err(format!("candidate directory changed: {path:?}").into());
         }
-        item.removal.apply(&scope.root, &path)
+        item.removal.apply(&scope.root, &path, scope.cutoff)
     }
 
     fn remove_file(&self, item: &FileCandidate) -> Result<()> {
@@ -159,22 +170,22 @@ impl Plan {
         if !metadata.file_type().is_file()
             || Identity::from_metadata(&metadata) != item.identity
             || metadata.len() != item.bytes
-            || protection::staleness(metadata.modified()?, scope.cutoff).is_some()
             || rules::file::recognize(&path, &scope.root) != Some(item.hint)
         {
             return Err(format!("generated file candidate changed: {path:?}").into());
         }
-        if VerifiedWorktrees::default()
-            .protection(parent, &path)?
-            .is_some()
-        {
-            return Err(format!("generated file candidate is protected: {path:?}").into());
+        let protection = match protection::staleness(metadata.modified()?, scope.cutoff) {
+            Some(reason) => Some(reason),
+            None => VerifiedWorktrees::default().protection(parent, &path)?,
+        };
+        if let Some(reason) = protection {
+            return Err(format!("{path:?}: {reason}").into());
         }
         std::fs::remove_file(path)?;
         Ok(())
     }
 
-    /// Recheck the file route, metadata stamp, and both Git names at each commit point.
+    /// Returns the archive size, or `None` when compression did not pay off.
     fn compress(&self, item: &CompressionCandidate) -> Result<Option<u64>> {
         let scope = &self.scope;
         let path = scope.root.join(item.path.as_path());

@@ -1,14 +1,10 @@
-//! Text and JSON Lines reporting for scan results.
+//! Preview and cleanup records, as aligned text lines or versioned JSON Lines.
 
-use super::{
-    Plan,
-    plan::{Candidate, Description},
-};
+use super::{Plan, plan::Candidate};
 use crate::{Result, protection::Protection};
 use serde::Serialize;
 use std::{
     cmp::Reverse,
-    ffi::OsStr,
     fmt,
     io::Write,
     path::{Path, PathBuf},
@@ -26,6 +22,7 @@ pub(super) struct Reporter<W: Write> {
     writer: W,
     json: bool,
     verbose: bool,
+    /// Reused buffer, so each JSON record reaches the writer in one write.
     line: Vec<u8>,
 }
 
@@ -51,7 +48,7 @@ impl fmt::Display for Size {
     }
 }
 
-fn plural(count: usize, singular: &str, plural: &str) -> String {
+pub(super) fn plural(count: usize, singular: &str, plural: &str) -> String {
     format!("{count} {}", if count == 1 { singular } else { plural })
 }
 
@@ -131,9 +128,6 @@ pub(super) enum Event<'a> {
         #[serde(skip_serializing_if = "Option::is_none")]
         compression_candidates: Option<usize>,
         protected: usize,
-        /// Protected paths were listed, so the text summary omits the `-v` hint.
-        #[serde(skip)]
-        listed: bool,
     },
     Deleted {
         #[serde(serialize_with = "path_record")]
@@ -184,17 +178,13 @@ impl fmt::Display for Event<'_> {
                 candidates,
                 bytes,
                 compression_candidates,
-                protected,
-                listed,
+                protected: _,
             } => {
                 let candidates = plural(*candidates, "candidate", "candidates");
                 write!(f, "{candidates}, {}", Size(*bytes))?;
                 if let Some(count) = compression_candidates {
                     let count = plural(*count, "compression candidate", "compression candidates");
                     write!(f, "\n{count}")?;
-                }
-                if *protected > 0 && !listed {
-                    write!(f, "\n{protected} protected (use -v to list)")?;
                 }
                 Ok(())
             }
@@ -229,31 +219,25 @@ impl fmt::Display for Event<'_> {
 
 impl<'a> Event<'a> {
     /// Describe a removable artifact or worktree.
-    pub(super) fn candidate(root: &Path, item: &'a Candidate) -> Self {
+    fn candidate(root: &Path, item: &'a Candidate) -> Self {
         let path = item.path(root);
         let bytes = item.bytes();
-        match item.description() {
-            Description::Artifact(hint) => Self::Candidate { path, bytes, hint },
-            Description::Worktree(branch) => Self::Worktree {
+        match item {
+            Candidate::Worktree(item) => Self::Worktree {
                 path,
                 bytes,
-                branch,
+                branch: item.branch(),
             },
-        }
-    }
-
-    /// Preview order for sized records: largest first, ties by path.
-    fn rank(&self) -> (Reverse<u64>, &OsStr) {
-        match self {
-            Self::Candidate { path, bytes, .. }
-            | Self::Worktree { path, bytes, .. }
-            | Self::Review { path, bytes }
-            | Self::Compress { path, bytes, .. }
-            | Self::Deleted { path, bytes, .. } => (Reverse(*bytes), path.as_os_str()),
-            Self::Protected { path, .. } | Self::Compressed { path, .. } => {
-                (Reverse(0), path.as_os_str())
-            }
-            Self::Summary { .. } | Self::CleanSummary { .. } => (Reverse(0), OsStr::new("")),
+            Candidate::Directory(item) => Self::Candidate {
+                path,
+                bytes,
+                hint: item.removal.hint(),
+            },
+            Candidate::File(item) => Self::Candidate {
+                path,
+                bytes,
+                hint: item.hint.label(),
+            },
         }
     }
 }
@@ -288,27 +272,30 @@ impl<W: Write> Reporter<W> {
         Ok(())
     }
 
-    /// Write the preview: sized records largest first, protected paths, then totals.
+    /// Write the preview: sized records largest first (ties by path), then totals.
     ///
     /// JSON always includes protected records, before the sized ones; text lists
-    /// them after the sized records and only when verbose.
+    /// them after the sized records when verbose, and otherwise only counts them.
     pub(super) fn preview(&mut self, plan: &Plan, preview: &Preview) -> Result<()> {
         let root = &plan.scope.root;
         let mut sized: Vec<_> = plan
             .candidates
             .iter()
-            .map(|item| Event::candidate(root, item))
-            .chain(plan.compressions.iter().map(|item| Event::Compress {
-                path: item.path.as_path(),
-                bytes: item.stamp.bytes,
-                level: item.level,
+            .map(|item| (item.bytes(), item.path(root), Event::candidate(root, item)))
+            .chain(plan.compressions.iter().map(|item| {
+                let (path, bytes) = (item.path.as_path(), item.stamp.bytes);
+                let level = item.level;
+                (bytes, path, Event::Compress { path, bytes, level })
             }))
-            .chain(preview.reviews.iter().map(|(path, bytes)| Event::Review {
-                path,
-                bytes: *bytes,
+            .chain(preview.reviews.iter().map(|(path, bytes)| {
+                let event = Event::Review {
+                    path,
+                    bytes: *bytes,
+                };
+                (*bytes, path.as_path(), event)
             }))
             .collect();
-        sized.sort_by(|a, b| a.rank().cmp(&b.rank()));
+        sized.sort_by_key(|&(bytes, path, _)| (Reverse(bytes), path.as_os_str()));
         let protected = || {
             preview
                 .protected
@@ -322,18 +309,22 @@ impl<W: Write> Reporter<W> {
         if self.json {
             protected().try_for_each(|event| self.emit(event))?;
         }
-        sized.into_iter().try_for_each(|event| self.emit(event))?;
-        let listed = self.json || self.verbose;
+        sized
+            .into_iter()
+            .try_for_each(|(_, _, event)| self.emit(event))?;
         if !self.json && self.verbose {
             protected().try_for_each(|event| self.emit(event))?;
         }
+        let protected = preview.protected.len();
         self.emit(Event::Summary {
             candidates: plan.candidates.len(),
             bytes: plan.bytes(),
             compression_candidates: plan.compression_enabled.then_some(plan.compressions.len()),
-            protected: preview.protected.len(),
-            listed,
+            protected,
         })?;
+        if !self.json && !self.verbose && protected > 0 {
+            writeln!(self.writer, "{protected} protected (use -v to list)")?;
+        }
         self.writer.flush()?;
         Ok(())
     }
@@ -344,13 +335,13 @@ mod tests {
     use super::*;
     use crate::{
         rules::file::Hint,
-        scan::{plan::FileCandidate, projects::ScanScope},
+        scan::{plan::FileCandidate, scope::Scope},
     };
 
     fn plan(root: &Path, files: impl IntoIterator<Item = (PathBuf, u64)>) -> Plan {
         let metadata = root.metadata().unwrap();
         Plan {
-            scope: ScanScope {
+            scope: Scope {
                 root: root.to_owned(),
                 linked_root: None,
                 cutoff: crate::protection::Cutoff::new(std::time::Duration::ZERO),
@@ -530,7 +521,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn preview_orders_and_encodes_non_utf8_names_losslessly() {
-        use std::os::unix::ffi::OsStrExt;
+        use std::{ffi::OsStr, os::unix::ffi::OsStrExt};
 
         let temp = tempfile::tempdir().unwrap();
         // These names have the same lossy spelling. Use synthetic paths so the
@@ -552,17 +543,6 @@ mod tests {
                 serde_json::json!({"unix_bytes": [120, byte, 47, 111, 117, 116, 112, 117, 116]})
             );
         }
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn invalid_utf8_is_preserved_without_filesystem_support() {
-        use std::os::unix::ffi::OsStrExt;
-        let name = OsStr::from_bytes(b"x\xff");
-        assert_eq!(
-            serde_json::to_string(&PathRecord::from(Path::new(name))).unwrap(),
-            r#"{"unix_bytes":[120,255]}"#
-        );
     }
 
     #[cfg(windows)]

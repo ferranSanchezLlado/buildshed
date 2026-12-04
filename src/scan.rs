@@ -1,59 +1,63 @@
-//! Discover and preview cleanup candidates. [`Plan::delete`] applies a plan.
+//! Discovery builds a [`Plan`] without changing anything; [`Plan::delete`]
+//! applies it later, after checking every candidate again.
+//!
+//! ```text
+//!               discovery (read-only)              revalidation (per candidate)
+//!  root ──▶ walker ──▶ Plan ──▶ report      Plan ──▶ clean: route, protection,
+//!           │          [select]  preview             identity, size, age ──▶ apply
+//!           └─ protected / review rows
+//! ```
+//!
+//! Both halves share one [`Scope`]: the canonical root, its Git
+//! checkout context, and the `--older-than` cutoff, fixed when the scan starts.
 
 mod clean;
 mod plan;
-mod projects;
 mod report;
+mod scope;
 #[cfg(test)]
 mod tests;
 mod walker;
 
 pub(crate) use self::plan::Plan;
 use self::{
-    projects::ScanScope,
     report::{Preview, Reporter},
+    scope::Scope,
     walker::{Finding, ReviewOptions},
 };
 use crate::{
     Result,
     fs::{EntryKind, EntryMetadata},
-    protection, rules, worktrees,
+    protection::{self, Protection},
+    rules, worktrees,
 };
 use std::path::{Path, PathBuf};
 
-/// Which candidates a scan keeps.
-#[derive(Clone, Copy)]
-pub(crate) enum View<'a> {
-    /// Everything: removal and compression candidates plus review-only files.
-    Full,
-    /// Keep only these exact preview paths.
-    Selected(&'a [PathBuf]),
-}
-
 /// Scan settings shared by previews and cleanup.
 pub(crate) struct Options {
-    /// Report files of at least this many bytes; also the compression threshold.
+    /// Review files of at least this many bytes; also the compression threshold.
     pub(crate) large: u64,
     /// Keep candidates modified within this long.
     pub(crate) older_than: std::time::Duration,
-    /// Opt-in compression level; `None` or zero disables compression.
+    /// Opt-in compression level.
     pub(crate) compress_level: Option<u8>,
     /// Emit JSON Lines instead of text.
     pub(crate) json: bool,
     /// Also list protected paths in text output.
     pub(crate) verbose: bool,
-    /// Restrict candidates to these tool names; empty selects every tool.
+    /// Tool names from `--only`; empty selects every tool.
     pub(crate) only: Vec<String>,
 }
 
+/// `path` relative to `root`, or unchanged when it lies outside.
 fn display_path<'a>(root: &Path, path: &'a Path) -> &'a Path {
     path.strip_prefix(root).unwrap_or(path)
 }
 
-/// Print a preview and collect eligible cleanup candidates.
-pub(crate) fn scan(root: &Path, options: &Options, view: View<'_>) -> Result<Plan> {
-    let full = matches!(view, View::Full);
-    let compress_level = options.compress_level.filter(|level| full && *level != 0);
+/// Print a preview and return the plan. With a `selection` of exact preview
+/// paths, keep only those candidates and skip review and compression.
+pub(crate) fn scan(root: &Path, options: &Options, selection: Option<&[PathBuf]>) -> Result<Plan> {
+    let compress_level = options.compress_level.filter(|_| selection.is_none());
     if compress_level.is_some()
         && !cfg!(any(
             target_os = "macos",
@@ -64,10 +68,9 @@ pub(crate) fn scan(root: &Path, options: &Options, view: View<'_>) -> Result<Pla
         return Err("large-file compression is unsupported on this platform".into());
     }
 
-    let tools = rules::ToolFilter::new(&options.only)?;
+    let tools = rules::ToolFilter::new(&options.only);
     let root = root.canonicalize()?;
     protection::check_scan_root(&root)?;
-    let threshold = options.large;
     let root_metadata = EntryMetadata::read(&root)?;
     if !matches!(root_metadata.kind, EntryKind::Directory) {
         return Err(format!("scan root is not a directory: {root:?}").into());
@@ -77,8 +80,8 @@ pub(crate) fn scan(root: &Path, options: &Options, view: View<'_>) -> Result<Pla
         .map(protection::kept_by_ancestor)
         .transpose()?
         .unwrap_or(false);
-    let allow_cleanup = !inherited_keep && !projects::inside_opaque_checkout(parent)?;
-    let scope = ScanScope {
+    let allow_cleanup = !inherited_keep && !scope::inside_opaque_checkout(parent)?;
+    let scope = Scope {
         linked_root: if allow_cleanup {
             worktrees::linked_root(&root)?
         } else {
@@ -88,18 +91,22 @@ pub(crate) fn scan(root: &Path, options: &Options, view: View<'_>) -> Result<Pla
         cutoff: protection::Cutoff::new(options.older_than),
     };
 
-    let review = full.then_some(ReviewOptions {
-        threshold,
+    let review = selection.is_none().then_some(ReviewOptions {
+        threshold: options.large,
         compress_level,
     });
     let mut candidates = Vec::new();
     let mut compressions = Vec::new();
     let mut preview = Preview::default();
+    if inherited_keep {
+        preview
+            .protected
+            .push((PathBuf::from("."), Protection::KeepMarker));
+    }
     walker::discover(
         &scope,
         &tools,
         &root_metadata,
-        inherited_keep,
         allow_cleanup,
         review,
         |finding| {
@@ -120,7 +127,7 @@ pub(crate) fn scan(root: &Path, options: &Options, view: View<'_>) -> Result<Pla
         compressions,
         compression_enabled: compress_level.is_some(),
     };
-    if let View::Selected(paths) = view {
+    if let Some(paths) = selection {
         plan = plan.select(paths)?;
     }
     Reporter::new(std::io::stdout().lock(), options.json, options.verbose)

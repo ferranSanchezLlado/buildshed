@@ -1,6 +1,6 @@
-//! Cleanup candidates and exact selection of preview paths.
+//! The candidates a scan found, and exact selection of preview paths.
 
-use super::{display_path, projects::ScanScope};
+use super::{display_path, scope::Scope};
 use crate::{
     Result,
     compression::eligible::Stamp,
@@ -14,20 +14,16 @@ use std::{
     path::{Component, Path, PathBuf},
 };
 
-/// A scan's root and the eligible cleanup candidates discovered beneath it.
+/// A scan's scope and the eligible candidates discovered beneath it.
 pub(crate) struct Plan {
-    pub(super) scope: ScanScope,
+    pub(super) scope: Scope,
     pub(super) candidates: Vec<Candidate>,
     pub(super) compressions: Vec<CompressionCandidate>,
+    /// `--compress` was given, so summaries report compression counts.
     pub(super) compression_enabled: bool,
 }
 
-/// Identifying detail associated with a removal candidate.
-pub(super) enum Description<'a> {
-    Artifact(&'a str),
-    Worktree(&'a str),
-}
-
+/// Something `clean` deletes.
 pub(super) enum Candidate {
     Worktree(Measured),
     Directory(DirectoryCandidate),
@@ -37,6 +33,7 @@ pub(super) enum Candidate {
 pub(super) struct DirectoryCandidate {
     pub(super) path: RelativePath,
     pub(super) removal: Removal,
+    /// Detects a directory replaced after discovery.
     pub(super) identity: Identity,
 }
 
@@ -54,6 +51,8 @@ pub(super) struct CompressionCandidate {
 }
 
 impl Candidate {
+    /// The path shown in previews: relative to `root`, or absolute for an
+    /// external worktree.
     pub(super) fn path<'a>(&'a self, root: &Path) -> &'a Path {
         match self {
             Self::Worktree(item) => display_path(root, item.path()),
@@ -70,14 +69,7 @@ impl Candidate {
         }
     }
 
-    pub(super) fn description(&self) -> Description<'_> {
-        match self {
-            Self::Worktree(item) => Description::Worktree(item.branch()),
-            Self::Directory(item) => Description::Artifact(item.removal.hint()),
-            Self::File(item) => Description::Artifact(item.hint.label()),
-        }
-    }
-
+    /// Selection and cleanup handle worktrees, then directories, then files.
     fn apply_order(&self) -> u8 {
         match self {
             Self::Worktree(_) => 0,
@@ -101,13 +93,12 @@ impl Plan {
             .sum()
     }
 
+    /// Sort into apply order, keeping discovery order within each kind.
     pub(super) fn order_candidates(&mut self) {
-        // Keep discovery order within each kind. Selected previews and deletion
-        // process worktrees first, followed by directories, then files.
         self.candidates.sort_by_key(Candidate::apply_order);
     }
 
-    /// Keep only exact preview paths. All requests must match before the plan can be applied.
+    /// Keep only exact preview paths. Every requested path must match, or nothing is kept.
     pub(super) fn select(mut self, paths: &[PathBuf]) -> Result<Self> {
         if let Some(path) = paths.iter().find(|path| {
             path.as_os_str().is_empty()

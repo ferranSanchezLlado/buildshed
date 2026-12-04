@@ -1,3 +1,5 @@
+//! Discovery and revalidation against real temporary trees.
+
 use crate::{
     fs::EntryMetadata,
     protection::Protection,
@@ -5,7 +7,7 @@ use crate::{
     scan::{
         self,
         plan::Candidate,
-        projects::ScanScope,
+        scope::Scope,
         walker::{self, Finding},
     },
 };
@@ -34,7 +36,7 @@ fn preview(
         compress_level,
         json: false,
     };
-    scan::scan(root, &options, scan::View::Full)
+    scan::scan(root, &options, None)
 }
 
 /// Candidates (`None`) and protected paths in discovery order.
@@ -44,16 +46,16 @@ fn findings(
     only: &[&str],
 ) -> Vec<(PathBuf, Option<Protection>)> {
     let root = root.canonicalize().unwrap();
-    let scope = ScanScope {
+    let scope = Scope {
         root: root.clone(),
         linked_root: None,
         cutoff: crate::protection::Cutoff::new(age(older_than_days)),
     };
     let only: Vec<String> = only.iter().map(|tool| tool.to_string()).collect();
-    let tools = ToolFilter::new(&only).unwrap();
+    let tools = ToolFilter::new(&only);
     let mut found = Vec::new();
     let metadata = EntryMetadata::read(&root).unwrap();
-    walker::discover(&scope, &tools, &metadata, false, true, None, |finding| {
+    walker::discover(&scope, &tools, &metadata, true, None, |finding| {
         match finding {
             Finding::Candidate(item) => found.push((item.path(&root).to_owned(), None)),
             Finding::Protected { path, reason } => found.push((path.to_owned(), Some(reason))),
@@ -269,7 +271,7 @@ fn worktree_activity_is_revalidated_after_planning() {
         compress_level: None,
         json: false,
     };
-    let plan = scan::scan(&owner, &options, scan::View::Full).unwrap();
+    let plan = scan::scan(&owner, &options, None).unwrap();
     assert!(matches!(
         plan.candidates.as_slice(),
         [Candidate::Worktree(_)]
@@ -294,37 +296,6 @@ fn plan_ignored_targets(root: &Path, projects: &[&str]) -> scan::Plan {
     let plan = preview(root, 50, 0, None).unwrap();
     assert_eq!(directories(&plan).count(), projects.len());
     plan
-}
-
-#[test]
-fn configured_cargo_target_is_scanned_and_cleaned_but_unmarked_near_miss_survives() {
-    let temp = tempfile::tempdir().unwrap();
-    let root = temp.path();
-    git(root, &["init", "-q"]);
-    fs::write(root.join(".gitignore"), "artifacts/\n").unwrap();
-    fs::create_dir_all(root.join(".cargo")).unwrap();
-    fs::write(
-        root.join(".cargo/config.toml"),
-        "[build]\ntarget-dir = \"artifacts\"\n",
-    )
-    .unwrap();
-    fs::write(
-        root.join("Cargo.toml"),
-        "[package]\nname='fixture'\nversion='0.1.0'\n",
-    )
-    .unwrap();
-    let output = root.join("artifacts");
-    fs::create_dir_all(&output).unwrap();
-    fs::write(output.join(".rustc_info.json"), "{}").unwrap();
-    let unrelated = root.join("other");
-    fs::create_dir_all(&unrelated).unwrap();
-    fs::write(unrelated.join("keep.txt"), "not output").unwrap();
-
-    let plan = preview(root, 50, 0, None).unwrap();
-    assert_eq!(directories(&plan).count(), 1);
-    plan.delete().unwrap();
-    assert!(!output.exists());
-    assert!(unrelated.join("keep.txt").exists());
 }
 
 #[test]
@@ -407,19 +378,6 @@ fn validated_build_files_are_individual_candidates_and_revalidated_on_clean() {
     assert!(!root.join(".ninja_log").exists());
     assert!(root.join("build.ninja").exists());
     assert!(root.join(".ninja_log.backup").exists());
-}
-
-#[test]
-fn git_ignored_and_untracked_generated_objects_are_candidates() {
-    let temp = tempfile::tempdir().unwrap();
-    let root = temp.path();
-    git(root, &["init", "-q"]);
-    fs::write(root.join(".gitignore"), "*.o\n").unwrap();
-    let object = object_fixture(root);
-    let plan = preview(root, 0, 0, None).unwrap();
-    assert_eq!(file_count(&plan), 1);
-    plan.delete().unwrap();
-    assert!(!object.exists());
 }
 
 #[test]

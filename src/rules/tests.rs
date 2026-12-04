@@ -294,10 +294,9 @@ fn tools_list_exactly_the_names_rules_use() {
     }
     assert_eq!(used, TOOLS.iter().copied().collect());
 
-    let only = ToolFilter::new(&["cargo".into(), WORKTREE.into()]).unwrap();
+    let only = ToolFilter::new(&["cargo".into(), WORKTREE.into()]);
     assert!(only.selects("cargo") && only.selects(WORKTREE) && !only.selects("node"));
-    assert!(ToolFilter::new(&[]).unwrap().selects("node"));
-    assert!(ToolFilter::new(&["jvm".into()]).is_err());
+    assert!(ToolFilter::new(&[]).selects("node"));
 }
 
 #[test]
