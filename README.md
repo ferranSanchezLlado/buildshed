@@ -122,4 +122,5 @@ fresh fixture trees. Times are for a warm filesystem.
 
 [Package stores](docs/package-stores.md) · [Python wheels](docs/python-caches.md) ·
 [Web caches](docs/web-caches.md) · [Compression measurements](docs/compression.md) ·
-[Design notes](docs/cleanup-tool-research.md)
+[Design notes](docs/cleanup-tool-research.md) ·
+[Manifest-aware cleanup research](reports/Manifest%20aware%20cleanup%20opportunities.md)

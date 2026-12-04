@@ -59,7 +59,7 @@ pub(super) fn recognize(path: &Path, scope: &Path) -> Option<Hint> {
         _ if name.ends_with(".class") && java_class(path) && java_source_evidence(path, scope) => {
             Hint::JavaClass
         }
-        _ if name.ends_with(".tsbuildinfo") && typescript::matches(path) => {
+        _ if name.ends_with(".tsbuildinfo") && typescript::matches(path, scope) => {
             Hint::TypeScriptBuildInfo
         }
         _ => return None,

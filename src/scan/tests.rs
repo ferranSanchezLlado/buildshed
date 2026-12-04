@@ -304,6 +304,33 @@ fn object_evidence_is_revalidated_before_unlink() {
 }
 
 #[test]
+fn moved_typescript_cache_setting_invalidates_an_existing_plan() {
+    let temp = tempfile::tempdir().unwrap();
+    let project = temp.path();
+    let config = project.join("tsconfig.json");
+    let info = project.join("cache/app.tsbuildinfo");
+    fs::create_dir(project.join("cache")).unwrap();
+    fs::write(project.join("demo.ts"), "export const answer = 42;").unwrap();
+    fs::write(
+        &config,
+        r#"{"compilerOptions":{"incremental":true,"tsBuildInfoFile":"cache/app.tsbuildinfo"}}"#,
+    )
+    .unwrap();
+    let metadata = serde_json::json!({
+        "version": "5.9.3", "root": [1], "fileNames": ["../demo.ts"],
+        "fileInfos": ["8ddd56a4478052aac936a9d31d6ef165ee3968c394156d6eb2856438c23cb8f1"],
+        "options": {"tsBuildInfoFile": "./app.tsbuildinfo"}
+    });
+    fs::write(&info, metadata.to_string()).unwrap();
+
+    let plan = scan::scan(project, 50, 30, TEXT, None).unwrap();
+    assert_eq!(file_count(&plan), 1);
+    fs::write(&config, r#"{"compilerOptions":{"incremental":true}}"#).unwrap();
+    assert!(plan.delete().is_err());
+    assert!(info.is_file());
+}
+
+#[test]
 fn marker_created_after_discovery_blocks_removal_even_if_size_is_unchanged() {
     for location in [
         ".purgokeep",
