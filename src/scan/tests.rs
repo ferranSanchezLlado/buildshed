@@ -647,3 +647,49 @@ fn marker_added_after_compression_discovery_preserves_source() {
     assert!(source.is_file());
     assert!(!crate::compression::destination(&source).exists());
 }
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[test]
+fn bundle_evidence_added_after_compression_discovery_preserves_source() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let resources = root.join("Foo.app/Contents/Resources");
+    fs::create_dir_all(&resources).unwrap();
+    let source = resources.join("app.asar");
+    fs::write(&source, vec![b'x'; 1024 * 1024]).unwrap();
+    let plan = preview(root, 0, 0, Some(3)).unwrap();
+    assert_eq!(plan.compressions.len(), 1);
+    fs::write(root.join("Foo.app/Contents/Info.plist"), "").unwrap();
+    let error = plan.delete().unwrap_err().to_string();
+    assert!(error.contains("Foo.app"), "{error}");
+    assert!(source.is_file());
+    assert!(!crate::compression::destination(&source).exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn an_entry_unreadable_after_discovery_blocks_removal() {
+    use std::os::unix::fs::PermissionsExt;
+    // Permission checks do not apply to root, as in the Linux test container.
+    if unsafe { libc::geteuid() } == 0 {
+        return;
+    }
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    fs::write(root.join("Cargo.toml"), "").unwrap();
+    let release = root.join("target/release");
+    fs::create_dir_all(&release).unwrap();
+    fs::write(root.join("target/.rustc_info.json"), "{}").unwrap();
+    fs::write(release.join("app"), "x").unwrap();
+    let plan = preview(root, 1, 0, None).unwrap();
+    assert_eq!(
+        directories(&plan).collect::<Vec<_>>(),
+        [Path::new("target")]
+    );
+    fs::set_permissions(&release, fs::Permissions::from_mode(0o000)).unwrap();
+    let result = plan.delete();
+    fs::set_permissions(&release, fs::Permissions::from_mode(0o755)).unwrap();
+    let error = result.unwrap_err().to_string();
+    assert!(error.contains("unreadable"), "{error}");
+    assert!(release.join("app").is_file());
+}

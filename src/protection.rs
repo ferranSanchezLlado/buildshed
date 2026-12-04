@@ -67,6 +67,40 @@ pub(crate) fn administrative_dir(dir: &Path) -> io::Result<bool> {
         && (present(&dir.join("refs"))? || present(&dir.join("reftable"))?))
 }
 
+/// Directory extensions of macOS and iOS bundles: applications, frameworks,
+/// and the loadable bundles Apple documents (plug-ins, app and system
+/// extensions, XPC services, kernel and DriverKit extensions, Quick Look,
+/// Spotlight, preference-pane, screen-saver, and Audio Unit bundles).
+const BUNDLE_EXTENSIONS: &[&str] = &[
+    "app",
+    "framework",
+    "bundle",
+    "plugin",
+    "appex",
+    "xpc",
+    "kext",
+    "dext",
+    "systemextension",
+    "qlgenerator",
+    "mdimporter",
+    "prefPane",
+    "saver",
+    "component",
+];
+
+/// Whether the directory `dir` is an application or loadable bundle: a bundle
+/// extension and an `Info.plist`, in `Contents/` (macOS) or at its root (iOS).
+///
+/// Bundles are sealed by their code signature, so purgo treats them as opaque
+/// on every platform: nothing inside is cleaned, reviewed, or compressed.
+pub(crate) fn application_bundle(dir: &Path) -> bool {
+    dir.extension().is_some_and(|extension| {
+        BUNDLE_EXTENSIONS
+            .iter()
+            .any(|known| extension.eq_ignore_ascii_case(known))
+    }) && (crate::rules::file(dir, "Contents/Info.plist") || crate::rules::file(dir, "Info.plist"))
+}
+
 /// Rejects scan roots located inside repository metadata.
 pub(crate) fn check_scan_root(root: &Path) -> Result<()> {
     for ancestor in root.ancestors() {
@@ -100,6 +134,9 @@ pub(crate) enum Protection {
     SpecialEntry,
     UnexpectedEntry,
     RecentlyModified,
+    ApplicationBundle,
+    Unreadable,
+    SeparateCheckout,
 }
 
 impl fmt::Display for Protection {
@@ -120,6 +157,9 @@ impl fmt::Display for Protection {
             Self::SpecialEntry => "contains a special filesystem entry",
             Self::UnexpectedEntry => "contains an entry its tool does not create",
             Self::RecentlyModified => "modified within --older-than",
+            Self::ApplicationBundle => "application bundle",
+            Self::Unreadable => "unreadable",
+            Self::SeparateCheckout => "separate Git checkout; scan it directly",
         })
     }
 }
@@ -127,6 +167,41 @@ impl fmt::Display for Protection {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bundles_need_an_extension_and_an_info_plist() {
+        let temp = tempfile::tempdir().unwrap();
+        let bundle = |name: &str, plist: &str| {
+            let dir = temp.path().join(name);
+            std::fs::create_dir_all(dir.join(plist).parent().unwrap()).unwrap();
+            std::fs::write(dir.join(plist), "").unwrap();
+            dir
+        };
+        assert!(application_bundle(&bundle(
+            "Foo.app",
+            "Contents/Info.plist"
+        )));
+        assert!(application_bundle(&bundle("Ios.app", "Info.plist")));
+        assert!(application_bundle(&bundle(
+            "Pane.prefpane",
+            "Contents/Info.plist"
+        )));
+        assert!(!application_bundle(&bundle("plain", "Contents/Info.plist")));
+        assert!(!application_bundle(&bundle(
+            "Bare.app",
+            "Contents/Other.plist"
+        )));
+        let dir = bundle("Dir.framework", "Info.plist/nested");
+        assert!(!application_bundle(&dir));
+        #[cfg(unix)]
+        {
+            let linked = temp.path().join("Linked.app");
+            std::fs::create_dir(&linked).unwrap();
+            std::os::unix::fs::symlink(dir.join("Info.plist/nested"), linked.join("Info.plist"))
+                .unwrap();
+            assert!(!application_bundle(&linked));
+        }
+    }
 
     #[test]
     fn zero_age_disables_the_cutoff_even_for_future_times() {

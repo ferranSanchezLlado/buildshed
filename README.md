@@ -86,6 +86,13 @@ flowchart TD
 - **`.purgokeep` wins.** An empty `.purgokeep` protects its directory and
   everything below. A marker inside a candidate protects the whole candidate.
 - **Age gate.** Anything modified within `--older-than` (default `7d`) stays.
+- **Sealed and foreign trees.** Purgo never enters a macOS or iOS bundle
+  (`.app`, `.framework`, `.appex` and other bundle extensions, with an
+  `Info.plist`), so nothing in it is cleaned, reviewed or compressed. A nested
+  submodule or linked checkout is scanned on its own, not as part of DIR. An
+  output that contains a built bundle, such as `target/`, is still removed whole.
+- **Unreadable is not empty.** A directory purgo cannot read stays, and so does
+  any output with an unreadable entry; the scan goes on.
 - **Worktrees.** Dirty, locked, detached and current worktrees stay. Removing
   a worktree keeps its branch. Worktrees outside `DIR` are offered only when
   `DIR` contains the repository that owns them, so scanning one linked worktree
@@ -102,7 +109,7 @@ flowchart TD
 |---|---|
 | `CANDIDATE` | Recognized output that `clean` deletes. The hint shows how to rebuild it. |
 | `WORKTREE` | Stale linked worktree. Removal keeps its branch. |
-| `PROTECTED` | Kept, with the first reason. Listed with `-v`; otherwise only counted. |
+| `PROTECTED` | Kept, with the first reason, such as `[keep marker]`, `[application bundle]`, `[unreadable]` or `[separate Git checkout; scan it directly]`. Listed with `-v`; otherwise only counted. |
 | `REVIEW` | A file at or above `--large` (default 50 MiB). Informational only. |
 | `COMPRESS` | With `--compress`: `clean` archives this file. |
 
@@ -117,7 +124,7 @@ During `clean`, `DELETED` and `COMPRESSED` lines report each change.
 | Only Cargo and Node outputs | `purgo clean ~/projects --only cargo,node` |
 | Include fresh outputs (default skips the last 7 days) | `purgo ~/projects --older-than 0` |
 | Use a shorter or longer cutoff | `purgo clean ~/projects --older-than 2w` |
-| Delete one exact path from the preview | `purgo clean ~/projects --candidate api/target` |
+| Delete one path from the preview (relative or absolute; case must match) | `purgo clean ~/projects --candidate api/target` |
 | Skip the prompt (required without a terminal) | `purgo clean ~/projects --yes` |
 | Stream JSON Lines for scripts | `purgo ~/projects --json` |
 | Review files of 1 GiB or more | `purgo ~/projects --large 1GiB` |

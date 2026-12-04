@@ -13,7 +13,7 @@
 
 ## Safety and limits
 
-Archive stores data only. Exclude multiply-linked, executable, special-permission/read-only files and visible xattrs. Darwin checks ACLs/flags; `com.apple.provenance` must match and is untouched. Linux rejects listed xattrs, including POSIX ACLs. Network metadata unsupported; Windows needs validated policy.
+Archive stores data only. Never enter application bundles (`.app`, `.framework`, … with an `Info.plist`): their code signatures seal every file. Exclude multiply-linked, executable, special-permission/read-only files and visible xattrs. Darwin checks ACLs/flags; `com.apple.provenance` must match and is untouched. Linux rejects listed xattrs, including POSIX ACLs. Network metadata unsupported; Windows needs validated policy.
 
 Recheck route, source stamp, Git/markers before work, no-clobber publication, and source removal; descriptor must match scanned file. Sync archive and parent before unlink, sync parent again. Not atomic two-name replacement or protection from hostile writers. Temporary space required; errors leave source intact.
 

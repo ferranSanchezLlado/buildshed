@@ -40,6 +40,8 @@ mod vcs;
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
 fn main() -> std::process::ExitCode {
+    #[cfg(unix)]
+    fs::raise_open_file_limit();
     match cli::run() {
         Ok(()) => std::process::ExitCode::SUCCESS,
         // A closed pipe (`purgo | head`) is the reader's choice, not a failure.

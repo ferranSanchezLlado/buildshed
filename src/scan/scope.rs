@@ -41,10 +41,12 @@ pub(super) enum RouteTarget {
 }
 
 impl Scope {
-    /// Candidates never sit beneath another checkout or a recognized output,
-    /// whether that output is eligible or protected.
+    /// Candidates never sit beneath another checkout, an application bundle,
+    /// or a recognized output, whether that output is eligible or protected.
     fn blocks_descendants(&self, path: &Path) -> Result<bool> {
-        Ok(vcs::opaque_checkout(path)? || rules::recognize(path, &self.root)?.is_some())
+        Ok(protection::application_bundle(path)
+            || vcs::opaque_checkout(path)?
+            || rules::recognize(path, &self.root)?.is_some())
     }
 
     /// In-root checkouts must obey the same traversal boundaries as other candidates.
@@ -83,7 +85,10 @@ impl Scope {
                 return Err(format!("candidate path is protected or changed: {child:?}").into());
             };
             if !at_leaf && self.blocks_descendants(&child)? {
-                return Err(format!("candidate is inside a recognized output: {child:?}").into());
+                return Err(format!(
+                    "candidate is inside a recognized output, bundle, or checkout: {child:?}"
+                )
+                .into());
             }
             current = child;
             parent = metadata;

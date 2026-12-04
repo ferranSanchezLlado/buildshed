@@ -517,7 +517,7 @@ fn regular_relative(dir: &Path, path: &Path) -> bool {
 }
 
 /// Returns true when `name` resolves to a regular file beneath `dir`.
-fn file(dir: &Path, name: &str) -> bool {
+pub(crate) fn file(dir: &Path, name: &str) -> bool {
     evidence(dir, name).is_some_and(|kind| kind.is_file())
 }
 

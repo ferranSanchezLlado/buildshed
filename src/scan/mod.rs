@@ -71,9 +71,12 @@ pub(crate) fn scan(root: &Path, options: &Options, selection: Option<&[PathBuf]>
     }
 
     let tools = rules::ToolFilter::new(&options.only);
+    let given_root = std::path::absolute(root).ok();
     let root = root
         .canonicalize()
         .map_err(|error| format!("cannot scan {root:?}: {error}"))?;
+    // Below the root an unreadable directory is protected; the root itself must open.
+    std::fs::read_dir(&root).map_err(|error| format!("cannot scan {root:?}: {error}"))?;
     protection::check_scan_root(&root)?;
     let root_metadata = EntryMetadata::read(&root)?;
     if !matches!(root_metadata.kind, EntryKind::Directory) {
@@ -132,7 +135,7 @@ pub(crate) fn scan(root: &Path, options: &Options, selection: Option<&[PathBuf]>
         compression_enabled: compress_level.is_some(),
     };
     if let Some(paths) = selection {
-        plan = plan.select(paths)?;
+        plan = plan.select(paths, given_root.as_deref())?;
     }
     Reporter::new(std::io::stdout().lock(), options.json, options.verbose).preview(
         &plan,

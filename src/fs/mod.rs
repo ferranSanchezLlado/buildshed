@@ -236,6 +236,41 @@ pub(crate) fn is_canonical(path: &Path) -> io::Result<bool> {
     Ok(path.canonicalize()?.as_os_str() == path.as_os_str())
 }
 
+/// Raise the soft open-file limit to the hard limit. Directory removal keeps
+/// one handle per level of the tree it deletes, and macOS starts processes at
+/// 256. Failure leaves the limit unchanged.
+#[cfg(unix)]
+pub(crate) fn raise_open_file_limit() {
+    let mut limit = libc::rlimit {
+        rlim_cur: 0,
+        rlim_max: 0,
+    };
+    // SAFETY: getrlimit writes only into the provided struct.
+    if unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &mut limit) } != 0 {
+        return;
+    }
+    // macOS rejects soft limits above OPEN_MAX from <sys/syslimits.h>.
+    #[cfg(target_vendor = "apple")]
+    let wanted = limit.rlim_max.min(10240);
+    #[cfg(not(target_vendor = "apple"))]
+    let wanted = limit.rlim_max;
+    if wanted > limit.rlim_cur {
+        limit.rlim_cur = wanted;
+        // SAFETY: setrlimit reads only the provided struct.
+        unsafe { libc::setrlimit(libc::RLIMIT_NOFILE, &limit) };
+    }
+}
+
+/// Whether `error` means an entry cannot be read rather than that the scan failed:
+/// permission was refused (including macOS privacy protection, `EPERM`), or the
+/// entry vanished or changed type since its parent was listed.
+pub(crate) fn unreadable(error: &io::Error) -> bool {
+    matches!(
+        error.kind(),
+        io::ErrorKind::PermissionDenied | io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
+    )
+}
+
 /// Count a dangling symlink as present; propagate lookup errors other than `NotFound`.
 pub(crate) fn present(path: &Path) -> io::Result<bool> {
     match path.symlink_metadata() {
