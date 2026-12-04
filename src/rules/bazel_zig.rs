@@ -1,17 +1,9 @@
 //! Project-local Bazel build output and Zig build cache signatures.
 
-use super::{Context, Match, ancestors_in_scope, any, directory, file};
+use super::{Context, Match, any, directory, file, hex, owner};
 use std::{fs, io, io::Read, path::Path};
 
 const BAZEL_MANIFESTS: &[&str] = &["MODULE.bazel", "REPO.bazel", "WORKSPACE.bazel", "WORKSPACE"];
-pub(super) const MANIFESTS: &[&str] = &[
-    "MODULE.bazel",
-    "REPO.bazel",
-    "WORKSPACE.bazel",
-    "WORKSPACE",
-    "build.zig",
-    "build.zig.zon",
-];
 
 pub(super) fn recognize(ctx: &Context<'_>) -> crate::Result<Option<Match>> {
     let matched = match ctx.name {
@@ -42,7 +34,7 @@ fn zig_cache(ctx: &Context<'_>) -> io::Result<bool> {
         if name
             .as_encoded_bytes()
             .strip_suffix(b".txt")
-            .is_some_and(digest)
+            .is_some_and(|name| hex(name, 32))
             && entry.file_type()?.is_file()
         {
             return zig_build_runner(&ctx.output.join("o"));
@@ -55,7 +47,7 @@ fn zig_build_runner(outputs: &Path) -> io::Result<bool> {
     let mut has_runner = false;
     for entry in fs::read_dir(outputs)? {
         let entry = entry?;
-        if !digest(entry.file_name().as_encoded_bytes()) || !entry.file_type()?.is_dir() {
+        if !hex(entry.file_name().as_encoded_bytes(), 32) || !entry.file_type()?.is_dir() {
             continue;
         }
         let path = entry.path();
@@ -69,10 +61,6 @@ fn zig_build_runner(outputs: &Path) -> io::Result<bool> {
     Ok(has_runner)
 }
 
-fn digest(name: &[u8]) -> bool {
-    name.len() == 32 && name.iter().all(u8::is_ascii_hexdigit)
-}
-
 fn bazel_output(ctx: &Context<'_>) -> io::Result<bool> {
     let Some(execroot) = ctx.parent.parent().filter(|p| p.ends_with("execroot")) else {
         return Ok(false);
@@ -83,9 +71,9 @@ fn bazel_output(ctx: &Context<'_>) -> io::Result<bool> {
     if !file(ctx.output, "stable-status.txt") || !file(ctx.output, "volatile-status.txt") {
         return Ok(false);
     }
-    let Some(workspace) = ancestors_in_scope(output_base, ctx.scope)
-        .skip(1)
-        .find(|path| any(path, BAZEL_MANIFESTS))
+    let Some(workspace) = output_base
+        .parent()
+        .and_then(|base| owner(base, ctx.scope, BAZEL_MANIFESTS))
     else {
         return Ok(false);
     };

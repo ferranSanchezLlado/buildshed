@@ -1,4 +1,4 @@
-//! Recognizes .NET restore output and review-only build/test artifacts.
+//! Recognizes .NET restore output.
 use super::{Context, file};
 use std::{ffi::OsStr, fs};
 
@@ -21,29 +21,4 @@ pub(super) fn recognize(ctx: &Context<'_>) -> crate::Result<Option<super::Match>
         }
     }
     Ok(None)
-}
-
-// Build and test logs are review evidence, never automatic cleanup candidates.
-/// Identifies .NET test-result and binary-log files for manual review.
-pub(crate) fn review_file(name: &OsStr) -> bool {
-    let bytes = name.as_encoded_bytes();
-    [b".trx".as_slice(), b".binlog".as_slice()]
-        .iter()
-        .any(|suffix| {
-            bytes.len() >= suffix.len()
-                && bytes[bytes.len() - suffix.len()..].eq_ignore_ascii_case(suffix)
-        })
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn build_logs_are_narrow_review_only_markers() {
-        assert!(review_file(OsStr::new("test-results.TRX")));
-        assert!(review_file(OsStr::new("build.BINLOG")));
-        assert!(!review_file(OsStr::new("application.dll")));
-        assert!(!review_file(OsStr::new("notes.trx.backup")));
-    }
 }

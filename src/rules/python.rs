@@ -4,9 +4,6 @@ use std::{ffi::OsStr, fs, io::Read, path::Path};
 
 const CACHEDIR_SIGNATURE: &[u8; 43] = b"Signature: 8a477f597d28d172789f06886806bc55";
 
-/// Python project metadata files.
-pub(super) const MANIFESTS: &[&str] = &["pyproject.toml", "setup.py", "setup.cfg"];
-
 /// Matches virtual environments and source-backed Python/tool cache directories.
 pub(super) fn recognize(ctx: &Context<'_>) -> crate::Result<Option<super::Match>> {
     let found = match ctx.name {
@@ -99,16 +96,6 @@ pub(super) fn has_valid_tag(dir: &Path) -> std::io::Result<bool> {
         Err(error) if error.kind() == std::io::ErrorKind::UnexpectedEof => Ok(false),
         Err(error) => Err(error),
     }
-}
-
-// Generated reports are only review candidates: retain them unless explicitly
-// inspected. Keep this predicate filename-only and narrow to conventional outputs.
-/// Identifies conventional Python coverage and test reports for manual review.
-pub(super) fn review_file(name: &OsStr) -> bool {
-    matches!(
-        name.to_str(),
-        Some(".coverage" | "coverage.xml" | "junit.xml" | "pytest.xml")
-    )
 }
 
 #[cfg(test)]

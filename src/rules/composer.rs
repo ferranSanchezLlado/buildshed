@@ -1,26 +1,28 @@
 //! Recognizes Composer dependency installs and PHPUnit caches.
-use super::{Context, Match, ancestors_in_scope, any, file};
-use std::{ffi::OsStr, path::Path};
-
-pub(super) const MANIFESTS: &[&str] = &["composer.json"];
+use super::{Context, Match, any, file, owner};
+use std::path::Path;
 
 /// Matches PHPUnit's result cache directory.
-pub(super) fn phpunit(ctx: &Context<'_>) -> Option<Match> {
-    (ctx.name == ".phpunit.cache"
+pub(super) fn phpunit(ctx: &Context<'_>) -> crate::Result<Option<Match>> {
+    Ok((ctx.name == ".phpunit.cache"
         && file(ctx.parent, "composer.json")
         && any(ctx.parent, &["phpunit.xml", "phpunit.xml.dist"])
         && file(ctx.output, "test-results"))
-    .then(|| Match::build("rerun the PHPUnit test suite"))
+    .then(|| Match::build("rerun the PHPUnit test suite")))
 }
 
 /// Matches Composer's installed vendor tree in its configured location.
 /// Called only after terminal dispatch has confirmed Composer output markers.
-pub(super) fn vendor_claimed(ctx: &Context<'_>) -> Option<Match> {
+pub(super) fn vendor_claimed(ctx: &Context<'_>) -> crate::Result<Option<Match>> {
+    Ok(vendor(ctx))
+}
+
+fn vendor(ctx: &Context<'_>) -> Option<Match> {
     let (parent, output, scope) = (ctx.parent, ctx.output, ctx.scope);
     if !output.starts_with(scope) {
         return None;
     }
-    let project = ancestors_in_scope(parent, scope).find(|p| file(p, "composer.json"))?;
+    let project = owner(parent, scope, &["composer.json"])?;
     if !file(project, "composer.lock") {
         return None;
     }
@@ -67,23 +69,11 @@ fn configured_vendor_dir(project: &Path) -> Option<std::path::PathBuf> {
     }
 }
 
-/// Identifies the legacy PHPUnit result cache for manual review.
-pub(super) fn review_file(name: &OsStr) -> bool {
-    name == ".phpunit.result.cache"
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::rules::recognize;
     use std::fs;
-
-    #[test]
-    fn legacy_phpunit_cache_is_review_only() {
-        assert!(review_file(OsStr::new(".phpunit.result.cache")));
-        assert!(!review_file(OsStr::new("phpunit.xml")));
-        assert!(!review_file(OsStr::new("test-results")));
-    }
 
     #[test]
     fn phpunit_requires_configuration_and_test_result_cache() {
@@ -99,15 +89,15 @@ mod tests {
             name: ".phpunit.cache",
             scope: parent,
         };
-        assert_eq!(phpunit(&ctx), None);
+        assert_eq!(phpunit(&ctx).unwrap(), None);
         fs::write(parent.join("phpunit.xml.dist"), "<phpunit/>").unwrap();
         assert_eq!(
-            phpunit(&ctx),
+            phpunit(&ctx).unwrap(),
             Some(Match::build("rerun the PHPUnit test suite"))
         );
         fs::remove_file(output.join("test-results")).unwrap();
         fs::create_dir(output.join("test-results")).unwrap();
-        assert_eq!(phpunit(&ctx), None);
+        assert_eq!(phpunit(&ctx).unwrap(), None);
     }
 
     #[test]

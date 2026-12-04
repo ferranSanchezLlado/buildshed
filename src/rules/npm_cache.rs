@@ -1,5 +1,5 @@
 //! npm's project-owned cacache content blobs.
-use super::Match;
+use super::{Match, hex};
 use crate::file_io::read_regular;
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use sha2::{Digest, Sha512};
@@ -16,11 +16,15 @@ const BLOB_LIMIT: u64 = 512 * 1024 * 1024;
 /// Match a complete cacache shard (`content-v2/sha512/aa/bb`).
 /// Each file in the shard is independently verified against its SHA-512 name
 /// and a public-registry lockfile entry before the shard can be removed.
-pub(super) fn recognize(ctx: &super::Context<'_>) -> Option<Match> {
+pub(super) fn recognize(ctx: &super::Context<'_>) -> crate::Result<Option<Match>> {
+    Ok(shard(ctx))
+}
+
+fn shard(ctx: &super::Context<'_>) -> Option<Match> {
     let (parent, output, scope) = (ctx.parent, ctx.output, ctx.scope);
     let second = output.file_name()?.to_str()?;
     let first = parent.file_name()?.to_str()?;
-    if second.len() != 2 || first.len() != 2 || !hex(first) || !hex(second) {
+    if !hex(first.as_bytes(), 2) || !hex(second.as_bytes(), 2) {
         return None;
     }
     let content = parent.parent()?;
@@ -41,7 +45,7 @@ pub(super) fn recognize(ctx: &super::Context<'_>) -> Option<Match> {
         }
         let name = entry.file_name();
         let name = name.to_str()?;
-        if name.len() != 124 || !hex(name) {
+        if !hex(name.as_bytes(), 124) {
             return None;
         }
         let filename_hash = format!("{first}{second}{name}");
@@ -75,8 +79,7 @@ fn project_for_cache(cacache: &Path, scope: &Path) -> Option<PathBuf> {
     {
         return None;
     }
-    let project = super::ancestors_in_scope(cache_dir, scope)
-        .find(|p| super::any(p, &["package.json", "package-lock.json"]))?;
+    let project = super::owner(cache_dir, scope, &["package.json", "package-lock.json"])?;
     let env_cache =
         std::env::var_os("npm_config_cache").or_else(|| std::env::var_os("NPM_CONFIG_CACHE"));
     if let Some(value) = env_cache {
@@ -167,10 +170,6 @@ fn verify_blob(path: &Path, expected: &[u8; 64]) -> bool {
     let mut hasher = Sha512::new();
     std::io::copy(&mut file.take(BLOB_LIMIT + 1), &mut hasher).ok() == Some(meta.len())
         && hasher.finalize().as_slice() == expected
-}
-
-fn hex(s: &str) -> bool {
-    s.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
 #[cfg(test)]

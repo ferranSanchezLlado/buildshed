@@ -1,5 +1,5 @@
 //! Strict recognition of pip's project-local persistent wheel cache.
-use super::{Context, Match, ancestors_in_scope, any};
+use super::{Context, Match, ancestors_in_scope, any, hex};
 use serde::Deserialize;
 use std::{
     fs,
@@ -52,7 +52,7 @@ pub(super) fn recognize(ctx: &Context<'_>) -> crate::Result<Option<Match>> {
         .archive_info
         .hashes
         .get("sha256")
-        .is_some_and(|s| hex(s, 64));
+        .is_some_and(|s| hex(s.as_bytes(), 64));
     if !sha256_ok {
         return Ok(None);
     }
@@ -82,7 +82,7 @@ pub(super) fn recognize(ctx: &Context<'_>) -> crate::Result<Option<Match>> {
 fn pip_layout(output: &Path) -> Option<&Path> {
     let mut ancestors = output.ancestors();
     for length in [50, 2, 2, 2] {
-        if !hex(ancestors.next()?.file_name()?.to_str()?, length) {
+        if !hex(ancestors.next()?.file_name()?.as_encoded_bytes(), length) {
             return None;
         }
     }
@@ -97,9 +97,6 @@ fn pip_layout(output: &Path) -> Option<&Path> {
         .then_some(project)
 }
 
-fn hex(s: &str, length: usize) -> bool {
-    s.len() == length && s.bytes().all(|b| b.is_ascii_hexdigit())
-}
 fn has_project_marker(project: &Path) -> bool {
     any(
         project,
