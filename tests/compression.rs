@@ -1,16 +1,17 @@
 //! CLI coverage for optional large-file compression.
 
-#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
-use serde_json::Value;
-use std::{fs, path::Path, process::Command};
+use std::{fs, path::Path};
 use tempfile::tempdir;
 
-fn run(args: &[&str]) -> std::process::Output {
-    Command::new(env!("CARGO_BIN_EXE_purgo"))
-        .args(args)
-        .output()
-        .unwrap()
-}
+mod common;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+use common::git;
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+use common::{ok, purgo, scan_json};
+use common::{run, run_ok};
+
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+const COMPRESS: &[&str] = &["--large-mib", "0", "--compress-large=3"];
 
 fn seeded(path: &Path) -> Vec<u8> {
     // Deterministic, highly compressible data with enough variation to avoid a
@@ -36,59 +37,32 @@ fn incompressible(path: &Path) {
     fs::write(path, bytes).unwrap();
 }
 
-fn ok(output: std::process::Output) -> String {
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    String::from_utf8(output.stdout).unwrap()
-}
-
 #[test]
 fn compression_levels_and_large_threshold_are_validated() {
     let tmp = tempdir().unwrap();
     let root = tmp.path();
     seeded(&root.join("payload"));
-    assert!(
-        run(&["scan", root.to_str().unwrap(), "--compress-large=0"])
-            .status
-            .success()
-    );
+    assert!(run("scan", root, &["--compress-large=0"]).status.success());
     #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     for level in 1..=10 {
         assert!(
-            run(&[
-                "scan",
-                root.to_str().unwrap(),
-                &format!("--compress-large={level}")
-            ])
-            .status
-            .success(),
+            run("scan", root, &[&format!("--compress-large={level}")])
+                .status
+                .success(),
             "level {level}"
         );
     }
-    let bare_flag = run(&["scan", root.to_str().unwrap(), "--compress-large"]);
+    let bare_flag = run("scan", root, &["--compress-large"]);
     #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     assert!(bare_flag.status.success());
-    let threshold = run(&[
-        "scan",
-        root.to_str().unwrap(),
-        "--large-mib",
-        "1",
-        "--compress-large=3",
-    ]);
+    let threshold = run("scan", root, &["--large-mib", "1", "--compress-large=3"]);
     #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     assert!(threshold.status.success());
     for level in ["-1", "11"] {
         assert!(
-            !run(&[
-                "scan",
-                root.to_str().unwrap(),
-                &format!("--compress-large={level}")
-            ])
-            .status
-            .success()
+            !run("scan", root, &[&format!("--compress-large={level}")])
+                .status
+                .success()
         );
     }
 }
@@ -99,19 +73,7 @@ fn json_records_compression_candidates_and_summary_count() {
     let tmp = tempdir().unwrap();
     let root = tmp.path();
     seeded(&root.join("payload"));
-    let output = run(&[
-        "scan",
-        root.to_str().unwrap(),
-        "--json",
-        "--large-mib",
-        "0",
-        "--compress-large=3",
-    ]);
-    let stdout = ok(output);
-    let rows = stdout
-        .lines()
-        .map(|line| serde_json::from_str::<Value>(line).unwrap())
-        .collect::<Vec<_>>();
+    let rows = scan_json(root, COMPRESS);
     assert!(
         rows.iter()
             .any(|r| r["type"] == "compress" && r["path"]["text"] == "payload" && r["level"] == 3)
@@ -126,18 +88,7 @@ fn clean_compresses_only_verified_smaller_files_and_keeps_neighbors_safe() {
     let root = tmp.path();
     let source = root.join("payload");
     let original = seeded(&source);
-    let output = Command::new(env!("CARGO_BIN_EXE_purgo"))
-        .args([
-            "clean",
-            root.to_str().unwrap(),
-            "--large-mib",
-            "0",
-            "--compress-large=3",
-        ])
-        .env("PATH", "")
-        .output()
-        .unwrap();
-    let report = ok(output);
+    let report = ok(purgo("clean", root, COMPRESS).env("PATH", ""));
     let compressed = root.join("payload.zst");
     assert!(report.contains("Compressed 1"));
     assert!(!source.exists());
@@ -152,12 +103,7 @@ fn clean_compresses_only_verified_smaller_files_and_keeps_neighbors_safe() {
         zstd::stream::decode_all(fs::File::open(&compressed).unwrap()).unwrap(),
         original
     );
-    ok(Command::new(env!("CARGO_BIN_EXE_purgo"))
-        .arg("unpack")
-        .arg(&compressed)
-        .env("PATH", "")
-        .output()
-        .unwrap());
+    ok(purgo("unpack", &compressed, &[]).env("PATH", ""));
     assert_eq!(fs::read(&source).unwrap(), original);
     assert!(compressed.is_file());
 }
@@ -170,15 +116,9 @@ fn clean_without_flag_and_level_zero_do_not_change_files() {
     let zero = root.join("zero");
     seeded(&plain);
     seeded(&zero);
-    ok(run(&["clean", root.to_str().unwrap(), "--large-mib", "0"]));
+    run_ok("clean", root, &["--large-mib", "0"]);
     assert!(plain.exists());
-    ok(run(&[
-        "clean",
-        root.to_str().unwrap(),
-        "--large-mib",
-        "0",
-        "--compress-large=0",
-    ]));
+    run_ok("clean", root, &["--large-mib", "0", "--compress-large=0"]);
     assert!(plain.exists() && zero.exists());
 }
 
@@ -192,13 +132,7 @@ fn incompressible_files_and_existing_outputs_are_preserved() {
     incompressible(&noise);
     let original = seeded(&collision);
     fs::write(root.join("collision.zst"), b"pre-existing").unwrap();
-    ok(run(&[
-        "clean",
-        root.to_str().unwrap(),
-        "--large-mib",
-        "0",
-        "--compress-large=3",
-    ]));
+    run_ok("clean", root, COMPRESS);
     assert!(noise.exists());
     assert_eq!(fs::read(&collision).unwrap(), original);
     assert_eq!(
@@ -215,13 +149,7 @@ fn keep_marker_protects_files_from_compression() {
     let payload = root.join("payload");
     seeded(&payload);
     fs::write(root.join(".purgokeep"), "").unwrap();
-    ok(run(&[
-        "clean",
-        root.to_str().unwrap(),
-        "--large-mib",
-        "0",
-        "--compress-large=3",
-    ]));
+    run_ok("clean", root, COMPRESS);
     assert!(payload.exists());
     assert!(!root.join("payload.zst").exists());
 }
@@ -243,30 +171,10 @@ fn compression_does_not_follow_symlinks_or_compress_hardlinked_or_tracked_files(
     fs::hard_link(&hard, root.join("hard-alias")).unwrap();
     let tracked = root.join("tracked");
     seeded(&tracked);
-    assert!(
-        Command::new("git")
-            .current_dir(&root)
-            .args(["init", "-q"])
-            .status()
-            .unwrap()
-            .success()
-    );
+    git(&root, &["init", "-q"]);
     fs::write(root.join(".gitignore"), "*\n").unwrap();
-    assert!(
-        Command::new("git")
-            .current_dir(&root)
-            .args(["add", "-f", "tracked"])
-            .status()
-            .unwrap()
-            .success()
-    );
-    ok(run(&[
-        "clean",
-        root.to_str().unwrap(),
-        "--large-mib",
-        "0",
-        "--compress-large=3",
-    ]));
+    git(&root, &["add", "-f", "tracked"]);
+    run_ok("clean", &root, COMPRESS);
     assert!(linked.is_symlink() && outside.exists());
     assert!(hard.exists() && root.join("hard-alias").exists());
     assert!(tracked.exists());
@@ -283,13 +191,7 @@ fn windows_compression_preserves_streams_hard_links_and_readonly_files() {
     if fs::write(&stream, b"preserve this alternate stream").is_err() {
         // Some filesystems (notably non-NTFS temp volumes) do not support ADS.
         // The source must still be retained when stream metadata cannot be queried.
-        ok(run(&[
-            "clean",
-            root.to_str().unwrap(),
-            "--large-mib",
-            "0",
-            "--compress-large=3",
-        ]));
+        run_ok("clean", root, COMPRESS);
         assert!(stream_owner.exists());
         return;
     }
@@ -305,13 +207,7 @@ fn windows_compression_preserves_streams_hard_links_and_readonly_files() {
     let eligible = root.join("eligible-ordinary");
     seeded(&eligible);
 
-    ok(run(&[
-        "clean",
-        root.to_str().unwrap(),
-        "--large-mib",
-        "0",
-        "--compress-large=3",
-    ]));
+    run_ok("clean", root, COMPRESS);
     assert!(stream_owner.exists());
     assert_eq!(fs::read(stream).unwrap(), b"preserve this alternate stream");
     assert!(hard.exists() && root.join("hard-link-alias").exists());

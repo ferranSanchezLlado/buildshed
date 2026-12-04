@@ -1,4 +1,5 @@
-use std::{fs, path::Path, process::Command};
+use crate::common::{clean, run_ok};
+use std::{fs, path::Path};
 use tempfile::tempdir;
 
 #[test]
@@ -15,25 +16,8 @@ fn cli_scans_and_removes_only_real_pip_cache_entry() {
     )
     .unwrap();
     fs::copy("tests/fixtures/pip-origin.json", entry.join("origin.json")).unwrap();
-    let scan = Command::new(env!("CARGO_BIN_EXE_purgo"))
-        .args(["scan", root.to_str().unwrap()])
-        .output()
-        .unwrap();
-    assert!(
-        scan.status.success(),
-        "{}",
-        String::from_utf8_lossy(&scan.stderr)
-    );
-    assert!(String::from_utf8_lossy(&scan.stdout).contains("pip can redownload"));
-    let clean = Command::new(env!("CARGO_BIN_EXE_purgo"))
-        .args(["clean", root.to_str().unwrap()])
-        .output()
-        .unwrap();
-    assert!(
-        clean.status.success(),
-        "{}",
-        String::from_utf8_lossy(&clean.stderr)
-    );
+    assert!(run_ok("scan", root, &[]).contains("pip can redownload"));
+    clean(root);
     assert!(!entry.exists());
     assert!(root.join("pyproject.toml").exists());
     assert!(Path::new("tests/fixtures/pip-wheel.whl").exists());

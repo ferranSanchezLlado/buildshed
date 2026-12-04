@@ -1,5 +1,6 @@
 //! CLI coverage for the cache layout and install state emitted by pre-commit.
 
+use crate::common::{git, ok, purgo};
 use rusqlite::Connection;
 use std::{
     fs,
@@ -49,23 +50,12 @@ fn installed(parent: &Path, name: &str) -> PathBuf {
 }
 
 fn cleaner(cwd: &Path, scope: &Path) -> Command {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_purgo"));
+    let mut command = purgo("clean", scope, &[]);
     command
         .current_dir(cwd)
-        .arg("clean")
-        .arg(scope)
         .env_remove("PRE_COMMIT_HOME")
         .env_remove("XDG_CACHE_HOME");
     command
-}
-
-fn clean(command: &mut Command) {
-    let output = command.output().unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
 }
 
 #[test]
@@ -101,7 +91,7 @@ fn cleans_installed_environments_without_removing_repositories_or_lookalikes() {
     fs::write(repo.join("user-data"), "keep this\n").unwrap();
     let original_db = fs::read(cache.join("db.db")).unwrap();
 
-    clean(cleaner(&project, &project).env("PRE_COMMIT_HOME", "hook-cache"));
+    ok(cleaner(&project, &project).env("PRE_COMMIT_HOME", "hook-cache"));
 
     for output in [python, node, legacy] {
         assert!(!output.exists(), "did not remove {output:?}");
@@ -123,25 +113,21 @@ fn requires_explicit_store_selection_and_in_scope_project_config() {
     let (_, repo) = store(&project, &xdg.join("pre-commit"));
     let node = installed(&repo, "node_env-24.0.0");
 
-    clean(&mut cleaner(&project, &project));
-    clean(cleaner(&project, &project).env("PRE_COMMIT_HOME", &xdg));
-    clean(
-        cleaner(&project, &project)
-            .env("XDG_CACHE_HOME", &xdg)
-            .env("PRE_COMMIT_HOME", "override"),
-    );
-    clean(cleaner(&project, &xdg).env("XDG_CACHE_HOME", &xdg));
+    ok(&mut cleaner(&project, &project));
+    ok(cleaner(&project, &project).env("PRE_COMMIT_HOME", &xdg));
+    ok(cleaner(&project, &project)
+        .env("XDG_CACHE_HOME", &xdg)
+        .env("PRE_COMMIT_HOME", "override"));
+    ok(cleaner(&project, &xdg).env("XDG_CACHE_HOME", &xdg));
     assert!(node.is_dir());
 
     fs::remove_file(project.join(CONFIG)).unwrap();
-    clean(cleaner(&project, &project).env("XDG_CACHE_HOME", &xdg));
+    ok(cleaner(&project, &project).env("XDG_CACHE_HOME", &xdg));
     assert!(node.is_dir());
     fs::write(project.join(CONFIG), "repos: []\n").unwrap();
-    clean(
-        cleaner(&project, &project)
-            .env("XDG_CACHE_HOME", "xdg")
-            .env("PRE_COMMIT_HOME", ""),
-    );
+    ok(cleaner(&project, &project)
+        .env("XDG_CACHE_HOME", "xdg")
+        .env("PRE_COMMIT_HOME", ""));
     assert!(!node.exists());
 }
 
@@ -152,12 +138,10 @@ fn preserves_default_home_store_even_when_explicit_and_preserves_shared_stores()
     let cache = home.join(".cache/pre-commit");
     let (_, repo) = store(&home, &cache);
     let default_hook = installed(&repo, "py_env-python3.14");
-    clean(
-        cleaner(&home, &home)
-            .env("HOME", &home)
-            .env("USERPROFILE", &home)
-            .env("PRE_COMMIT_HOME", &cache),
-    );
+    ok(cleaner(&home, &home)
+        .env("HOME", &home)
+        .env("USERPROFILE", &home)
+        .env("PRE_COMMIT_HOME", &cache));
     assert!(default_hook.is_dir());
 
     let cache = home.join("shared-hooks");
@@ -170,7 +154,7 @@ fn preserves_default_home_store_even_when_explicit_and_preserves_shared_stores()
     .unwrap();
     drop(db);
     let shared_hook = installed(&repo, "node_env-system");
-    clean(cleaner(&home, &home).env("PRE_COMMIT_HOME", &cache));
+    ok(cleaner(&home, &home).env("PRE_COMMIT_HOME", &cache));
     assert!(shared_hook.is_dir());
 }
 
@@ -180,21 +164,12 @@ fn nested_git_checkout_still_protects_unignored_environments() {
     let project = project(&temp.path().join("project"));
     let cache = project.join("hook-cache");
     let (_, repo) = store(&project, &cache);
-    let output = Command::new("git")
-        .args(["init", "--template="])
-        .current_dir(&repo)
-        .output()
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    git(&repo, &["init", "--template="]);
     let python = installed(&repo, "py_env-python3.14");
     let node = installed(&repo, "node_env-system");
     fs::write(repo.join(".gitignore"), "/node_env-system/\n").unwrap();
 
-    clean(cleaner(&project, &project).env("PRE_COMMIT_HOME", &cache));
+    ok(cleaner(&project, &project).env("PRE_COMMIT_HOME", &cache));
 
     assert!(python.is_dir());
     assert!(!node.exists());

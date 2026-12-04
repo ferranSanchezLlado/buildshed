@@ -1,4 +1,5 @@
-use std::{fs, path::Path, process::Command};
+use crate::common::{clean, run_ok};
+use std::{fs, path::Path};
 
 use base64::{Engine, engine::general_purpose::STANDARD};
 use sha2::{Digest, Sha256};
@@ -33,24 +34,14 @@ fn fixture(root: &Path, address: &str) -> std::path::PathBuf {
     install
 }
 
-fn run(args: &[&str]) -> std::process::Output {
-    Command::new(env!("CARGO_BIN_EXE_purgo"))
-        .args(args)
-        .output()
-        .unwrap()
-}
-
 #[test]
 fn scan_and_clean_remove_only_a_verified_platform_package() {
     let temp = tempdir().unwrap();
     let root = temp.path();
     let install = fixture(root, "registry.terraform.io/hashicorp/null");
-    let scan = run(&["scan", root.to_str().unwrap()]);
-    assert!(scan.status.success());
-    assert!(String::from_utf8_lossy(&scan.stdout).contains("terraform init or tofu init"));
+    assert!(run_ok("scan", root, &[]).contains("terraform init or tofu init"));
 
-    let clean = run(&["clean", root.to_str().unwrap()]);
-    assert!(clean.status.success());
+    clean(root);
     assert!(!install.exists());
     assert_eq!(
         fs::read(root.join(".terraform/state")).unwrap(),
@@ -63,17 +54,14 @@ fn altered_or_unrelated_lock_entry_does_not_authorize_cleanup() {
     let temp = tempdir().unwrap();
     let root = temp.path();
     let install = fixture(root, "registry.terraform.io/hashicorp/random");
-    let scan = run(&["scan", root.to_str().unwrap()]);
-    assert!(scan.status.success());
-    assert!(!String::from_utf8_lossy(&scan.stdout).contains("terraform init or tofu init"));
+    assert!(!run_ok("scan", root, &[]).contains("terraform init or tofu init"));
 
     fs::write(root.join(".terraform.lock.hcl"), format!(
         "provider \"registry.terraform.io/hashicorp/null\" {{\n  version = \"3.2.2\"\n  hashes = [\"{}\"]\n}}\n",
         h1(&install)
     )).unwrap();
     fs::write(install.join("terraform-provider-null_v3.2.2"), "tampered").unwrap();
-    let clean = run(&["clean", root.to_str().unwrap()]);
-    assert!(clean.status.success());
+    clean(root);
     assert!(install.exists());
     assert_eq!(
         fs::read(root.join(".terraform/state")).unwrap(),

@@ -1,14 +1,6 @@
-use std::{fs, path::Path, process::Command};
+use crate::common::clean;
+use std::fs;
 use tempfile::tempdir;
-
-fn clean(path: &Path) -> String {
-    let result = Command::new(env!("CARGO_BIN_EXE_purgo"))
-        .args(["clean", path.to_str().unwrap()])
-        .output()
-        .unwrap();
-    assert!(result.status.success(), "{result:?}");
-    String::from_utf8(result.stdout).unwrap()
-}
 
 #[test]
 fn configured_maven_output_requires_in_scope_manifest_and_preserves_default_target() {

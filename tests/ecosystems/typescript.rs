@@ -1,9 +1,9 @@
-use serde_json::{Value, json};
+use crate::common::{candidates, clean, write};
+use serde_json::json;
 use sha2::{Digest, Sha256};
 use std::{
     fs,
     path::{Path, PathBuf},
-    process::{Command, Output},
 };
 use tempfile::tempdir;
 
@@ -12,49 +12,10 @@ const SOURCES: [(&str, &[u8]); 2] = [
     ("b.ts", b"export const b = 2;\n"),
 ];
 
-fn purgo(root: &Path, command: &str, flags: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_purgo"))
-        .arg(command)
-        .arg(root)
-        .args(flags)
-        .output()
-        .unwrap()
-}
-
-fn candidates(root: &Path) -> Vec<PathBuf> {
-    let output = purgo(root, "scan", &["--json"]);
-    assert!(
-        output.status.success(),
-        "scan failed: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    String::from_utf8(output.stdout)
-        .unwrap()
-        .lines()
-        .map(|line| serde_json::from_str::<Value>(line).unwrap())
-        .filter(|row| row["type"] == "candidate")
-        .map(|row| PathBuf::from(row["path"]["text"].as_str().unwrap()))
-        .collect()
-}
-
-fn clean(root: &Path) {
-    let output = purgo(root, "clean", &[]);
-    assert!(
-        output.status.success(),
-        "clean failed: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-}
-
 fn preserves(root: &Path, path: &str) {
     assert!(!candidates(root).contains(&PathBuf::from(path)), "{path}");
     clean(root);
     assert!(root.join(path).is_file(), "{path}");
-}
-
-fn write(path: &Path, bytes: impl AsRef<[u8]>) {
-    fs::create_dir_all(path.parent().unwrap()).unwrap();
-    fs::write(path, bytes).unwrap();
 }
 
 fn source_hash(source: &[u8]) -> String {

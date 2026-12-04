@@ -1,46 +1,24 @@
 //! CLI coverage for ranked and grouped scan previews and explicitly selected cleanup.
 
-use serde_json::{Value, json};
-use std::{fs, path::Path, process::Command};
+use serde_json::json;
+use std::{fs, path::Path};
 use tempfile::tempdir;
 
-fn run(action: &str, root: &Path, args: &[&str]) -> std::process::Output {
-    Command::new(env!("CARGO_BIN_EXE_purgo"))
-        .arg(action)
-        .arg(root)
-        .args(args)
-        .output()
-        .unwrap()
-}
-
-fn rows(output: &std::process::Output) -> Vec<Value> {
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    String::from_utf8(output.stdout.clone())
-        .unwrap()
-        .lines()
-        .map(|line| serde_json::from_str(line).unwrap())
-        .collect()
-}
+mod common;
+use common::{bin, git, linked, ok, repo, run, run_ok, scan_json, write};
 
 fn cargo_candidate(root: &Path, path: &str, payload_size: usize) {
     let target = root.join(path);
-    fs::create_dir_all(target.join("release")).unwrap();
-    fs::write(target.join(".rustc_info.json"), "{}").unwrap();
-    fs::write(target.join("release/app"), vec![b'x'; payload_size]).unwrap();
+    write(&target.join(".rustc_info.json"), "{}");
+    write(&target.join("release/app"), vec![b'x'; payload_size]);
     fs::write(root.join("Cargo.toml"), "[package]").unwrap();
 }
 
-fn git(root: &Path, args: &[&str]) {
-    let output = Command::new("git")
-        .current_dir(root)
-        .args(args)
-        .output()
-        .unwrap();
-    assert!(output.status.success(), "git {args:?}: {output:?}");
+fn node_candidate(root: &Path, payload_size: usize) {
+    write(&root.join("web/package.json"), "{}");
+    write(&root.join("web/package-lock.json"), "{}");
+    write(&root.join("web/node_modules/pkg"), vec![b'x'; payload_size]);
+    write(&root.join("web/node_modules/.package-lock.json"), "{}");
 }
 
 #[test]
@@ -48,13 +26,9 @@ fn largest_limits_sorted_candidate_rows_and_reports_subset_totals() {
     let temp = tempdir().unwrap();
     let root = temp.path();
     cargo_candidate(root, "target", 40);
-    fs::create_dir_all(root.join("web/node_modules")).unwrap();
-    fs::write(root.join("web/package.json"), "{}").unwrap();
-    fs::write(root.join("web/package-lock.json"), "{}").unwrap();
-    fs::write(root.join("web/node_modules/pkg"), vec![b'x'; 200]).unwrap();
-    fs::write(root.join("web/node_modules/.package-lock.json"), "{}").unwrap();
+    node_candidate(root, 200);
 
-    let all = rows(&run("scan", root, &["--json"]));
+    let all = scan_json(root, &[]);
     let candidates: Vec<_> = all.iter().filter(|r| r["type"] == "candidate").collect();
     assert_eq!(candidates.len(), 2);
     let mut expected = candidates.clone();
@@ -65,7 +39,7 @@ fn largest_limits_sorted_candidate_rows_and_reports_subset_totals() {
             .then_with(|| a["path"]["text"].as_str().cmp(&b["path"]["text"].as_str()))
     });
 
-    let limited = rows(&run("scan", root, &["--json", "--largest", "1"]));
+    let limited = scan_json(root, &["--largest", "1"]);
     let shown: Vec<_> = limited
         .iter()
         .filter(|r| r["type"] == "candidate")
@@ -102,15 +76,11 @@ fn directory_preview_totals_removals_by_first_containing_directory() {
     fs::write(root.join("kept/target/.purgokeep"), "").unwrap();
     fs::write(root.join("review.bin"), vec![b'x'; 800]).unwrap();
 
-    let full = rows(&run("scan", root, &["--json", "--large-mib", "0"]));
+    let full = scan_json(root, &["--large-mib", "0"]);
     assert!(full.iter().any(|row| row["type"] == "protected"));
     assert!(full.iter().any(|row| row["type"] == "review"));
 
-    let grouped = rows(&run(
-        "scan",
-        root,
-        &["--by-directory", "--json", "--large-mib", "0"],
-    ));
+    let grouped = scan_json(root, &["--by-directory", "--large-mib", "0"]);
     let expected: Vec<_> = [
         ("group", 2, 304),
         (".", 2, 42 + ninja_log.len()),
@@ -125,13 +95,7 @@ fn directory_preview_totals_removals_by_first_containing_directory() {
     assert_eq!(&grouped[..grouped.len() - 1], expected);
     assert_eq!(grouped.last(), full.last());
 
-    let bare = Command::new(env!("CARGO_BIN_EXE_purgo"))
-        .current_dir(root)
-        .arg("--by-directory")
-        .output()
-        .unwrap();
-    assert!(bare.status.success(), "{bare:?}");
-    let stdout = String::from_utf8(bare.stdout).unwrap();
+    let stdout = ok(bin().current_dir(root).arg("--by-directory"));
     assert!(stdout.lines().next().unwrap().starts_with("DIRECTORY"));
     assert!(stdout.contains(r#""group"  [2 candidates]"#));
     assert!(stdout.ends_with("6 candidates, 385 logical bytes\n"));
@@ -147,7 +111,7 @@ fn directory_preview_totals_removals_by_first_containing_directory() {
 fn directory_preview_handles_empty_scans_and_conflicting_modes() {
     let temp = tempdir().unwrap();
     let root = temp.path();
-    let empty = rows(&run("scan", root, &["--by-directory", "--json"]));
+    let empty = scan_json(root, &["--by-directory"]);
     assert_eq!(
         empty,
         [json!({"v": 1, "type": "summary", "candidates": 0, "bytes": 0})]
@@ -171,13 +135,9 @@ fn clean_candidate_removes_only_exact_selected_paths_and_deduplicates() {
     let temp = tempdir().unwrap();
     let root = temp.path();
     cargo_candidate(root, "target", 12);
-    fs::create_dir_all(root.join("web/node_modules")).unwrap();
-    fs::write(root.join("web/package.json"), "{}").unwrap();
-    fs::write(root.join("web/package-lock.json"), "{}").unwrap();
-    fs::write(root.join("web/node_modules/pkg"), "package").unwrap();
-    fs::write(root.join("web/node_modules/.package-lock.json"), "{}").unwrap();
+    node_candidate(root, 7);
 
-    let output = run(
+    run_ok(
         "clean",
         root,
         &[
@@ -188,11 +148,6 @@ fn clean_candidate_removes_only_exact_selected_paths_and_deduplicates() {
             "--older-than-days",
             "0",
         ],
-    );
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
     );
     assert!(!root.join("target").exists());
     assert!(root.join("web/node_modules/pkg").exists());
@@ -230,30 +185,11 @@ fn explicitly_selected_external_worktree_is_removed_without_deleting_branch() {
     let root = temp.path().join("archive");
     let main = root.join("main");
     let outside = temp.path().join("outside");
-    fs::create_dir_all(&main).unwrap();
-    git(&main, &["init", "-b", "main"]);
-    git(&main, &["config", "user.email", "test@example.com"]);
-    git(&main, &["config", "user.name", "Test"]);
-    fs::write(main.join("tracked"), "base").unwrap();
-    git(&main, &["add", "tracked"]);
-    git(&main, &["commit", "-m", "initial"]);
-    git(
-        &main,
-        &[
-            "worktree",
-            "add",
-            "-b",
-            "external-topic",
-            outside.to_str().unwrap(),
-        ],
-    );
+    repo(&main);
+    linked(&main, &outside, "external-topic");
 
     let reported = outside.canonicalize().unwrap();
-    let grouped = rows(&run(
-        "scan",
-        &main,
-        &["--by-directory", "--json", "--older-than-days", "0"],
-    ));
+    let grouped = scan_json(&main, &["--by-directory", "--older-than-days", "0"]);
     assert_eq!(grouped.len(), 2);
     assert_eq!(grouped[0]["type"], "directory");
     assert_eq!(grouped[0]["bucket"]["text"].as_str(), reported.to_str());
@@ -261,7 +197,7 @@ fn explicitly_selected_external_worktree_is_removed_without_deleting_branch() {
     assert_eq!(grouped[0]["bytes"], grouped[1]["bytes"]);
     assert!(outside.exists());
 
-    let output = run(
+    run_ok(
         "clean",
         &main,
         &[
@@ -271,18 +207,8 @@ fn explicitly_selected_external_worktree_is_removed_without_deleting_branch() {
             "0",
         ],
     );
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
     assert!(!outside.exists());
-    let branch = Command::new("git")
-        .current_dir(&main)
-        .args(["branch", "--list", "external-topic"])
-        .output()
-        .unwrap();
-    assert!(String::from_utf8_lossy(&branch.stdout).contains("external-topic"));
+    assert!(git(&main, &["branch", "--list", "external-topic"]).contains("external-topic"));
 }
 
 #[test]
@@ -305,7 +231,7 @@ fn largest_ties_use_reported_path_order_and_empty_scan_has_zero_totals() {
         cargo_candidate(&project_root, "target", 10);
     }
 
-    let all = rows(&run("scan", root, &["--json"]));
+    let all = scan_json(root, &[]);
     let candidates: Vec<_> = all.iter().filter(|r| r["type"] == "candidate").collect();
     assert_eq!(candidates.len(), 2);
     assert_eq!(candidates[0]["bytes"], candidates[1]["bytes"]);
@@ -316,12 +242,12 @@ fn largest_ties_use_reported_path_order_and_empty_scan_has_zero_totals() {
         Path::new("b").join("target").to_str()
     );
 
-    let first = rows(&run("scan", root, &["--json", "--largest", "1"]));
+    let first = scan_json(root, &["--largest", "1"]);
     let selected = first.iter().find(|r| r["type"] == "candidate").unwrap();
     assert_eq!(selected["path"]["text"].as_str(), first_path.to_str());
 
     let empty = tempdir().unwrap();
-    let empty_rows = rows(&run("scan", empty.path(), &["--json", "--largest", "1"]));
+    let empty_rows = scan_json(empty.path(), &["--largest", "1"]);
     assert_eq!(empty_rows.len(), 1);
     assert_eq!(empty_rows[0]["type"], "summary");
     assert_eq!(empty_rows[0]["candidates"], 0);

@@ -1,10 +1,13 @@
+#[path = "../common/mod.rs"]
+mod common;
+
+mod bazel_zig;
 mod cache_tags;
 mod catalog_outputs;
 mod ide;
 mod julia;
 mod jvm_outputs;
-mod native_extra;
-mod npm_package_store;
+mod npm_cache;
 mod pre_commit;
 mod python_cache;
 mod python_tools;

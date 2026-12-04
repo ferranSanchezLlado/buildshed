@@ -1,20 +1,10 @@
 //! CACHEDIR.TAG signatures are shared by Python caches and generic review hints.
-use std::{fs, process::Command};
+use crate::common::run_ok;
+use std::{fs, path::Path};
 use tempfile::tempdir;
 
-fn clean(root: &std::path::Path) -> String {
-    let output = Command::new(env!("CARGO_BIN_EXE_purgo"))
-        .arg("clean")
-        .arg("--verbose")
-        .arg(root)
-        .output()
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    String::from_utf8_lossy(&output.stdout).into_owned()
+fn clean(root: &Path) -> String {
+    run_ok("clean", root, &["--verbose"])
 }
 
 #[test]
@@ -32,10 +22,7 @@ fn python_caches_require_valid_tag_and_unknown_tags_are_never_removed() {
     let report = clean(&project);
     assert!(ruff.exists());
     assert!(generic.exists());
-    let tag_path = format!(
-        "{:?}",
-        std::path::Path::new("opaque-cache").join("CACHEDIR.TAG")
-    );
+    let tag_path = format!("{:?}", Path::new("opaque-cache").join("CACHEDIR.TAG"));
     assert!(!report.contains(&tag_path), "{report}");
 
     fs::write(

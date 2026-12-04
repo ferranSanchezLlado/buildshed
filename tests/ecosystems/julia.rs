@@ -1,24 +1,21 @@
 //! CLI-level fixtures for Julia's project-local precompile cache signature.
-use std::{fs, path::Path, process::Command};
+use crate::common::{clean, ok, purgo};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+};
 use tempfile::tempdir;
 
-fn clean(path: &Path) {
-    let result = Command::new(env!("CARGO_BIN_EXE_purgo"))
-        .args(["clean", path.to_str().unwrap()])
-        .output()
-        .unwrap();
-    assert!(
-        result.status.success(),
-        "{}",
-        String::from_utf8_lossy(&result.stderr)
-    );
+fn add_cache(project: &Path) -> PathBuf {
+    add_cache_with_manifest(project, "Manifest-v1.10.toml")
 }
 
-fn add_cache(project: &Path) -> std::path::PathBuf {
+/// A project depending on `Example` with a valid v1.10 precompile cache.
+fn add_cache_with_manifest(project: &Path, manifest: &str) -> PathBuf {
     fs::create_dir_all(project).unwrap();
     fs::write(project.join("Project.toml"), "name = \"Example\"\n").unwrap();
     fs::write(
-        project.join("Manifest-v1.10.toml"),
+        project.join(manifest),
         "[[deps.Example]]\nuuid = \"00000000-0000-0000-0000-000000000001\"\n",
     )
     .unwrap();
@@ -77,16 +74,8 @@ fn control_byte_fake_and_empty_manifest_are_preserved() {
 fn global_depot_and_project_outside_scan_scope_are_preserved() {
     let temp = tempdir().unwrap();
     let home = temp.path().join("home");
-    let global_project = home.join(".julia/compiled/v1.10/Example");
-    fs::create_dir_all(&global_project).unwrap();
-    fs::write(home.join("Project.toml"), "name = \"Example\"\n").unwrap();
-    fs::write(
-        home.join("Manifest-v1.10.toml"),
-        "[[deps.Example]]\nuuid = \"00000000-0000-0000-0000-000000000001\"\n",
-    )
-    .unwrap();
-    fs::write(global_project.join("Or1XO_abcde.ji"), julia_header()).unwrap();
-    clean_with_home(&home, &home);
+    let global_project = add_cache(&home);
+    ok(purgo("clean", &home, &[]).env("HOME", &home));
     assert!(global_project.exists());
 
     let project = temp.path().join("owning-project");
@@ -125,29 +114,7 @@ fn mismatched_package_slug_and_other_version_manifest_are_preserved() {
     assert!(package.exists());
 
     let other = temp.path().join("other");
-    fs::create_dir_all(&other).unwrap();
-    fs::write(other.join("Project.toml"), "name = \"Example\"\n").unwrap();
-    fs::write(
-        other.join("Manifest-v1.11.toml"),
-        "[[deps.Example]]\nuuid = \"00000000-0000-0000-0000-000000000001\"\n",
-    )
-    .unwrap();
-    let other_cache = other.join(".julia/compiled/v1.10/Example");
-    fs::create_dir_all(&other_cache).unwrap();
-    fs::write(other_cache.join("Or1XO_abcde.ji"), julia_header()).unwrap();
+    let other_cache = add_cache_with_manifest(&other, "Manifest-v1.11.toml");
     clean(&other);
     assert!(other_cache.exists());
-}
-
-fn clean_with_home(path: &Path, home: &Path) {
-    let result = Command::new(env!("CARGO_BIN_EXE_purgo"))
-        .args(["clean", path.to_str().unwrap()])
-        .env("HOME", home)
-        .output()
-        .unwrap();
-    assert!(
-        result.status.success(),
-        "{}",
-        String::from_utf8_lossy(&result.stderr)
-    );
 }
