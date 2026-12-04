@@ -9,7 +9,12 @@
 //!              └────────────────┴─────────────────┴──────────────────────┴─▶ Protected
 //! ```
 //!
-//! Directories are read in batches of 512 entries. A batch of 48 or more is
+//! An entry that cannot be read protects the tree as [`Protection::Unreadable`]:
+//! a partially readable tree is never measured as complete.
+//!
+//! Each directory's names are read in full and the directory is closed before
+//! any entry is measured, so open handles do not grow with depth. The names
+//! are then measured in batches of 512. A batch of 48 or more is
 //! shared among up to four scoped threads, each streaming its whole subtree
 //! without splitting again; a smaller batch is measured inline and its
 //! subdirectories may still split. Narrow roots thus reach wide build trees:
@@ -21,11 +26,11 @@
 //! ```
 
 use crate::{
-    fs::{EntryKind, EntryMetadata},
+    fs::{EntryKind, EntryMetadata, unreadable},
     protection::{KEEP_MARKER, Protection, administrative_dir, metadata_name},
     rules,
 };
-use std::{fs, io, path::Path, time::SystemTime};
+use std::{ffi::OsString, fs, io, path::Path, time::SystemTime};
 
 /// Selects how a tree is interpreted during sizing and protection checks.
 #[derive(Clone, Copy, PartialEq)]
@@ -68,13 +73,37 @@ pub(crate) enum Measurement {
 
 use Measurement::{Bytes, Protected};
 
+/// Classify a failed read of `path`: an unreadable entry protects the tree;
+/// any other error names the path.
+fn read_error(path: &Path, error: io::Error) -> io::Result<Measurement> {
+    if unreadable(&error) {
+        return Ok(Protected(Protection::Unreadable));
+    }
+    Err(io::Error::new(error.kind(), format!("{path:?}: {error}")))
+}
+
 /// Measures a directory tree, returning its size or its protection reason.
 pub(crate) fn tree_size(dir: &Path, kind: TreeKind) -> io::Result<Measurement> {
-    let metadata = EntryMetadata::read(dir)?;
+    let metadata = match EntryMetadata::read(dir) {
+        Ok(metadata) => metadata,
+        Err(error) => return read_error(dir, error),
+    };
     if !matches!(metadata.kind, EntryKind::Directory) {
         return Ok(Protected(Protection::NotDirectory));
     }
     directory_size(dir, &metadata, kind, true)
+}
+
+/// The names in `dir`. Reading them in full closes the directory before
+/// recursion; a `DirEntry` would keep it open on Unix.
+fn read_names(dir: &Path) -> io::Result<Option<Vec<OsString>>> {
+    if administrative_dir(dir)? {
+        return Ok(None);
+    }
+    fs::read_dir(dir)?
+        .map(|entry| entry.map(|entry| entry.file_name()))
+        .collect::<io::Result<_>>()
+        .map(Some)
 }
 
 /// Measures a directory's entries, splitting them into parallel batches if allowed.
@@ -84,58 +113,52 @@ fn directory_size(
     kind: TreeKind,
     may_split: bool,
 ) -> io::Result<Measurement> {
-    if administrative_dir(dir)? {
-        return Ok(Protected(Protection::GitAdministrativeDirectory));
-    }
-    let mut entries = fs::read_dir(dir)?;
+    let names = match read_names(dir) {
+        Ok(Some(names)) => names,
+        Ok(None) => return Ok(Protected(Protection::GitAdministrativeDirectory)),
+        Err(error) => return read_error(dir, error),
+    };
     if !may_split {
-        return entry_sizes(entries, metadata, kind, false);
+        return entry_sizes(dir, &names, metadata, kind, false);
     }
     const BATCH: usize = 512;
     const PARALLEL_THRESHOLD: usize = 48;
-    let mut batch = Vec::new();
     let mut total = Size {
         bytes: 0,
         newest: metadata.modified,
     };
-    loop {
-        for entry in entries.by_ref().take(BATCH) {
-            batch.push(entry?);
-        }
+    for batch in names.chunks(BATCH) {
         let result = if batch.len() < PARALLEL_THRESHOLD {
-            entry_sizes(batch.iter().map(Ok), metadata, kind, true)?
+            entry_sizes(dir, batch, metadata, kind, true)?
         } else {
-            parallel_sizes(&batch, metadata, kind)?
+            parallel_sizes(dir, batch, metadata, kind)?
         };
         let Bytes(size) = result else {
             return Ok(result);
         };
         total = total.add(size)?;
-        if batch.len() < BATCH {
-            return Ok(Bytes(total));
-        }
-        batch.clear();
     }
+    Ok(Bytes(total))
 }
 
 /// Measures a batch using a bounded number of scoped worker threads.
 fn parallel_sizes(
-    entries: &[fs::DirEntry],
+    dir: &Path,
+    names: &[OsString],
     parent: &EntryMetadata,
     kind: TreeKind,
 ) -> io::Result<Measurement> {
     let workers = std::thread::available_parallelism().map_or(1, |n| n.get().min(4));
     std::thread::scope(|scope| {
-        let mut chunks = entries.chunks(entries.len().div_ceil(workers));
+        let mut chunks = names.chunks(names.len().div_ceil(workers));
         let first = chunks.next().expect("nonempty parallel batch");
         let handles = chunks
             .map(|chunk| {
-                std::thread::Builder::new().spawn_scoped(scope, move || {
-                    entry_sizes(chunk.iter().map(Ok), parent, kind, false)
-                })
+                std::thread::Builder::new()
+                    .spawn_scoped(scope, move || entry_sizes(dir, chunk, parent, kind, false))
             })
             .collect::<io::Result<Vec<_>>>()?;
-        let first = entry_sizes(first.iter().map(Ok), parent, kind, false)?;
+        let first = entry_sizes(dir, first, parent, kind, false)?;
         let Bytes(mut sum) = first else {
             return Ok(first);
         };
@@ -164,9 +187,10 @@ fn generated_makefile(path: &Path) -> bool {
     })
 }
 
-/// Measures entries and stops at the first protected or invalid entry.
-fn entry_sizes<E: std::borrow::Borrow<fs::DirEntry>>(
-    entries: impl IntoIterator<Item = io::Result<E>>,
+/// Measures the named entries of `dir` and stops at the first protected or invalid entry.
+fn entry_sizes(
+    dir: &Path,
+    names: &[OsString],
     parent: &EntryMetadata,
     kind: TreeKind,
     may_split: bool,
@@ -180,11 +204,8 @@ fn entry_sizes<E: std::borrow::Borrow<fs::DirEntry>>(
         bytes: 0,
         newest: parent.modified,
     };
-    for entry in entries {
-        let entry = entry?;
-        let entry = entry.borrow();
-        let path = entry.path();
-        let name = path.file_name().expect("directory entry has a filename");
+    for name in names {
+        let path = dir.join(name);
         if name == KEEP_MARKER {
             return Ok(Protected(Protection::KeepMarker));
         }
@@ -198,8 +219,10 @@ fn entry_sizes<E: std::borrow::Borrow<fs::DirEntry>>(
         {
             return Ok(Protected(Protection::ProjectManifest));
         }
-        let Some(metadata) = EntryMetadata::read_child(&path, parent, |_| true)? else {
-            return Ok(Protected(Protection::FilesystemBoundary));
+        let metadata = match EntryMetadata::read_child(&path, parent, |_| true) {
+            Ok(Some(metadata)) => metadata,
+            Ok(None) => return Ok(Protected(Protection::FilesystemBoundary)),
+            Err(error) => return read_error(&path, error),
         };
         let entry_size = match metadata.kind {
             EntryKind::File(bytes) => Size {
@@ -310,6 +333,35 @@ mod tests {
                 Protected(Protection::KeepMarker)
             );
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn unreadable_entries_protect_the_tree() {
+        use std::os::unix::fs::PermissionsExt;
+        // Permission checks do not apply to root, as in the Linux test container.
+        if unsafe { libc::geteuid() } == 0 {
+            return;
+        }
+        let temp = tempfile::tempdir().unwrap();
+        let locked = temp.path().join("a/locked");
+        fs::create_dir_all(&locked).unwrap();
+        fs::write(locked.join("file"), [1]).unwrap();
+        // Unlistable, then listable but not searchable.
+        for mode in [0o000, 0o600] {
+            fs::set_permissions(&locked, fs::Permissions::from_mode(mode)).unwrap();
+            let result = tree_size(temp.path(), TreeKind::Contents);
+            fs::set_permissions(&locked, fs::Permissions::from_mode(0o755)).unwrap();
+            assert_eq!(
+                result.unwrap(),
+                Protected(Protection::Unreadable),
+                "{mode:o}"
+            );
+        }
+        assert_eq!(
+            tree_size(&temp.path().join("missing"), TreeKind::Contents).unwrap(),
+            Protected(Protection::Unreadable)
+        );
     }
 
     #[cfg(unix)]

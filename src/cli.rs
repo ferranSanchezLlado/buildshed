@@ -81,7 +81,13 @@ struct Clean {
     /// Skip the confirmation prompt.
     #[arg(short, long)]
     yes: bool,
-    /// Delete only this exact path from the preview (repeatable).
+    /// Delete only this path from the preview (repeatable).
+    ///
+    /// Give the path as the preview prints it: relative to DIR, or absolute
+    /// beneath DIR. A leading `./` and repeated or trailing separators are
+    /// ignored; `..` is rejected, never resolved. Letter case and Unicode
+    /// normalization must match the preview exactly, even on filesystems that
+    /// ignore them.
     #[arg(long, value_name = "PATH", conflicts_with = "compress")]
     candidate: Vec<PathBuf>,
 }

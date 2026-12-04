@@ -10,6 +10,7 @@ use crate::{
     fs::{
         contains_working_directory,
         tree::{Measurement, TreeKind, tree_size},
+        unreadable,
     },
     rules::{self, ToolFilter},
     vcs,
@@ -43,8 +44,15 @@ pub(crate) fn inspect(
     let Some(parent) = path.parent() else {
         return Ok(Decision::Unrecognized);
     };
-    let Some(rule) = rules::recognize(path, root)? else {
-        return Ok(Decision::Unrecognized);
+    let rule = match rules::recognize(path, root) {
+        Ok(Some(rule)) => rule,
+        Ok(None) => return Ok(Decision::Unrecognized),
+        Err(error) => {
+            return match error.downcast_ref::<std::io::Error>() {
+                Some(error) if unreadable(error) => Ok(Decision::Protected(Protection::Unreadable)),
+                _ => Err(format!("{path:?}: {error}").into()),
+            };
+        }
     };
     if !tools.selects(rule.tool) {
         return Ok(Decision::Unselected);

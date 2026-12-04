@@ -98,28 +98,95 @@ impl Plan {
     }
 
     /// Keep only exact preview paths. Every requested path must match, or nothing is kept.
-    pub(super) fn select(mut self, paths: &[PathBuf]) -> Result<Self> {
-        if let Some(path) = paths.iter().find(|path| {
-            path.as_os_str().is_empty()
-                || path.components().any(|part| part == Component::ParentDir)
-        }) {
-            return Err(format!("invalid candidate path: {path:?}").into());
-        }
+    ///
+    /// `given_root` is the root as spelled on the command line, made absolute
+    /// without resolving links; an absolute path may start with it or with the
+    /// canonical root.
+    pub(super) fn select(mut self, paths: &[PathBuf], given_root: Option<&Path>) -> Result<Self> {
+        let roots = [Some(self.scope.root.as_path()), given_root];
+        let spelled = paths
+            .iter()
+            .map(|path| {
+                preview_spelling(path, roots.iter().flatten().copied())
+                    .ok_or_else(|| format!("invalid candidate path: {path:?}"))
+            })
+            .collect::<std::result::Result<Vec<_>, _>>()?;
         // Path equality normalizes some spellings; match native units instead.
-        let mut unmatched: HashSet<_> = paths.iter().map(|path| path.as_os_str()).collect();
+        let mut unmatched: HashSet<_> = spelled.iter().map(|path| path.as_os_str()).collect();
         self.order_candidates();
         self.candidates
             .retain(|item| unmatched.remove(item.path(&self.scope.root).as_os_str()));
-        if let Some(path) = paths
+        if let Some((path, _)) = paths
             .iter()
-            .find(|path| unmatched.contains(path.as_os_str()))
+            .zip(&spelled)
+            .find(|(_, spelled)| unmatched.contains(spelled.as_os_str()))
         {
             return Err(format!(
-                "not a candidate in this preview: {path:?}; use a path exactly as \
-                 `purgo DIR` prints it (relative to DIR); `-v` lists protected paths"
+                "not a candidate in this preview: {path:?}; use a path as \
+                 `purgo DIR` prints it (relative to DIR, or absolute beneath it); \
+                 `-v` lists protected paths"
             )
             .into());
         }
         Ok(self)
+    }
+}
+
+/// Spell a `--candidate` path the way the preview prints it, lexically and
+/// never through the filesystem: strip a scan root from an absolute path, and
+/// drop `.` components and repeated or trailing separators. A path with `..`
+/// is invalid (`None`) rather than resolved. An absolute path outside every
+/// root keeps its absolute spelling, which external worktrees use.
+fn preview_spelling<'a>(path: &Path, roots: impl IntoIterator<Item = &'a Path>) -> Option<PathBuf> {
+    if path.components().any(|part| part == Component::ParentDir) {
+        return None;
+    }
+    let normalized: PathBuf = path
+        .components()
+        .filter(|part| *part != Component::CurDir)
+        .collect();
+    if !path.is_absolute() {
+        return (!normalized.as_os_str().is_empty()).then_some(normalized);
+    }
+    match roots
+        .into_iter()
+        .find_map(|root| normalized.strip_prefix(root).ok())
+    {
+        Some(relative) if relative.as_os_str().is_empty() => None,
+        Some(relative) => Some(relative.to_owned()),
+        None => Some(normalized),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::preview_spelling;
+    use std::path::{MAIN_SEPARATOR_STR as SEP, Path, PathBuf};
+
+    #[test]
+    fn candidate_spellings_normalize_lexically_to_the_preview_form() {
+        let root = std::env::temp_dir().join("root");
+        let expected = Path::new("api").join("target");
+        let spell = |path: &str| preview_spelling(Path::new(path), [root.as_path()]);
+        for path in [
+            "api/target".to_owned(),
+            "./api/target".to_owned(),
+            "api/target/".to_owned(),
+            format!("api{SEP}{SEP}target{SEP}"),
+            format!(".{SEP}api{SEP}.{SEP}target"),
+            root.join("api").join("target").display().to_string(),
+            format!("{}{SEP}{SEP}api{SEP}target{SEP}", root.display()),
+        ] {
+            assert_eq!(spell(&path), Some(expected.clone()), "{path}");
+        }
+        for path in ["", ".", "./", "api/../target", "../root/api/target"] {
+            assert_eq!(spell(path), None, "{path}");
+        }
+        assert_eq!(spell(&root.display().to_string()), None);
+        // Outside the root, an absolute path stays absolute for external worktrees.
+        let outside = std::env::temp_dir().join("elsewhere").join("wt");
+        assert_eq!(spell(&outside.display().to_string()), Some(outside.clone()));
+        // Case is exact on purpose.
+        assert_eq!(spell("API/target"), Some(PathBuf::from("API/target")));
     }
 }
