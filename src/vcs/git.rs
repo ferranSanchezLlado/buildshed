@@ -1,11 +1,11 @@
 //! Git subprocess policy and low-level query helpers.
 use std::{
-    ffi::OsStr,
+    ffi::{OsStr, OsString},
     fs, io,
     io::Read,
     path::{Path, PathBuf},
     process::{Child, Command, ExitStatus, Output, Stdio},
-    sync::{Mutex, PoisonError},
+    sync::{Mutex, OnceLock, PoisonError},
 };
 
 /// Run Git in `root` with repository hooks and inherited Git overrides disabled.
@@ -69,7 +69,7 @@ pub(crate) fn git_outputs(root: &Path, args: &[&str], expected: &[u8]) -> crate:
 
 /// Build a Git command with safe, deterministic environment defaults.
 pub(super) fn git_command(root: &Path, args: &[&str]) -> Command {
-    let mut cmd = Command::new("git");
+    let mut cmd = bare_command(git_program());
     cmd.current_dir(root)
         .args([
             "--no-optional-locks",
@@ -79,6 +79,12 @@ pub(super) fn git_command(root: &Path, args: &[&str]) -> Command {
             DISABLED_HOOKS_CONFIG,
         ])
         .args(args);
+    cmd
+}
+
+/// Build a command for `program` without inherited Git overrides.
+fn bare_command(program: &OsStr) -> Command {
+    let mut cmd = Command::new(program);
     for (key, _) in std::env::vars_os() {
         if key
             .as_encoded_bytes()
@@ -89,6 +95,40 @@ pub(super) fn git_command(root: &Path, args: &[&str]) -> Command {
         }
     }
     cmd
+}
+
+/// The Git executable for every query, resolved once per process.
+fn git_program() -> &'static OsStr {
+    static PROGRAM: OnceLock<OsString> = OnceLock::new();
+    PROGRAM.get_or_init(|| resolve_git().unwrap_or_else(|| "git".into()))
+}
+
+/// On macOS `/usr/bin/git` is an `xcrun` shim that starts another process on
+/// every call. Git reports the directory of its real executable as its exec
+/// path; running that binary directly roughly halves the cost of each query.
+#[cfg(target_os = "macos")]
+fn resolve_git() -> Option<OsString> {
+    let output = spawn(
+        bare_command(OsStr::new("git"))
+            .arg("--exec-path")
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null()),
+    )
+    .ok()?
+    .wait_with_output()
+    .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let program = git_path(output.stdout.strip_suffix(b"\n")?)?.join("git");
+    (program.is_absolute() && fs::metadata(&program).ok()?.is_file())
+        .then(|| program.into_os_string())
+}
+
+#[cfg(not(target_os = "macos"))]
+fn resolve_git() -> Option<OsString> {
+    None
 }
 
 #[cfg(unix)]
