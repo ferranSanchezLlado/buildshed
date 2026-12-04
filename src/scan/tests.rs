@@ -8,7 +8,6 @@ use crate::{
         projects::ScanScope,
         walker::{self, Finding},
     },
-    worktrees,
 };
 use std::{
     fs,
@@ -48,7 +47,7 @@ fn findings(
     let scope = ScanScope {
         root: root.clone(),
         linked_root: None,
-        cutoff: worktrees::cutoff(age(older_than_days)),
+        cutoff: crate::protection::Cutoff::new(age(older_than_days)),
     };
     let only: Vec<String> = only.iter().map(|tool| tool.to_string()).collect();
     let tools = ToolFilter::new(&only).unwrap();
@@ -261,7 +260,16 @@ fn worktree_activity_is_revalidated_after_planning() {
             checkout.to_str().unwrap(),
         ],
     );
-    let plan = preview(&owner, 50, 0, None).unwrap();
+    // A tiny non-zero age keeps the check active; zero would disable it.
+    let options = scan::Options {
+        large: 50 << 20,
+        older_than: std::time::Duration::from_nanos(1),
+        verbose: false,
+        only: Vec::new(),
+        compress_level: None,
+        json: false,
+    };
+    let plan = scan::scan(&owner, &options, scan::View::Full).unwrap();
     assert!(matches!(
         plan.candidates.as_slice(),
         [Candidate::Worktree(_)]

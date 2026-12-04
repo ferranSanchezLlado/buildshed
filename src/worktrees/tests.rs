@@ -40,7 +40,7 @@ fn remove(root: &Path, checkout: &Path, expected: &Candidate) -> Result<()> {
         &root.canonicalize()?,
         &expected.owner,
         &registration,
-        cutoff(std::time::Duration::ZERO),
+        crate::protection::Cutoff::new(std::time::Duration::ZERO),
     )?;
     if !matches!(current, Inspection::Eligible(ref measured) if &measured.candidate == expected) {
         return Err(
@@ -120,7 +120,7 @@ fn retains_checkout_with_newline_in_path() {
             &root,
             &owner,
             &registration,
-            cutoff(std::time::Duration::ZERO)
+            crate::protection::Cutoff::new(std::time::Duration::ZERO)
         )
         .unwrap(),
         Inspection::Retained

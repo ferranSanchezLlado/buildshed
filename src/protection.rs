@@ -2,14 +2,44 @@
 //! and the policy checks that find them.
 
 use crate::{Result, fs::present, vcs::OTHER_VCS};
-use std::{ffi::OsStr, fmt, io, path::Path, time::SystemTime};
+use std::{
+    ffi::OsStr,
+    fmt, io,
+    path::Path,
+    time::{Duration, SystemTime},
+};
 
 /// Marker name that protects a directory and its descendants from cleanup.
 pub(crate) const KEEP_MARKER: &str = ".purgokeep";
 
-/// An output whose newest modification is at or after `cutoff` (now − `--older-than`) stays.
-pub(crate) fn staleness(newest: SystemTime, cutoff: SystemTime) -> Option<Protection> {
-    (newest >= cutoff).then_some(Protection::RecentlyModified)
+/// The `--older-than` boundary: anything modified at or after it is recent.
+///
+/// A zero age disables the check entirely, so even files with future
+/// timestamps (clock skew, extracted archives) can be cleaned.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Cutoff(Option<SystemTime>);
+
+impl Cutoff {
+    /// The boundary `age` before now.
+    pub(crate) fn new(age: Duration) -> Self {
+        Self((!age.is_zero()).then(|| {
+            SystemTime::now()
+                .checked_sub(age)
+                .unwrap_or(SystemTime::UNIX_EPOCH)
+        }))
+    }
+
+    /// Whether `modified` falls inside the protected window.
+    pub(crate) fn is_recent(self, modified: SystemTime) -> bool {
+        self.0.is_some_and(|cutoff| modified >= cutoff)
+    }
+}
+
+/// An output whose newest modification is recent stays.
+pub(crate) fn staleness(newest: SystemTime, cutoff: Cutoff) -> Option<Protection> {
+    cutoff
+        .is_recent(newest)
+        .then_some(Protection::RecentlyModified)
 }
 
 /// Reports whether `path` or any ancestor contains the keep marker.
@@ -89,5 +119,18 @@ impl fmt::Display for Protection {
             Self::SpecialEntry => "contains a special filesystem entry",
             Self::RecentlyModified => "modified within --older-than",
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn zero_age_disables_the_cutoff_even_for_future_times() {
+        let future = SystemTime::now() + Duration::from_secs(3600);
+        assert!(!Cutoff::new(Duration::ZERO).is_recent(future));
+        assert!(Cutoff::new(Duration::from_secs(60)).is_recent(future));
+        assert!(!Cutoff::new(Duration::from_secs(60)).is_recent(SystemTime::UNIX_EPOCH));
     }
 }

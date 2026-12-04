@@ -85,7 +85,7 @@ pub(crate) fn scan(root: &Path, options: &Options, view: View<'_>) -> Result<Pla
             None
         },
         root,
-        cutoff: worktrees::cutoff(options.older_than),
+        cutoff: protection::Cutoff::new(options.older_than),
     };
 
     let review = full.then_some(ReviewOptions {

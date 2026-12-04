@@ -9,14 +9,14 @@ mod tests;
 use crate::{
     Result,
     fs::{Identity, check_root_boundary, contains_working_directory, is_canonical},
-    protection::{Protection, check_scan_root, kept_by_ancestor},
+    protection::{Cutoff, Protection, check_scan_root, kept_by_ancestor},
     tree::{self, Measurement, TreeKind},
     vcs::{git, git_marker, opaque_checkout},
 };
 use std::{
     fs,
     path::{Path, PathBuf},
-    time::{Duration, SystemTime},
+    time::SystemTime,
 };
 
 #[derive(Debug, PartialEq)]
@@ -58,18 +58,12 @@ pub(crate) enum Inspection {
 
 pub(crate) use registration::{Registration, checkouts, linked_root};
 
-pub(crate) fn cutoff(age: Duration) -> SystemTime {
-    SystemTime::now()
-        .checked_sub(age)
-        .unwrap_or(SystemTime::UNIX_EPOCH)
-}
-
 /// Inspect only a checkout listed by an owning main repository in the scan scope.
 pub(crate) fn inspect_registered(
     root: &Path,
     owner: &Path,
     registration: &Registration,
-    cutoff: SystemTime,
+    cutoff: Cutoff,
 ) -> Result<Inspection> {
     use Inspection::{Eligible, Protected, Retained};
     let path = registration.path.as_path();
@@ -88,7 +82,7 @@ pub(crate) fn inspect_registered(
     if kept_by_ancestor(path)? || kept_by_ancestor(owner)? {
         return Ok(Protected(Protection::KeepMarker));
     }
-    if fs::metadata(path)?.modified()? > cutoff {
+    if cutoff.is_recent(fs::metadata(path)?.modified()?) {
         return Ok(Retained);
     }
     for ancestor in path.ancestors().skip(1) {
@@ -112,7 +106,7 @@ pub(crate) fn inspect_registered(
             return Ok(Protected(Protection::FilesystemBoundary));
         }
     }
-    if activity_time(&candidate)? > cutoff {
+    if cutoff.is_recent(activity_time(&candidate)?) {
         return Ok(Retained);
     }
     let parent = path.parent().ok_or("missing checkout parent")?;
@@ -149,13 +143,13 @@ impl Measured {
     }
 
     /// Revalidate both eligibility and the age cutoff just before invoking Git.
-    pub(crate) fn remove(&self, root: &Path, cutoff: SystemTime) -> Result<()> {
+    pub(crate) fn remove(&self, root: &Path, cutoff: Cutoff) -> Result<()> {
         let current = match fresh_registration(self.owner(), self.path())? {
             Some(registration) => inspect_registered(root, self.owner(), &registration, cutoff)?,
             None => Inspection::Retained,
         };
         if !matches!(current, Inspection::Eligible(ref candidate) if candidate == self)
-            || activity_time(&self.candidate)? > cutoff
+            || cutoff.is_recent(activity_time(&self.candidate)?)
         {
             return Err(format!(
                 "Git worktree changed or is no longer safe to remove: {:?}",

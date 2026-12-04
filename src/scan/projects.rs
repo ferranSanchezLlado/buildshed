@@ -3,14 +3,11 @@
 use crate::{
     Result,
     fs::{self, EntryKind, EntryMetadata, RelativePath},
-    protection::{self, Protection},
+    protection::{self, Cutoff, Protection},
     removal, vcs,
     worktrees::{self, LinkedRoot},
 };
-use std::{
-    path::{Path, PathBuf},
-    time::SystemTime,
-};
+use std::path::{Path, PathBuf};
 
 pub(super) fn inside_opaque_checkout(path: Option<&Path>) -> Result<bool> {
     for ancestor in path.into_iter().flat_map(Path::ancestors) {
@@ -26,7 +23,7 @@ pub(super) struct ScanScope {
     pub(super) linked_root: Option<LinkedRoot>,
     /// Now minus `--older-than`, computed once: outputs and worktrees modified
     /// since then stay, during discovery and revalidation alike.
-    pub(super) cutoff: SystemTime,
+    pub(super) cutoff: Cutoff,
 }
 
 #[derive(Clone, Copy)]

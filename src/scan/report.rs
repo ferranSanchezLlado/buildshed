@@ -346,7 +346,6 @@ mod tests {
         rules::file::Hint,
         scan::{plan::FileCandidate, projects::ScanScope},
     };
-    use std::time::SystemTime;
 
     fn plan(root: &Path, files: impl IntoIterator<Item = (PathBuf, u64)>) -> Plan {
         let metadata = root.metadata().unwrap();
@@ -354,7 +353,7 @@ mod tests {
             scope: ScanScope {
                 root: root.to_owned(),
                 linked_root: None,
-                cutoff: SystemTime::UNIX_EPOCH,
+                cutoff: crate::protection::Cutoff::new(std::time::Duration::ZERO),
             },
             candidates: files
                 .into_iter()

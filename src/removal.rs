@@ -1,6 +1,7 @@
 //! Decide whether a recognized directory is eligible and recheck it before removal.
 //! Unverifiable repository state protects candidates during discovery.
 
+use crate::protection::Cutoff;
 use crate::protection::{self, Protection};
 use crate::{
     Result,
@@ -9,7 +10,7 @@ use crate::{
     tree::{Measurement, TreeKind, tree_size},
     vcs,
 };
-use std::{fs, path::Path, time::SystemTime};
+use std::{fs, path::Path};
 
 pub(crate) enum Decision {
     /// The directory does not match a removable artifact.
@@ -29,7 +30,7 @@ pub(crate) struct Removal {
     pub bytes: u64,
     rule: rules::Recognized,
     /// Revalidation refuses a tree modified at or after this time.
-    cutoff: SystemTime,
+    cutoff: Cutoff,
 }
 
 /// Classify a directory and, when recognized and selected by `tools`, check
@@ -42,7 +43,7 @@ pub(crate) fn inspect(
     path: &Path,
     verified: &mut vcs::VerifiedWorktrees,
     tools: &ToolFilter,
-    cutoff: SystemTime,
+    cutoff: Cutoff,
 ) -> Result<Decision> {
     let Some(parent) = path.parent() else {
         return Ok(Decision::Unrecognized);
