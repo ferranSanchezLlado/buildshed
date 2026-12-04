@@ -9,8 +9,8 @@ use crate::{
     Result, compression,
     protection::Protection,
     tree::{self, Identity},
-    vcs::VerifiedWorktrees,
-    worktrees::{self, Measured},
+    vcs::{self, VerifiedWorktrees},
+    worktrees::Measured,
 };
 
 impl Plan {
@@ -94,7 +94,7 @@ impl Plan {
         let scope = &self.scope;
         scope.revalidate()?;
         let path = scope.validate_route(&item.path, RouteTarget::Directory)?;
-        if worktrees::opaque_checkout(&path)? {
+        if vcs::opaque_checkout(&path)? {
             return Err(format!("candidate is a Git checkout: {path:?}").into());
         }
         if tree::kept_by_ancestor(&path)? {

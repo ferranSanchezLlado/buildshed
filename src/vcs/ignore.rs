@@ -1,7 +1,7 @@
 //! Persistent, bounded Git ignore checks for paths within a worktree.
 use super::git_command;
 use std::{
-    io::{BufRead, BufReader, Read, Write},
+    io::{self, BufRead, BufReader, Read, Write},
     path::Path,
     process::{Child, Command, Stdio},
     sync::mpsc::{self, Receiver, Sender},
@@ -22,7 +22,7 @@ pub(super) struct IgnoreProcess {
 
 impl IgnoreProcess {
     /// Start Git's NUL-delimited verbose ignore-query protocol for `root`.
-    pub(super) fn start(root: &Path) -> Option<Self> {
+    pub(super) fn start(root: &Path) -> io::Result<Self> {
         let mut command = git_command(
             root,
             &[
@@ -38,13 +38,12 @@ impl IgnoreProcess {
     }
 
     /// Start a query process and its response-reading worker.
-    pub(super) fn spawn(mut command: Command) -> Option<Self> {
+    pub(super) fn spawn(mut command: Command) -> io::Result<Self> {
         let mut child = command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
-            .spawn()
-            .ok()?;
+            .spawn()?;
         let mut input = child.stdin.take().expect("piped stdin");
         let mut output = BufReader::new(child.stdout.take().expect("piped stdout"));
         let (requests, incoming) = mpsc::channel::<Vec<u8>>();
@@ -63,11 +62,11 @@ impl IgnoreProcess {
                 }
             }
         });
-        if worker.is_err() {
+        if let Err(error) = worker {
             stop(&mut child);
-            return None;
+            return Err(error);
         }
-        Some(Self {
+        Ok(Self {
             child,
             requests,
             replies,

@@ -12,6 +12,44 @@ fn run(dir: &Path, args: &[&str], path: Option<&OsStr>) {
     );
 }
 
+/// Inspect `checkout` and return it only when its registration and contents are safe.
+fn inspect(root: &Path, checkout: &Path) -> Result<Option<Candidate>> {
+    let root = root.canonicalize()?;
+    let checkout = checkout.canonicalize()?;
+    let Some(LinkedRoot { owner, .. }) = linked_root(&checkout)? else {
+        return Ok(None);
+    };
+    if !owner.starts_with(&root) || checkout == root {
+        return Ok(None);
+    }
+    let Some(registration) = fresh_registration(&owner, &checkout)? else {
+        return Ok(None);
+    };
+    let Some(candidate) = registration::inspect(&owner, &registration)? else {
+        return Ok(None);
+    };
+    Ok(safety::is_safe(&candidate)?.then_some(candidate))
+}
+
+/// Revalidate `expected` and ask Git to remove the checkout without force.
+fn remove(root: &Path, checkout: &Path, expected: &Candidate) -> Result<()> {
+    let Some(registration) = fresh_registration(&expected.owner, &checkout.canonicalize()?)? else {
+        return Err(format!("Git worktree is no longer registered: {checkout:?}").into());
+    };
+    let current = inspect_registered(
+        &root.canonicalize()?,
+        &expected.owner,
+        &registration,
+        cutoff(0),
+    )?;
+    if !matches!(current, Inspection::Eligible(ref measured) if &measured.candidate == expected) {
+        return Err(
+            format!("Git worktree changed or is no longer safe to remove: {checkout:?}").into(),
+        );
+    }
+    git_remove(expected)
+}
+
 fn commit(dir: &Path, message: &str) {
     run(
         dir,
@@ -54,11 +92,9 @@ fn removes_clean_worktree_and_keeps_branch() {
     #[cfg(target_os = "linux")]
     let name = {
         use std::os::unix::ffi::OsStrExt;
-        OsStr::from_bytes(b"checkout \xff\nname")
+        OsStr::from_bytes(b"checkout \xff name")
     };
-    #[cfg(all(unix, not(target_os = "linux")))]
-    let name = OsStr::new("checkout with\nnewline");
-    #[cfg(not(unix))]
+    #[cfg(not(target_os = "linux"))]
     let name = OsStr::new("checkout with spaces");
     let (root, owner, checkout) = setup(name);
     let candidate = inspect(root.path(), &checkout).unwrap().unwrap();
@@ -66,6 +102,25 @@ fn removes_clean_worktree_and_keeps_branch() {
     remove(root.path(), &checkout, &candidate).unwrap();
     assert!(!checkout.exists());
     run(&owner, &["show-ref", "--verify", "refs/heads/topic"], None);
+}
+
+#[cfg(unix)]
+#[test]
+fn retains_checkout_with_newline_in_path() {
+    let (root, owner, checkout) = setup(OsStr::new("checkout with\nnewline"));
+    let (owner, checkout) = (
+        owner.canonicalize().unwrap(),
+        checkout.canonicalize().unwrap(),
+    );
+    // Git lists the checkout, but rev-parse cannot report its paths unambiguously.
+    let registration = fresh_registration(&owner, &checkout).unwrap().unwrap();
+    let root = root.path().canonicalize().unwrap();
+    assert!(matches!(
+        inspect_registered(&root, &owner, &registration, cutoff(0)).unwrap(),
+        Inspection::Retained
+    ));
+    assert!(inspect(&root, &checkout).unwrap().is_none());
+    assert!(checkout.exists());
 }
 
 #[test]

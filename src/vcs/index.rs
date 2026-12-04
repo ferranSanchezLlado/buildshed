@@ -1,12 +1,10 @@
 //! Memory-bounded lookup of paths listed in a Git index.
-use super::{git_command, git_has_output};
+use super::git_read;
 use crate::Result;
 use std::{
     ffi::{OsStr, OsString},
-    io::Read,
     ops::Range,
     path::Path,
-    process::Stdio,
 };
 
 pub(super) const INDEX_LIMIT: usize = 4 * 1024 * 1024;
@@ -23,24 +21,11 @@ impl TrackedPaths {
         if limit == 0 {
             return None;
         }
-        let mut child = git_command(root, &["ls-files", "--cached", "--deduplicate", "-z"])
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()
-            .ok()?;
-        let mut names = Vec::new();
-        let read = child
-            .stdout
-            .take()
-            .expect("piped stdout")
-            .take(limit as u64 + 1)
-            .read_to_end(&mut names);
-        let complete = read.is_ok() && names.len() <= limit;
-        if !complete {
-            let _ = child.kill();
-        }
-        if !child.wait().ok()?.success() || !complete {
+        let args = ["ls-files", "--cached", "--deduplicate", "-z"];
+        let (status, Some(mut names)) = git_read(root, &args, None, limit).ok()? else {
+            return None;
+        };
+        if !status.success() {
             return None;
         }
 
@@ -100,9 +85,10 @@ impl TrackedPaths {
 pub(super) fn git_tracked(root: &Path, relative: &OsStr) -> Result<bool> {
     let mut pathspec = OsString::from(":(top,literal,icase)");
     pathspec.push(relative);
-    let (status, tracked) = git_has_output(root, &["ls-files", "-z", "--"], Some(&pathspec))?;
-    if !status.success() {
-        return Err(format!("git ls-files failed at {root:?}").into());
+    // Any listed path means tracked; Git is stopped at its first byte.
+    match git_read(root, &["ls-files", "-z", "--"], Some(&pathspec), 0)? {
+        (_, None) => Ok(true),
+        (status, Some(_)) if status.success() => Ok(false),
+        _ => Err(format!("git ls-files failed at {root:?}").into()),
     }
-    Ok(tracked)
 }

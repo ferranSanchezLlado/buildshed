@@ -10,10 +10,10 @@ use crate::{
     Result,
     protection::Protection,
     tree::{self, Measurement, TreeKind, contains_working_directory},
-    vcs::git,
+    vcs::{git, git_marker, opaque_checkout},
 };
 use std::{
-    fs, io,
+    fs,
     path::{Path, PathBuf},
     time::{Duration, SystemTime},
 };
@@ -53,20 +53,6 @@ pub(crate) enum Inspection {
     Eligible(Measured),
     Protected(Protection),
     Retained,
-}
-
-/// A non-directory `.git` marker may be a linked worktree, submodule, or
-/// malformed repository. None is a safe place for independent cleanup.
-pub(crate) fn opaque_checkout(path: &Path) -> io::Result<bool> {
-    Ok(git_marker(path)?.is_some_and(|marker| !marker.is_dir()))
-}
-
-fn git_marker(path: &Path) -> io::Result<Option<fs::FileType>> {
-    match path.join(".git").symlink_metadata() {
-        Ok(metadata) => Ok(Some(metadata.file_type())),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
-        Err(error) => Err(error),
-    }
 }
 
 pub(crate) use registration::{Registration, checkouts, linked_root};
@@ -190,46 +176,6 @@ fn fresh_registration(owner: &Path, path: &Path) -> Result<Option<Registration>>
     }))
 }
 
-/// Inspect `checkout` and return it only when its registration and contents are safe.
-#[cfg(test)]
-pub(crate) fn inspect(root: &Path, checkout: &Path) -> Result<Option<Candidate>> {
-    let root = root.canonicalize()?;
-    let checkout = checkout.canonicalize()?;
-    let Some(LinkedRoot { owner, .. }) = linked_root(&checkout)? else {
-        return Ok(None);
-    };
-    if !owner.starts_with(&root) || checkout == root {
-        return Ok(None);
-    }
-    let Some(registration) = fresh_registration(&owner, &checkout)? else {
-        return Ok(None);
-    };
-    let Some(candidate) = registration::inspect(&owner, &registration)? else {
-        return Ok(None);
-    };
-    Ok(safety::is_safe(&candidate)?.then_some(candidate))
-}
-
-/// Revalidate `expected` and ask Git to remove the checkout without force.
-#[cfg(test)]
-pub(crate) fn remove(root: &Path, checkout: &Path, expected: &Candidate) -> Result<()> {
-    let Some(registration) = fresh_registration(&expected.owner, &checkout.canonicalize()?)? else {
-        return Err(format!("Git worktree is no longer registered: {checkout:?}").into());
-    };
-    let current = inspect_registered(
-        &root.canonicalize()?,
-        &expected.owner,
-        &registration,
-        cutoff(0),
-    )?;
-    if !matches!(current, Inspection::Eligible(ref measured) if &measured.candidate == expected) {
-        return Err(
-            format!("Git worktree changed or is no longer safe to remove: {checkout:?}").into(),
-        );
-    }
-    git_remove(expected)
-}
-
 fn git_remove(expected: &Candidate) -> Result<()> {
     let output = git(
         &expected.owner,
@@ -269,14 +215,4 @@ fn activity_time(candidate: &Candidate) -> std::io::Result<SystemTime> {
         }
     }
     Ok(newest)
-}
-
-/// Check that a Git command succeeds and emits exactly the expected bytes.
-fn git_outputs(checkout: &Path, args: &[&str], expected: &[u8]) -> Result<bool> {
-    if expected.is_empty() {
-        let (status, has_output) = crate::vcs::git_has_output(checkout, args, None)?;
-        return Ok(status.success() && !has_output);
-    }
-    let output = git(checkout, args, None)?;
-    Ok(output.status.success() && output.stdout == expected)
 }
