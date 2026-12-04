@@ -1,6 +1,6 @@
-//! Recognizes Node.js dependency installs and selected bundler caches.
+//! Node.js dependency installs and selected bundler caches.
 use super::{Context, Match, any, directory, file, layout};
-use std::path::Path;
+use std::{fs, io, path::Path};
 
 // These packages use the conventional `find-cache-dir` location
 // `node_modules/.cache/<cache-name>`. Keep this an explicit allowlist: the
@@ -15,7 +15,7 @@ const TOOL_CACHES: &[(&str, &[&str])] = &[
 ];
 
 /// Matches Node dependency installs and Parcel/Next.js generated caches.
-pub(super) fn recognize(ctx: &Context<'_>) -> crate::Result<Option<super::Match>> {
+pub(super) fn recognize(ctx: &Context<'_>) -> crate::Result<Option<Match>> {
     let (parent, output) = (ctx.parent, ctx.output);
     match ctx.name {
         ".parcel-cache"
@@ -64,41 +64,43 @@ pub(super) fn recognize(ctx: &Context<'_>) -> crate::Result<Option<super::Match>
             return Ok(Some(Match::cache(hint)));
         }
     }
-    if file(parent, "bun.lock") && directory(output, ".bun/node_modules") {
-        // Bun's isolated linker stores registry packages under .bun/name@version/node_modules/name.
-        // A lockfile alone says nothing about who built this particular install.
-        for entry in std::fs::read_dir(output.join(".bun"))? {
-            let entry = entry?;
-            let basename = entry.file_name();
-            if entry.file_type()?.is_dir()
-                && let Some((package, version)) = basename.to_str().and_then(|s| s.rsplit_once('@'))
-                && !version.is_empty()
-                && !package.is_empty()
-                && package != "."
-                && package != ".."
-                && package
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b))
-                && file(
-                    &entry.path(),
-                    &format!("node_modules/{package}/package.json"),
-                )
-            {
-                return Ok(Some(Match::cache("bun install --frozen-lockfile")));
-            }
+    let bun = file(parent, "bun.lock") && directory(output, ".bun/node_modules");
+    Ok((bun && bun_install(output)?).then(|| Match::cache("bun install --frozen-lockfile")))
+}
+
+/// Requires one registry package laid out as `.bun/NAME@VERSION/node_modules/NAME`.
+///
+/// Bun's isolated linker stores packages there; a lockfile alone says nothing
+/// about who built this particular install.
+fn bun_install(output: &Path) -> io::Result<bool> {
+    for entry in fs::read_dir(output.join(".bun"))? {
+        let entry = entry?;
+        let basename = entry.file_name();
+        if entry.file_type()?.is_dir()
+            && let Some((package, version)) = basename.to_str().and_then(|s| s.rsplit_once('@'))
+            && !version.is_empty()
+            && !package.is_empty()
+            && package != "."
+            && package != ".."
+            && package
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b))
+            && file(
+                &entry.path(),
+                &format!("node_modules/{package}/package.json"),
+            )
+        {
+            return Ok(true);
         }
     }
-    Ok(None)
+    Ok(false)
 }
 
-/// Scoped project-local cache recognition. The candidate must be directly
-/// inside the cache directory, and ownership is the manifest immediately
-/// above that candidate's `node_modules`.
-pub(super) fn tool_cache(ctx: &Context<'_>) -> crate::Result<Option<Match>> {
-    Ok(find_tool_cache(ctx))
-}
-
-fn find_tool_cache(ctx: &Context<'_>) -> Option<Match> {
+/// Matches an allowlisted tool cache or Vite's dependency cache.
+///
+/// The candidate must sit directly inside the cache directory, and the manifest
+/// immediately above that `node_modules` must declare the tool.
+pub(super) fn tool_cache(ctx: &Context<'_>) -> Option<Match> {
     let (parent, output, scope) = (ctx.parent, ctx.output, ctx.scope);
     let name = output.file_name()?.to_str()?;
     if let Some(project) =
@@ -121,8 +123,7 @@ fn find_tool_cache(ctx: &Context<'_>) -> Option<Match> {
     .then(|| Match::cache("rerun the Vite dependency optimizer"))
 }
 
-/// Match only conventional cache locations, backed by an exact direct
-/// dependency declaration in the nearest package manifest.
+/// Checks for a direct dependency on `package` in the project's manifest.
 fn package_has_dependency(project: &Path, package: &str) -> bool {
     let path = project.join("package.json");
     let Some(bytes) = crate::fs::read_regular(&path, 1024 * 1024) else {

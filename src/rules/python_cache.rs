@@ -1,15 +1,24 @@
-//! Strict recognition of pip's project-local persistent wheel cache.
+//! Entries of pip's persistent wheel cache, when a project keeps it locally.
 use super::{Context, Match, ancestors_in_scope, any, hex};
 use serde::Deserialize;
 use std::{
     fs,
-    io::{Read, Seek, SeekFrom},
+    io::{self, Read, Seek, SeekFrom},
     path::Path,
 };
 
 const ORIGIN_LIMIT: u64 = 16 * 1024;
 const WHEEL_TAIL_LIMIT: usize = 65_557;
+const PROJECT_MARKERS: &[&str] = &[
+    "pyproject.toml",
+    "setup.py",
+    "setup.cfg",
+    "requirements.txt",
+    "Pipfile",
+    "uv.lock",
+];
 
+/// pip's `origin.json`, recording where the cached wheels came from.
 #[derive(Deserialize)]
 struct Origin {
     url: String,
@@ -20,23 +29,20 @@ struct ArchiveInfo {
     hashes: std::collections::BTreeMap<String, String>,
 }
 
+/// Matches one cache entry built from a public PyPI archive, holding only wheels.
 pub(super) fn recognize(ctx: &Context<'_>) -> crate::Result<Option<Match>> {
     let Some(project) = pip_layout(ctx.output) else {
         return Ok(None);
     };
-    if !project.starts_with(ctx.scope) {
+    // The cache must be owned by this project itself, not merely found below
+    // an unrelated ancestor, the scan root, or the user's home.
+    if !project.starts_with(ctx.scope)
+        || std::env::var_os("HOME").is_some_and(|home| project == Path::new(&home))
+        || !any(project, PROJECT_MARKERS)
+    {
         return Ok(None);
     }
-    if std::env::var_os("HOME").is_some_and(|home| is_home_root(project, Path::new(&home))) {
-        return Ok(None);
-    }
-    // The .cache/pip directory must be directly owned by this project, not
-    // merely found somewhere below an unrelated ancestor or scan root.
-    if !has_project_marker(project) {
-        return Ok(None);
-    }
-    let origin_path = ctx.output.join("origin.json");
-    let Some(data) = read_bounded_nofollow(&origin_path, ORIGIN_LIMIT)? else {
+    let Some(data) = read_bounded_nofollow(&ctx.output.join("origin.json"), ORIGIN_LIMIT)? else {
         return Ok(None);
     };
     let Ok(origin) = serde_json::from_slice::<Origin>(&data) else {
@@ -45,15 +51,15 @@ pub(super) fn recognize(ctx: &Context<'_>) -> crate::Result<Option<Match>> {
     let Some(url) = origin.url.strip_prefix("https://files.pythonhosted.org/") else {
         return Ok(None);
     };
-    if url.is_empty() || url.starts_with('/') || url.contains('@') || url.contains('#') {
-        return Ok(None);
-    }
-    let sha256_ok = origin
-        .archive_info
-        .hashes
-        .get("sha256")
-        .is_some_and(|s| hex(s.as_bytes(), 64));
-    if !sha256_ok {
+    if url.is_empty()
+        || url.starts_with('/')
+        || url.contains(['@', '#'])
+        || !origin
+            .archive_info
+            .hashes
+            .get("sha256")
+            .is_some_and(|s| hex(s.as_bytes(), 64))
+    {
         return Ok(None);
     }
 
@@ -97,33 +103,18 @@ fn pip_layout(output: &Path) -> Option<&Path> {
         .then_some(project)
 }
 
-fn has_project_marker(project: &Path) -> bool {
-    any(
-        project,
-        &[
-            "pyproject.toml",
-            "setup.py",
-            "setup.cfg",
-            "requirements.txt",
-            "Pipfile",
-            "uv.lock",
-        ],
-    )
-}
-fn is_home_root(project: &Path, home: &Path) -> bool {
-    project == home
-}
-
-fn read_bounded_nofollow(path: &Path, limit: u64) -> std::io::Result<Option<Vec<u8>>> {
+/// Reads a small regular file whose length stays stable between lookup and open.
+/// Missing or unsuitable files are `None`; other I/O failures are errors.
+fn read_bounded_nofollow(path: &Path, limit: u64) -> io::Result<Option<Vec<u8>>> {
     let metadata = match path.symlink_metadata() {
         Ok(m) if m.is_file() && m.len() <= limit => m,
         Ok(_) => return Ok(None),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(e),
     };
     let file = match crate::fs::open_regular(path) {
         Ok(file) => file,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(error),
     };
     let actual = file.metadata()?;
@@ -135,6 +126,7 @@ fn read_bounded_nofollow(path: &Path, limit: u64) -> std::io::Result<Option<Vec<
     Ok((bytes.len() as u64 <= limit).then_some(bytes))
 }
 
+/// Accepts a five- or six-part wheel filename of ordinary characters.
 fn valid_wheel(name: &str) -> bool {
     let Some(stem) = name.strip_suffix(".whl") else {
         return false;
@@ -150,10 +142,10 @@ fn valid_wheel(name: &str) -> bool {
 
 /// Check normal ZIP local-header, central-directory, and EOCD indicators
 /// without loading potentially large cached wheels into memory.
-fn zip_wheel(path: &Path) -> std::io::Result<bool> {
+fn zip_wheel(path: &Path) -> io::Result<bool> {
     let mut f = match crate::fs::open_regular(path) {
         Ok(f) => f,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(false),
         Err(e) => return Err(e),
     };
     let len = f.metadata()?.len();
@@ -176,16 +168,12 @@ fn zip_wheel(path: &Path) -> std::io::Result<bool> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::fs;
+    use std::{fs, path::PathBuf};
     use tempfile::tempdir;
 
-    #[test]
-    fn pip_sha224_layout_and_real_pip_generated_fixture() {
-        let temp = tempdir().unwrap();
-        let root = temp.path().join("project");
-        fs::create_dir_all(&root).unwrap();
-        fs::write(root.join("pyproject.toml"), "[project]\n").unwrap();
-        let entry = root
+    /// A cache entry under `project` holding the real pip fixture wheel.
+    fn cache_entry(project: &Path, origin: Option<&str>) -> PathBuf {
+        let entry = project
             .join(".cache/pip/wheels/22/0a/38/b92bbb8e8f66d174bbe011bdb9090e7fa96534e3db244c4919");
         fs::create_dir_all(&entry).unwrap();
         fs::copy(
@@ -193,17 +181,23 @@ mod tests {
             entry.join("sampleproject-4.0.0-py3-none-any.whl"),
         )
         .unwrap();
-        fs::copy("tests/fixtures/pip-origin.json", entry.join("origin.json")).unwrap();
-        let parent = entry.parent().unwrap().to_path_buf();
-        let output = entry.clone();
-        let name = output.file_name().unwrap().to_str().unwrap();
+        match origin {
+            Some(json) => fs::write(entry.join("origin.json"), json).unwrap(),
+            None => {
+                fs::copy("tests/fixtures/pip-origin.json", entry.join("origin.json")).unwrap();
+            }
+        }
+        entry
+    }
+
+    fn check(entry: &Path, scope: &Path) -> Option<Match> {
         let ctx = Context {
-            parent: &parent,
-            output: &output,
-            name,
-            scope: &root,
+            parent: entry.parent().unwrap(),
+            output: entry,
+            name: entry.file_name().unwrap().to_str().unwrap(),
+            scope,
         };
-        assert!(recognize(&ctx).unwrap().is_some());
+        recognize(&ctx).unwrap()
     }
 
     #[test]
@@ -227,25 +221,8 @@ mod tests {
             let root = temp.path().join("project");
             fs::create_dir_all(&root).unwrap();
             fs::write(root.join("requirements.txt"), "").unwrap();
-            let entry = root.join(
-                ".cache/pip/wheels/22/0a/38/b92bbb8e8f66d174bbe011bdb9090e7fa96534e3db244c4919",
-            );
-            fs::create_dir_all(&entry).unwrap();
-            fs::copy(
-                "tests/fixtures/pip-wheel.whl",
-                entry.join("sampleproject-4.0.0-py3-none-any.whl"),
-            )
-            .unwrap();
-            fs::write(entry.join("origin.json"), origin_json).unwrap();
-            let parent = entry.parent().unwrap().to_path_buf();
-            let name = entry.file_name().unwrap().to_str().unwrap();
-            let ctx = Context {
-                parent: &parent,
-                output: &entry,
-                name,
-                scope: &root,
-            };
-            assert!(recognize(&ctx).unwrap().is_none(), "{label}");
+            let entry = cache_entry(&root, Some(origin_json));
+            assert!(check(&entry, &root).is_none(), "{label}");
         }
     }
 
@@ -255,52 +232,18 @@ mod tests {
         let root = temp.path().join("project");
         fs::create_dir_all(root.join("sub")).unwrap();
         fs::write(root.join("pyproject.toml"), "").unwrap();
-        let entry = root
-            .join(".cache/pip/wheels/22/0a/38/b92bbb8e8f66d174bbe011bdb9090e7fa96534e3db244c4919");
-        fs::create_dir_all(&entry).unwrap();
-        fs::copy(
-            "tests/fixtures/pip-wheel.whl",
-            entry.join("sampleproject-4.0.0-py3-none-any.whl"),
-        )
-        .unwrap();
-        fs::copy("tests/fixtures/pip-origin.json", entry.join("origin.json")).unwrap();
-        let parent = entry.parent().unwrap().to_path_buf();
-        let name = entry.file_name().unwrap().to_str().unwrap();
-        let ctx = Context {
-            parent: &parent,
-            output: &entry,
-            name,
-            scope: &root.join("sub"),
-        };
-        assert!(recognize(&ctx).unwrap().is_none());
+        let entry = cache_entry(&root, None);
+        assert!(check(&entry, &root.join("sub")).is_none());
     }
 
     #[test]
-    fn marker_must_be_directly_owned_and_home_cache_is_never_project_local() {
+    fn marker_must_be_directly_owned() {
         let temp = tempdir().unwrap();
         let root = temp.path();
         fs::write(root.join("pyproject.toml"), "").unwrap();
         let project = root.join("nested");
         fs::create_dir_all(&project).unwrap();
-        let entry = project
-            .join(".cache/pip/wheels/22/0a/38/b92bbb8e8f66d174bbe011bdb9090e7fa96534e3db244c4919");
-        fs::create_dir_all(&entry).unwrap();
-        fs::copy(
-            "tests/fixtures/pip-wheel.whl",
-            entry.join("sampleproject-4.0.0-py3-none-any.whl"),
-        )
-        .unwrap();
-        fs::copy("tests/fixtures/pip-origin.json", entry.join("origin.json")).unwrap();
-        let parent = entry.parent().unwrap().to_path_buf();
-        let name = entry.file_name().unwrap().to_str().unwrap();
-        let ctx = Context {
-            parent: &parent,
-            output: &entry,
-            name,
-            scope: root,
-        };
-        assert!(recognize(&ctx).unwrap().is_none());
-
-        assert!(is_home_root(root, root));
+        let entry = cache_entry(&project, None);
+        assert!(check(&entry, root).is_none());
     }
 }

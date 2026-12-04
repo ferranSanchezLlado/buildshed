@@ -6,6 +6,7 @@ use std::{fs, io::Read, path::Path};
 pub(crate) mod object;
 mod typescript;
 
+/// The kind of generated file a [`recognize`] match found.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Hint {
     CompilerObject,
@@ -38,6 +39,7 @@ impl Hint {
         }
     }
 
+    /// Human-readable description for reports.
     pub(crate) fn label(self) -> &'static str {
         match self {
             Self::CompilerObject => "compiler object",
@@ -61,6 +63,7 @@ pub(crate) fn possible_name(path: &Path) -> bool {
     )
 }
 
+/// Classifies a generated file from its contents and nearby build evidence in `scope`.
 pub(crate) fn recognize(path: &Path, scope: &Path) -> Option<Hint> {
     let parent = path.parent()?;
     let name = path.file_name()?.to_str()?;
@@ -89,7 +92,8 @@ pub(crate) fn recognize(path: &Path, scope: &Path) -> Option<Hint> {
     Some(hint)
 }
 
-pub(super) fn regular(path: &Path) -> bool {
+/// Tests whether `path` itself, not a link to it, is a regular file.
+fn regular(path: &Path) -> bool {
     fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_file())
 }
 
@@ -111,6 +115,7 @@ fn ninja_deps(path: &Path) -> bool {
         && u32::from_le_bytes(bytes[12..16].try_into().unwrap()) == 4
 }
 
+/// Reads up to `max` leading bytes of a regular file.
 fn read_prefix(path: &Path, max: usize) -> Option<Vec<u8>> {
     let mut bytes = Vec::new();
     crate::fs::open_regular(path)
@@ -135,6 +140,7 @@ fn sconsign_format(path: &Path) -> bool {
     })
 }
 
+/// Checks the class-file magic and a plausible major version.
 fn java_class(path: &Path) -> bool {
     let Some(bytes) = read_prefix(path, 8) else {
         return false;
@@ -144,6 +150,8 @@ fn java_class(path: &Path) -> bool {
         && matches!(u16::from_be_bytes([bytes[6], bytes[7]]), 45..=100)
 }
 
+/// Finds the `.java` source of `class` in the nearest Ant, Maven or Gradle project:
+/// beside the class, or in the conventional source tree for its output tree.
 fn java_source_evidence(class: &Path, scope: &Path) -> bool {
     let Some(parent) = class.parent() else {
         return false;

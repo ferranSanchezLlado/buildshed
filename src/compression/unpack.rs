@@ -25,6 +25,7 @@ pub(crate) fn unpack(archive: &Path) -> crate::Result<()> {
     Ok(())
 }
 
+/// Strips `.zst`, refusing names that would leave nothing, `.` or `..`.
 fn destination(archive: &Path) -> crate::Result<PathBuf> {
     let name = archive.file_name().ok_or("archive has no filename")?;
     let stem = Path::new(name)

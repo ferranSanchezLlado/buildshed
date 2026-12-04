@@ -1,11 +1,10 @@
-//! Recognizes Dart and Flutter package, build-runner, and test outputs.
+//! Dart and Flutter package state, build-runner output, and test caches.
 use super::{Context, Match, directory, file, layout, lower_hex};
 use std::{fs, path::Path};
 
-/// Matches Dart/Flutter generated output using project and tool markers.
-pub(super) fn recognize(ctx: &Context<'_>) -> crate::Result<Option<super::Match>> {
+pub(super) fn recognize(ctx: &Context<'_>) -> Option<Match> {
     let (parent, output) = (ctx.parent, ctx.output);
-    Ok(match ctx.name {
+    match ctx.name {
         ".dart_tool" if file(parent, "pubspec.yaml") && file(output, "package_config.json") => {
             Some(Match::cache(
                 "dart pub get or flutter pub get; rerun project generators",
@@ -27,7 +26,7 @@ pub(super) fn recognize(ctx: &Context<'_>) -> crate::Result<Option<super::Match>
             Some(Match::build("flutter test"))
         }
         _ => None,
-    })
+    }
 }
 
 /// Checks for a Flutter test kernel cache file in the expected build subdirectory.
@@ -35,7 +34,6 @@ fn flutter_test_kernel(output: &Path) -> bool {
     if !directory(output, "build") {
         return false;
     }
-
     fs::read_dir(output.join("build")).is_ok_and(|mut entries| {
         entries.any(|entry| {
             entry.is_ok_and(|entry| {

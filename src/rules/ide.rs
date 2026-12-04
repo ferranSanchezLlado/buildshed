@@ -1,37 +1,38 @@
-//! Narrow project-local signatures for Xcode and native MSBuild intermediates.
+//! Project-local Xcode build data and native MSBuild tracking logs.
 use super::{Context, Match, file, layout, owner};
 use std::path::Path;
 
-/// Recognize Xcode build data tied to project evidence inside the scan scope.
-pub(super) fn xcode_build_data(ctx: &Context<'_>) -> crate::Result<Option<Match>> {
-    Ok(
-        (ctx.parent.starts_with(ctx.scope) && ctx.name == "XCBuildData" && xcode(ctx))
-            .then(|| Match::build("rebuild the Xcode project")),
-    )
-}
-
-/// Recognize Visual C++ tracking logs tied to project evidence inside the scan scope.
-pub(super) fn msbuild_logs(ctx: &Context<'_>) -> crate::Result<Option<Match>> {
-    Ok(
-        (ctx.parent.starts_with(ctx.scope) && ctx.name.ends_with(".tlog") && msbuild(ctx))
-            .then(|| Match::build("rebuild the Visual C++ project")),
-    )
-}
-
-fn xcode(ctx: &Context<'_>) -> bool {
-    // XCBuildData contains the build database and per-target .xcbuilddata
-    // manifests. Do not rely on info.plist, which is not a stable marker.
-    let Some(derived) = layout(ctx.parent, &["Build", "Intermediates.noindex"]) else {
-        return false;
-    };
-    !derived
+/// Matches `XCBuildData` under a project-local `Build/Intermediates.noindex`.
+///
+/// It holds the build database and per-target `.xcbuilddata` manifests;
+/// `info.plist` is not a stable marker.
+pub(super) fn xcode(ctx: &Context<'_>) -> Option<Match> {
+    if !ctx.parent.starts_with(ctx.scope) || ctx.name != "XCBuildData" {
+        return None;
+    }
+    let derived = layout(ctx.parent, &["Build", "Intermediates.noindex"])?;
+    (!derived
         .ancestors()
         .any(|p| p.ends_with("Library/Developer/Xcode/DerivedData"))
         && derived
             .parent()
             .is_some_and(|p| p.starts_with(ctx.scope) && xcode_project_at(p))
         && file(ctx.output, "build.db")
-        && has_build_manifest(ctx.output)
+        && has_build_manifest(ctx.output))
+    .then(|| Match::build("rebuild the Xcode project"))
+}
+
+/// Matches a `NAME.tlog` directory of Visual C++ logs owned by `NAME.vcxproj` in scope.
+pub(super) fn msbuild(ctx: &Context<'_>) -> Option<Match> {
+    if !ctx.parent.starts_with(ctx.scope) {
+        return None;
+    }
+    let stem = ctx.name.strip_suffix(".tlog")?;
+    let manifest = format!("{stem}.vcxproj");
+    (file(ctx.output, "CL.read.1.tlog")
+        && file(ctx.output, "CL.write.1.tlog")
+        && owner(ctx.parent, ctx.scope, &[&manifest]).is_some())
+    .then(|| Match::build("rebuild the Visual C++ project"))
 }
 
 fn has_build_manifest(dir: &Path) -> bool {
@@ -46,6 +47,7 @@ fn has_build_manifest(dir: &Path) -> bool {
     })
 }
 
+/// Looks for an `.xcodeproj` or `.xcworkspace` bundle directly in `dir`.
 fn xcode_project_at(dir: &Path) -> bool {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return false;
@@ -62,14 +64,4 @@ fn xcode_project_at(dir: &Path) -> bool {
                 || (name.as_encoded_bytes().ends_with(b".xcworkspace")
                     && file(&path, "contents.xcworkspacedata")))
     })
-}
-
-fn msbuild(ctx: &Context<'_>) -> bool {
-    let Some(stem) = ctx.name.strip_suffix(".tlog") else {
-        return false;
-    };
-    let manifest = format!("{stem}.vcxproj");
-    file(ctx.output, "CL.read.1.tlog")
-        && file(ctx.output, "CL.write.1.tlog")
-        && owner(ctx.parent, ctx.scope, &[&manifest]).is_some()
 }

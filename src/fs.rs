@@ -2,8 +2,18 @@
 //!
 //! Edge checks inspect one parent-to-child edge without following links at the
 //! child. Check every edge, including edges to files, before descending or
-//! deleting. An error means the edge is unverified. These path-based checks
-//! require a quiescent tree from validation through deletion.
+//! deleting; an error means the edge is unverified.
+//!
+//! ```text
+//! EntryMetadata::read_child(child, parent, expected)
+//!   ├─ stat the child itself, never a link target
+//!   ├─ kind is not `expected`               ▶ None
+//!   ├─ child crosses a filesystem boundary  ▶ None
+//!   │    (mount or device; on Windows, a directory reparse point)
+//!   └─ otherwise                            ▶ Some(child)
+//! ```
+//!
+//! These path-based checks require a quiescent tree from validation through deletion.
 
 #[cfg(unix)]
 use std::os::unix::fs::MetadataExt;
@@ -61,8 +71,8 @@ impl fmt::Debug for RelativePath {
     }
 }
 
-#[derive(Debug, PartialEq)]
 /// Platform-specific identity captured from filesystem metadata.
+#[derive(Debug, PartialEq)]
 pub(crate) struct Identity {
     #[cfg(unix)]
     device: u64,
@@ -84,6 +94,7 @@ impl Identity {
     }
 }
 
+/// What an entry is, without following a link.
 pub(crate) enum EntryKind {
     /// A directory entry.
     Directory,
@@ -155,12 +166,9 @@ impl EntryMetadata {
         })
     }
 
-    #[cfg(not(target_os = "linux"))]
     /// Reads metadata for `path` without following a final symbolic link.
+    #[cfg(not(target_os = "linux"))]
     pub(crate) fn read(path: &Path) -> io::Result<Self> {
-        #[cfg(unix)]
-        use std::os::unix::fs::MetadataExt;
-
         let metadata = path.symlink_metadata()?;
         let kind = if metadata.is_dir() {
             EntryKind::Directory
@@ -203,7 +211,7 @@ impl EntryMetadata {
     }
 }
 
-/// Check the checkout root itself against its containing directory's device.
+/// Reports whether `dir` is a directory on the same filesystem as its parent.
 pub(crate) fn check_root_boundary(dir: &Path) -> io::Result<bool> {
     let Some(parent) = dir.parent() else {
         return Ok(false);
@@ -212,8 +220,10 @@ pub(crate) fn check_root_boundary(dir: &Path) -> io::Result<bool> {
     Ok(EntryMetadata::read_child(dir, &parent, EntryKind::is_dir)?.is_some())
 }
 
-/// Compare physical paths: the candidate or working directory may have been
-/// reached through a symlink, or have a Windows extended-length prefix.
+/// Reports whether the working directory lies inside `dir`.
+///
+/// Compares physical paths: either may have been reached through a symlink,
+/// or carry a Windows extended-length prefix.
 pub(crate) fn contains_working_directory(dir: &Path) -> io::Result<bool> {
     let cwd = std::env::current_dir()?.canonicalize()?;
     Ok(cwd.starts_with(dir.canonicalize()?))
@@ -261,7 +271,7 @@ pub(crate) fn open_regular(path: &Path) -> io::Result<File> {
     Ok(file)
 }
 
-/// Open the final component itself for Windows handle-based eligibility inspection.
+/// Opens the final component itself, even a reparse point, for handle-based inspection.
 #[cfg(windows)]
 pub(crate) fn open_reparse_point(path: &Path) -> io::Result<File> {
     use std::os::windows::fs::OpenOptionsExt;
@@ -290,8 +300,8 @@ pub(crate) fn read_regular(path: &Path, limit: u64) -> Option<Vec<u8>> {
     (bytes.len() as u64 == length).then_some(bytes)
 }
 
-#[cfg(target_os = "linux")]
 /// Calls `statx` without requiring a linked libc `statx` symbol.
+#[cfg(target_os = "linux")]
 fn statx(path: &Path, mask: u32, flags: libc::c_int) -> io::Result<libc::statx> {
     use std::{ffi::CString, mem::MaybeUninit, os::unix::ffi::OsStrExt};
 
@@ -316,8 +326,8 @@ fn statx(path: &Path, mask: u32, flags: libc::c_int) -> io::Result<libc::statx> 
     Ok(unsafe { info.assume_init() })
 }
 
-#[cfg(target_os = "linux")]
 /// Returns the device and mount identifiers, or an unsupported error if absent.
+#[cfg(target_os = "linux")]
 fn mount_id(info: &libc::statx) -> io::Result<(u32, u32, u64)> {
     if info.stx_mask & libc::STATX_MNT_ID == 0 {
         return Err(io::Error::new(
@@ -328,8 +338,8 @@ fn mount_id(info: &libc::statx) -> io::Result<(u32, u32, u64)> {
     Ok((info.stx_dev_major, info.stx_dev_minor, info.stx_mnt_id))
 }
 
-#[cfg(target_os = "linux")]
 /// Returns the modification time, or an unsupported error if absent.
+#[cfg(target_os = "linux")]
 fn modified(info: &libc::statx) -> io::Result<SystemTime> {
     use std::time::Duration;
 
@@ -349,8 +359,8 @@ fn modified(info: &libc::statx) -> io::Result<SystemTime> {
         .ok_or_else(|| unsupported("statx modification time is out of range"))
 }
 
-#[cfg(windows)]
 /// Identifies directory reparse points, including junctions and mounted folders.
+#[cfg(windows)]
 fn directory_reparse_point(metadata: &std::fs::Metadata) -> bool {
     use std::os::windows::fs::MetadataExt;
 

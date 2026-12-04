@@ -1,11 +1,26 @@
-//! Tool-specific output signatures. Register each recognizer in [`RULES`] under
-//! a tool name from [`TOOLS`], and project markers in [`PROJECT_MANIFESTS`]; a
-//! match still needs [`crate::removal`] checks.
+//! Tool-specific output signatures. A match only nominates a candidate;
+//! [`crate::removal`] still applies every protection check.
 //!
-//! Use [`Match::build`] when a nested project must survive, or [`Match::cache`]
-//! when project manifests are expected contents (e.g. installed dependencies).
+//! [`recognize`] walks [`RULES`] in order and stops at the first answer:
+//!
+//! ```text
+//! output ──▶ RULES[0] ──▶ RULES[1] ──▶ … ──▶ None
+//!               │
+//!               ├─ Entry, Check, Fallible: a match ──────▶ that match
+//!               ├─ Fallible: an I/O error ───────────────▶ the error
+//!               └─ Terminal: its markers claim the output ▶ the recognizer's
+//!                                                          answer, even None
+//! ```
+//!
+//! Register each rule under a tool name from [`TOOLS`], and each project marker
+//! in [`PROJECT_MANIFESTS`]. Use [`Match::build`] when a nested project must
+//! survive, or [`Match::cache`] when manifests are expected contents (such as
+//! installed dependencies).
 
-use std::{ffi::OsStr, path::Path};
+use std::{
+    ffi::OsStr,
+    path::{Component, Path},
+};
 
 mod bazel_zig;
 mod beam;
@@ -32,23 +47,14 @@ mod terraform;
 #[cfg(test)]
 mod tests;
 
-/// Candidate paths and the active scan root passed to an output recognizer.
+/// A candidate output and the active scan root, as seen by every recognizer.
 struct Context<'a> {
-    /// `output.parent()`, kept for brevity.
+    /// `output.parent()`, which most signatures inspect.
     parent: &'a Path,
     output: &'a Path,
+    /// The output's file name, lossily decoded.
     name: &'a str,
     scope: &'a Path,
-}
-
-/// Yields `start` and its ancestors while they remain within `scope`, inclusive.
-pub(crate) fn ancestors_in_scope<'a>(
-    start: &'a Path,
-    scope: &Path,
-) -> impl Iterator<Item = &'a Path> {
-    start
-        .ancestors()
-        .take_while(move |path| path.starts_with(scope))
 }
 
 /// Every `--only` name, sorted: directory rules, [`file::Hint`] tools and [`WORKTREE`].
@@ -119,7 +125,6 @@ pub(crate) struct Recognized {
 pub(crate) struct Match {
     /// Short command or action that can recreate the matched output.
     pub(crate) hint: &'static str,
-    /// Whether nested project manifests must be protected or included.
     pub(crate) nested_projects: NestedProjectPolicy,
 }
 
@@ -128,7 +133,7 @@ pub(crate) struct Match {
 pub(crate) enum NestedProjectPolicy {
     /// A nested manifest protects the entire enclosing output from removal.
     Protect,
-    /// Treat nested manifests as expected cache contents.
+    /// Nested manifests are expected cache contents.
     IncludeContents,
 }
 
@@ -141,7 +146,7 @@ impl Match {
         }
     }
 
-    /// Dependency/cache contents may include manifests belonging to installed packages.
+    /// Dependency or cache contents may include manifests of installed packages.
     pub(crate) fn cache(hint: &'static str) -> Self {
         Self {
             hint,
@@ -150,12 +155,14 @@ impl Match {
     }
 }
 
-type Recognizer = for<'a> fn(&Context<'a>) -> crate::Result<Option<Match>>;
+type Recognizer = for<'a> fn(&Context<'a>) -> Option<Match>;
 
 enum Rule {
-    /// A match or an error ends dispatch.
+    /// A match ends dispatch.
     Check(Recognizer),
-    /// Once the marker claims a candidate, even a no-match ends dispatch.
+    /// A match or an I/O error ends dispatch.
+    Fallible(for<'a> fn(&Context<'a>) -> crate::Result<Option<Match>>),
+    /// Once the marker test claims a candidate, even a no-match ends dispatch.
     Terminal(fn(&Path) -> bool, Recognizer),
     /// A fixed signature; a match ends dispatch.
     Entry(catalog::Entry),
@@ -193,28 +200,27 @@ impl Rule {
     }
 }
 
-// Configured outputs can collide with conventional names. The first match,
-// error, or terminal marker claim ends dispatch. Each rule names its tool.
+// Configured outputs can collide with conventional names, so order matters.
 const RULES: &[(&str, Rule)] = &[
     (
         "cargo",
-        Rule::Terminal(cargo::has_output_markers, cargo::recognize_claimed),
+        Rule::Terminal(cargo::has_output_markers, cargo::recognize),
     ),
     (
         "php",
-        Rule::Terminal(composer::has_output_markers, composer::vendor_claimed),
+        Rule::Terminal(composer::has_output_markers, composer::vendor),
     ),
     ("php", Rule::Check(composer::phpunit)),
     ("node", Rule::Check(node::tool_cache)),
     ("node", Rule::Check(npm_cache::recognize)),
     ("cmake", Rule::Check(cmake::configured)),
-    ("julia", Rule::Check(julia::recognize)),
+    ("julia", Rule::Fallible(julia::recognize)),
     ("terraform", Rule::Check(terraform::recognize)),
     ("pre-commit", Rule::Check(pre_commit::recognize)),
-    ("zig", Rule::Check(bazel_zig::zig)),
-    ("bazel", Rule::Check(bazel_zig::bazel)),
-    ("xcode", Rule::Check(ide::xcode_build_data)),
-    ("msbuild", Rule::Check(ide::msbuild_logs)),
+    ("zig", Rule::Fallible(bazel_zig::zig)),
+    ("bazel", Rule::Fallible(bazel_zig::bazel)),
+    ("xcode", Rule::Check(ide::xcode)),
+    ("msbuild", Rule::Check(ide::msbuild)),
     ("mix", Rule::Check(beam::mix)),
     ("rebar3", Rule::Check(beam::rebar)),
     ("gradle", Rule::Check(jvm::gradle_cleanup)),
@@ -245,7 +251,7 @@ const RULES: &[(&str, Rule)] = &[
             "cabal build",
         ),
     ),
-    ("python", Rule::Check(python_cache::recognize)),
+    ("python", Rule::Fallible(python_cache::recognize)),
     ("maven", Rule::Check(jvm::maven)),
     ("python", Rule::Check(python_tools::recognize)),
     (
@@ -267,7 +273,7 @@ const RULES: &[(&str, Rule)] = &[
         Rule::build("out", &["CMakeLists.txt"], &["CMakeCache.txt"], cmake::HINT),
     ),
     ("cmake", Rule::Check(cmake::installed)),
-    ("dotnet", Rule::Check(dotnet::recognize)),
+    ("dotnet", Rule::Fallible(dotnet::recognize)),
     // SwiftPM: a build database marks a cache, before the build-output check.
     (
         "swift",
@@ -291,8 +297,8 @@ const RULES: &[(&str, Rule)] = &[
             "autoreconf with the project's options",
         ),
     ),
-    ("node", Rule::Check(node::recognize)),
-    ("python", Rule::Check(python::recognize)),
+    ("node", Rule::Fallible(node::recognize)),
+    ("python", Rule::Fallible(python::recognize)),
     (
         "go",
         Rule::cache("vendor", &["go.mod"], &["modules.txt"], "go mod vendor"),
@@ -310,8 +316,8 @@ const RULES: &[(&str, Rule)] = &[
     ),
 ];
 
-/// Returns the first tool-specific match for an output path, if any.
-/// Recognize using only project/config ancestry at or below the active scan root.
+/// Returns the first rule's answer for `output`, judging project ancestry only
+/// at or below `scope`, the active scan root.
 pub(crate) fn recognize(output: &Path, scope: &Path) -> crate::Result<Option<Recognized>> {
     let (Some(parent), Some(name)) = (output.parent(), output.file_name()) else {
         return Ok(None);
@@ -325,9 +331,10 @@ pub(crate) fn recognize(output: &Path, scope: &Path) -> crate::Result<Option<Rec
     };
     for &(tool, ref rule) in RULES {
         let found = match rule {
-            Rule::Check(recognize) => recognize(&ctx)?,
+            Rule::Check(recognize) => recognize(&ctx),
+            Rule::Fallible(recognize) => recognize(&ctx)?,
             Rule::Terminal(claims, recognize) if claims(output) => {
-                return Ok(recognize(&ctx)?.map(|rule| Recognized { tool, rule }));
+                return Ok(recognize(&ctx).map(|rule| Recognized { tool, rule }));
             }
             Rule::Terminal(..) => None,
             Rule::Entry(entry) => entry.recognize(&ctx),
@@ -371,7 +378,7 @@ const PROJECT_MANIFESTS: &[&str] = &[
     "SConstruct",
     "build.xml",
     "wscript",
-    // JVM, CMake, Swift, Autoconf
+    // JVM, CMake, Swift, Autoconf, Make
     "pom.xml",
     "build.gradle",
     "build.gradle.kts",
@@ -380,6 +387,9 @@ const PROJECT_MANIFESTS: &[&str] = &[
     "Package.swift",
     "configure.ac",
     "configure.in",
+    "Makefile",
+    "makefile",
+    "GNUmakefile",
     // Node, Python, Go, Ruby, Dart, R
     "package.json",
     "pyproject.toml",
@@ -391,14 +401,11 @@ const PROJECT_MANIFESTS: &[&str] = &[
     "DESCRIPTION",
 ];
 
-/// Reports whether a filename is a recognized project manifest.
+/// Reports whether a filename marks a project, including .NET project files.
 pub(crate) fn is_project_manifest(name: &OsStr) -> bool {
-    PROJECT_MANIFESTS.iter().any(|manifest| name == *manifest)
-        || microsoft_project(name)
-        || matches!(name, n if n == "Makefile" || n == "makefile" || n == "GNUmakefile")
+    PROJECT_MANIFESTS.iter().any(|manifest| name == *manifest) || microsoft_project(name)
 }
 
-/// Tests whether a filename has a known .NET project-file suffix.
 fn microsoft_project(name: &OsStr) -> bool {
     [".csproj", ".fsproj", ".vbproj", ".vcxproj"]
         .iter()
@@ -421,6 +428,23 @@ fn lower_hex(name: &[u8], len: usize) -> bool {
     name.len() == len && name.iter().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 
+/// Tests for a nonempty run of ASCII decimal digits.
+fn digits(text: &str) -> bool {
+    !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit())
+}
+
+/// Tests for a nonempty relative path of ordinary names: no root, `.` or `..`.
+fn plain_relative(path: &Path) -> bool {
+    !path.as_os_str().is_empty() && path.components().all(|c| matches!(c, Component::Normal(_)))
+}
+
+/// Yields `start` and its ancestors while they remain within `scope`, inclusive.
+fn ancestors_in_scope<'a>(start: &'a Path, scope: &Path) -> impl Iterator<Item = &'a Path> {
+    start
+        .ancestors()
+        .take_while(move |path| path.starts_with(scope))
+}
+
 /// Returns the nearest of `start` and its ancestors within `scope` holding any of `manifests`.
 fn owner<'a>(start: &'a Path, scope: &Path, manifests: &[&str]) -> Option<&'a Path> {
     ancestors_in_scope(start, scope).find(|path| any(path, manifests))
@@ -438,9 +462,10 @@ fn layout<'a>(mut path: &'a Path, names: &[&str]) -> Option<&'a Path> {
     Some(path)
 }
 
-// The scanner already reached `dir` without following links. Inspect only
-// the additional components of the signature, including its final marker.
-/// Returns the file type at a marker path, rejecting missing or symlinked components.
+/// Returns the file type at `dir/name`, rejecting missing or symlinked components.
+///
+/// The scanner already reached `dir` without following links, so only the
+/// components of `name` itself are inspected.
 fn evidence(dir: &Path, name: &str) -> Option<std::fs::FileType> {
     let mut current = dir.to_owned();
     let mut kind = None;
@@ -455,8 +480,8 @@ fn evidence(dir: &Path, name: &str) -> Option<std::fs::FileType> {
     kind
 }
 
-/// Check a project-relative source path one component at a time without following links.
-pub(crate) fn regular_relative(dir: &Path, path: &Path) -> bool {
+/// Like [`file()`], for a project-relative source path.
+fn regular_relative(dir: &Path, path: &Path) -> bool {
     path.to_str().is_some_and(|name| file(dir, name))
 }
 

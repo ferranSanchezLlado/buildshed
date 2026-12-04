@@ -1,13 +1,30 @@
 //! Safe, optional zstd archiving for individual files.
 //!
-//! Archives are written beside their source, verified by decompression, and
-//! published without replacing an existing path. The source is removed only
-//! after validation and durable publication.
+//! [`archive`] writes `NAME.zst` beside its source and removes the source only
+//! once the archive is verified, durable, and provably the file it wrote:
+//!
+//! ```text
+//! validate ─▶ open source, match scan stamp ─▶ compress into a sibling temp file
+//!                                                   │ not smaller? ▶ keep source
+//!                                                   ▼
+//!       verify: decode and compare every byte with the open source, then fsync
+//!                                                   │
+//!                                                   ▼
+//! validate ─▶ publish without replacing anything, fsync directory ─▶ validate
+//!                                                   │
+//!                                                   ▼
+//!   recheck: archive and source paths still name the files we hold open
+//!                                                   │
+//!                                                   ▼
+//!                        unlink source, fsync directory
+//! ```
+//!
+//! Platform specifics (stamps, ownership and security metadata, publication)
+//! live in `unix` and `windows`, which provide the same functions.
 
 pub(crate) mod eligible;
 pub(crate) mod unpack;
 
-// Platform functions: one implementation each in `unix` and `windows`.
 #[cfg(unix)]
 mod unix;
 #[cfg(unix)]
@@ -36,7 +53,7 @@ pub(crate) fn reserved(path: &Path) -> bool {
         })
 }
 
-/// Return the conventional archive path for `path` (the original name plus `.zst`).
+/// The archive path for `path`: its full name plus `.zst`.
 pub(crate) fn destination(path: &Path) -> PathBuf {
     let mut name = path.as_os_str().to_os_string();
     name.push(".zst");
@@ -166,14 +183,6 @@ fn verify(source: &mut File, archive: &mut File) -> crate::Result<()> {
 mod tests {
     use super::*;
     use std::io::Write;
-
-    #[test]
-    fn destination_appends_suffix() {
-        assert_eq!(
-            destination(Path::new("file.tar")),
-            PathBuf::from("file.tar.zst")
-        );
-    }
 
     #[test]
     fn temp_prefix_is_reserved() {

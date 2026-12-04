@@ -1,4 +1,5 @@
-//! TypeScript 5 incremental state at a configured path, verified against a local root source.
+//! TypeScript 5 incremental state (`.tsbuildinfo`) where the owning
+//! `tsconfig.json` puts it, still matching the hash of a local root source.
 use crate::{
     fs::read_regular,
     fs::{EntryKind, EntryMetadata},
@@ -41,6 +42,7 @@ struct CompilerOptions {
     _other: IgnoredAny,
 }
 
+/// Records that a field was written, whatever its value.
 fn present<'de, D: Deserializer<'de>>(deserializer: D) -> Result<bool, D::Error> {
     IgnoredAny::deserialize(deserializer).map(|_| true)
 }
@@ -63,6 +65,7 @@ struct BuildInfo {
     options: CompilerOptions,
 }
 
+/// A one-based index, or inclusive range, into `file_names`.
 #[derive(Deserialize)]
 #[serde(untagged)]
 enum Root {
@@ -77,17 +80,22 @@ enum FileInfo {
     Metadata { version: String },
 }
 
+/// Where a config puts its build info.
 enum Layout {
+    /// Beside the config, as `NAME.tsbuildinfo`.
     AdjacentDefault,
+    /// At `compilerOptions.tsBuildInfoFile`.
     Explicit,
 }
 
+/// What a config says about a candidate build-info file.
 enum Claim {
     Absent,
     OtherTarget,
     Target(Layout),
 }
 
+/// Reads `config`; `None` means it exists but cannot be trusted.
 fn config_claim(config: &Path, candidate: &Path) -> Option<Claim> {
     let project = config.parent()?;
     let parent = EntryMetadata::read(project).ok()?;
@@ -129,10 +137,13 @@ fn config_claim(config: &Path, candidate: &Path) -> Option<Claim> {
     )
 }
 
+/// These options move the default build-info location away from the config.
 fn redirects_default(options: &CompilerOptions) -> bool {
     options.out_dir.is_some() || options.out_file.is_some() || options.root_dir.is_some()
 }
 
+/// Finds the single config in scope that claims `candidate`: a same-named
+/// `NAME.json` beside it, or the nearest `tsconfig.json`, but not both.
 fn owning_project<'a>(candidate: &'a Path, scope: &Path) -> Option<(&'a Path, Layout)> {
     let parent = candidate.parent()?;
     parent.strip_prefix(scope).ok()?;
@@ -174,6 +185,8 @@ fn literal_path(value: &str) -> Option<&Path> {
     Some(Path::new(value))
 }
 
+/// Resolves a recorded source name to a regular file inside `project`,
+/// without crossing a link or filesystem boundary.
 fn local_source(project: &Path, info_dir: &Path, source: &str) -> Option<PathBuf> {
     let source = literal_path(source)?;
     if !matches!(
@@ -215,6 +228,8 @@ fn local_source(project: &Path, info_dir: &Path, source: &str) -> Option<PathBuf
     Some(path)
 }
 
+/// Matches build info its owning config claims, recorded consistently by TypeScript 5,
+/// whose first readable local root source still has the recorded hash.
 pub(super) fn matches(path: &Path, scope: &Path) -> bool {
     let Some((project, layout)) = owning_project(path, scope) else {
         return false;

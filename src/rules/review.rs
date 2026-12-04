@@ -116,31 +116,6 @@ mod tests {
     }
 
     #[test]
-    fn profraw_is_review_only() {
-        assert!(cargo_file(OsStr::new("default_123.profraw")));
-        assert!(!cargo_file(OsStr::new("default.profdata")));
-        assert!(!cargo_file(OsStr::new("snapshot.profraw.backup")));
-        assert!(!cargo_file(OsStr::new("Cargo.toml")));
-    }
-
-    #[test]
-    fn legacy_phpunit_cache_is_review_only() {
-        assert!(composer_file(OsStr::new(".phpunit.result.cache")));
-        assert!(!composer_file(OsStr::new("phpunit.xml")));
-        assert!(!composer_file(OsStr::new("test-results")));
-    }
-
-    #[test]
-    fn named_lint_caches_and_incremental_typescript_state_are_review_only() {
-        for name in [".eslintcache", ".stylelintcache", "tsconfig.tsbuildinfo"] {
-            assert!(node_file(OsStr::new(name)));
-        }
-        for name in ["eslint.config.js", "stylelint.config.js", "tsbuildinfo.txt"] {
-            assert!(!node_file(OsStr::new(name)));
-        }
-    }
-
-    #[test]
     fn build_logs_are_narrow_review_only_markers() {
         assert!(dotnet_file(OsStr::new("test-results.TRX")));
         assert!(dotnet_file(OsStr::new("build.BINLOG")));

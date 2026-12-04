@@ -1,4 +1,4 @@
-//! Recognize completed hook environments beneath an explicitly project-local pre-commit store.
+//! Completed hook environments in an explicitly selected, project-local pre-commit store.
 
 use super::{Context, Match, file, owner};
 use crate::fs::read_regular;
@@ -27,11 +27,9 @@ const ENVIRONMENT_PREFIXES: &[&str] = &[
     "swift_env",
 ];
 
-pub(super) fn recognize(ctx: &Context<'_>) -> crate::Result<Option<Match>> {
-    Ok(environment(ctx))
-}
-
-fn environment(ctx: &Context<'_>) -> Option<Match> {
+/// Matches `STORE/repoXXXX/LANG-VERSION` when the store is the configured one,
+/// lies inside the scan scope, and registers this project's config.
+pub(super) fn recognize(ctx: &Context<'_>) -> Option<Match> {
     let (language_dir, version) = ctx.name.split_once('-')?;
     if version.is_empty()
         || !ENVIRONMENT_PREFIXES.contains(&language_dir)
@@ -59,17 +57,15 @@ fn environment(ctx: &Context<'_>) -> Option<Match> {
     }
 
     let project = owner(store.parent()?, ctx.scope, &[CONFIG])?;
-    if !completed_install(ctx.output) || !registered(store, ctx.parent, &project.join(CONFIG)) {
-        return None;
-    }
-
-    Some(Match::cache("pre-commit install-hooks"))
+    (completed_install(ctx.output) && registered(store, ctx.parent, &project.join(CONFIG)))
+        .then(|| Match::cache("pre-commit install-hooks"))
 }
 
+/// Checks the install state pre-commit writes atomically once installation finishes.
+///
+/// The v2 flag alone is an empty file; v1 carries the generated state, and is
+/// also sufficient evidence for older versions.
 fn completed_install(output: &Path) -> bool {
-    // pre_commit.repository writes this JSON atomically after installation.
-    // The v2 flag alone is an empty file; v1 carries the generated state,
-    // and is also sufficient evidence for older versions.
     let Some(bytes) = read_regular(&output.join(".install_state_v1"), 64 * 1024) else {
         return false;
     };
@@ -81,6 +77,7 @@ fn completed_install(output: &Path) -> bool {
     })
 }
 
+/// Checks that the store's database registers `repository` and only `config`.
 fn registered(store: &Path, repository: &Path, config: &Path) -> bool {
     let (Some(repository), Some(config)) = (repository.to_str(), config.to_str()) else {
         return false;
@@ -101,8 +98,15 @@ fn registered(store: &Path, repository: &Path, config: &Path) -> bool {
         return false;
     };
     // A view with the same name is not pre-commit's registration table.
-    if db.query_row("SELECT COUNT(*) FROM pragma_table_list WHERE schema='main' AND type='table' AND name IN ('repos','configs')",
-        [], |row| row.get::<_, i64>(0)).ok() != Some(2) {return false;}
+    let tables = db.query_row(
+        "SELECT COUNT(*) FROM pragma_table_list
+             WHERE schema = 'main' AND type = 'table' AND name IN ('repos', 'configs')",
+        [],
+        |row| row.get::<_, i64>(0),
+    );
+    if tables.ok() != Some(2) {
+        return false;
+    }
     // The SQLite store keys repository clones and local hook templates by
     // absolute path. Its config table also lets us reject a shared store.
     db.query_row(
@@ -120,9 +124,11 @@ fn registered(store: &Path, repository: &Path, config: &Path) -> bool {
     .unwrap_or(false)
 }
 
+/// Spells a canonical path the way pre-commit records it.
+///
+/// `std::fs::canonicalize` returns verbatim Win32 paths; Python's realpath
+/// normally returns the ordinary drive or UNC spelling.
 fn pre_commit_path(path: &str) -> std::borrow::Cow<'_, str> {
-    // std::fs::canonicalize uses verbatim Win32 paths; Python's realpath
-    // normally returns the ordinary drive or UNC spelling.
     #[cfg(windows)]
     {
         if let Some(unc) = path.strip_prefix(r"\\?\UNC\") {

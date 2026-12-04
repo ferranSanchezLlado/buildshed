@@ -29,6 +29,7 @@ pub(in crate::compression) fn security_matches(source: &File, archive: &File) ->
     Ok(source.matches(&archive))
 }
 
+/// A file's security descriptor; the other pointers borrow from `descriptor`.
 struct Descriptor {
     descriptor: *mut core::ffi::c_void,
     owner: *mut core::ffi::c_void,
@@ -107,6 +108,7 @@ impl Drop for Descriptor {
     }
 }
 
+/// Two SIDs are equal, or both absent.
 fn sid_matches(left: *mut core::ffi::c_void, right: *mut core::ffi::c_void) -> bool {
     if left.is_null() || right.is_null() {
         return left.is_null() && right.is_null();

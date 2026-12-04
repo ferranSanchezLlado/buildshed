@@ -1,4 +1,8 @@
-//! Evidence-based recognition of individual compiler outputs.
+//! Relocatable compiler objects (`.o`, `.obj`) backed by a same-stem source.
+//!
+//! The header must be an ELF, Mach-O or COFF object, never an executable or
+//! library image. Then either a build file sits beside the source, or the
+//! nearest Makefile names the object with a literal source prerequisite.
 
 use std::path::Path;
 
@@ -15,20 +19,13 @@ const BIGOBJ_CLASS_ID: [u8; 16] = [
 /// True for a regular relocatable object whose same-stem source and build
 /// description make the generated-file interpretation credible.
 pub(crate) fn generated_object(path: &Path, scope: &Path) -> bool {
-    let Some(ext) = path.extension().and_then(|s| s.to_str()) else {
-        return false;
-    };
-    if !matches!(ext, "o" | "obj") {
+    if !matches!(path.extension().and_then(|s| s.to_str()), Some("o" | "obj")) {
         return false;
     }
-
-    // Open without following a final symlink, then inspect only a fixed-size
-    // header through this descriptor. The metadata check also rejects devices
-    // and other non-regular objects.
+    // read_prefix opens without following a final link and rejects non-regular files.
     if !read_prefix(path, HEADER_BYTES).is_some_and(|header| valid_relocatable_header(&header)) {
         return false;
     }
-
     let Some(parent) = path.parent() else {
         return false;
     };
@@ -60,6 +57,7 @@ pub(crate) fn generated_object(path: &Path, scope: &Path) -> bool {
     false
 }
 
+/// Looks for `TARGET: … SOURCE …` with `output` as the literal target.
 fn literal_make_rule(makefile: &Path, owner: &Path, output: &Path) -> bool {
     let Some(bytes) = crate::fs::read_regular(makefile, 128 * 1024) else {
         return false;
@@ -89,10 +87,9 @@ fn literal_make_rule(makefile: &Path, owner: &Path, output: &Path) -> bool {
         })
 }
 
+/// Accepts a plain relative source path with the object's stem and a C-family extension.
 fn literal_source_prerequisite(source: &Path, owner: &Path, output: &Path) -> bool {
-    source
-        .components()
-        .all(|component| matches!(component, std::path::Component::Normal(_)))
+    crate::rules::plain_relative(source)
         && source.file_stem() == output.file_stem()
         && source
             .extension()
@@ -101,6 +98,7 @@ fn literal_source_prerequisite(source: &Path, owner: &Path, output: &Path) -> bo
         && crate::rules::regular_relative(owner, source)
 }
 
+/// Accepts ELF `ET_REL`, Mach-O `MH_OBJECT`, or a COFF object header.
 fn valid_relocatable_header(bytes: &[u8]) -> bool {
     if bytes.len() >= 20 && bytes.starts_with(b"\x7fELF") {
         let kind = match bytes[5] {
@@ -125,6 +123,7 @@ fn valid_relocatable_header(bytes: &[u8]) -> bool {
     valid_coff(bytes)
 }
 
+/// Accepts a plain COFF object (no optional header) or a complete bigobj header.
 fn valid_coff(bytes: &[u8]) -> bool {
     if bytes.len() >= 20 {
         let machine = u16::from_le_bytes([bytes[0], bytes[1]]);

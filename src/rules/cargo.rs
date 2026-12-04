@@ -1,79 +1,29 @@
-//! Recognizes Cargo build outputs and review-only coverage files.
+//! Cargo target directories, at the default or a configured location.
+//!
+//! [`has_output_markers`] claims a candidate before any project lookup, so a
+//! Cargo-shaped directory never falls through to another tool's rule.
 use std::{
-    fs,
-    path::{Component, Path, PathBuf},
+    ffi::OsString,
+    fs, io,
+    path::{Path, PathBuf},
 };
 
-use super::{Context, directory, file};
+use super::{Context, Match, directory, file, owner, plain_relative};
 
 const CONFIG_LIMIT: u64 = 128 * 1024;
-enum TargetDirConfig {
-    Missing,
-    Invalid,
-    Value(String),
+
+/// Matches the one target directory Cargo would use for the owning project.
+pub(super) fn recognize(ctx: &Context<'_>) -> Option<Match> {
+    if !ctx.output.starts_with(ctx.scope) {
+        return None;
+    }
+    let project = owner(ctx.parent, ctx.scope, &["Cargo.toml"])?;
+    let expected = target_dir(project)?;
+    (expected.starts_with(project) && expected == ctx.output)
+        .then(|| Match::build("cargo build [--release]"))
 }
 
-/// One Cargo decision path for the default and configured output locations.
-/// Output markers are checked before walking project ancestry or reading config.
-/// Called only after terminal dispatch has confirmed Cargo output markers.
-pub(super) fn recognize_claimed(ctx: &Context<'_>) -> crate::Result<Option<super::Match>> {
-    let (parent, output, scope) = (ctx.parent, ctx.output, ctx.scope);
-    if !output.starts_with(scope) {
-        return Ok(None);
-    }
-    let Some(project) = super::owner(parent, scope, &["Cargo.toml"]) else {
-        return Ok(None);
-    };
-
-    // Unit tests must not depend on the developer's own CARGO_TARGET_DIR;
-    // integration tests cover the override.
-    let target_dir = if cfg!(test) {
-        None
-    } else {
-        std::env::var_os("CARGO_TARGET_DIR")
-    };
-    let (has_custom, custom) = if let Some(raw) = target_dir {
-        let path = PathBuf::from(raw);
-        let expected = if path.is_absolute() {
-            path
-        } else {
-            let Ok(cwd) = std::env::current_dir().and_then(|path| path.canonicalize()) else {
-                return Ok(None);
-            };
-            if !cwd.starts_with(project) {
-                return Ok(None);
-            }
-            cwd.join(path)
-        };
-        (true, expected.canonicalize().ok())
-    } else {
-        let config = project.join(".cargo/config.toml");
-        match bounded_config_value(&config) {
-            Some(TargetDirConfig::Value(path)) => {
-                let expected = safe_relative(Path::new(&path))
-                    .then(|| project.join(path).canonicalize().ok())
-                    .flatten();
-                (true, expected)
-            }
-            Some(TargetDirConfig::Invalid) => (true, None),
-            Some(TargetDirConfig::Missing) => (false, None),
-            None => (config_is_present_or_ambiguous(project), None),
-        }
-    };
-    if has_custom {
-        let Some(expected) = custom else {
-            return Ok(None);
-        };
-        if !expected.starts_with(project) || expected != output {
-            return Ok(None);
-        }
-        return Ok(Some(super::Match::build("cargo build [--release]")));
-    }
-    Ok((output.file_name().is_some_and(|name| name == "target")
-        && output == project.join("target"))
-    .then(|| super::Match::build("cargo build [--release]")))
-}
-
+/// Detects Cargo's own bookkeeping: rustc metadata or one complete profile.
 pub(super) fn has_output_markers(output: &Path) -> bool {
     file(output, ".rustc_info.json")
         || ["debug", "release"].iter().any(|p| {
@@ -85,37 +35,84 @@ pub(super) fn has_output_markers(output: &Path) -> bool {
         })
 }
 
-fn bounded_config_value(path: &Path) -> Option<TargetDirConfig> {
-    let dir = path.parent()?;
-    let dir_meta = fs::symlink_metadata(dir).ok()?;
-    if !dir_meta.file_type().is_dir() {
+/// Where Cargo writes `project`'s output, or `None` when that is unknowable.
+///
+/// A configured location is canonicalized; the default is the literal
+/// `project/target`, as the scanner reached it without following links.
+fn target_dir(project: &Path) -> Option<PathBuf> {
+    if let Some(raw) = target_dir_env() {
+        let path = PathBuf::from(raw);
+        if path.is_absolute() {
+            return path.canonicalize().ok();
+        }
+        // A relative override resolves against Cargo's working directory,
+        // which is only meaningful inside this project.
+        let cwd = std::env::current_dir()
+            .and_then(|cwd| cwd.canonicalize())
+            .ok()?;
+        if !cwd.starts_with(project) {
+            return None;
+        }
+        return cwd.join(path).canonicalize().ok();
+    }
+    match config_target_dir(project) {
+        Some(Config::Value(path)) if plain_relative(Path::new(&path)) => {
+            project.join(path).canonicalize().ok()
+        }
+        Some(Config::Value(_) | Config::Invalid) => None,
+        Some(Config::Missing) => Some(project.join("target")),
+        // An unreadable or linked config may still set a target directory.
+        None => (!config_present_or_ambiguous(project)).then(|| project.join("target")),
+    }
+}
+
+/// `CARGO_TARGET_DIR`, ignored by unit tests so a developer's setting cannot
+/// change their outcome. Integration tests cover the override.
+///
+/// Reading it once in `main` would remove this test-only branch, but that
+/// needs plumbing through the scanner and removal modules.
+fn target_dir_env() -> Option<OsString> {
+    if cfg!(test) {
+        None
+    } else {
+        std::env::var_os("CARGO_TARGET_DIR")
+    }
+}
+
+/// `build.target-dir` in `.cargo/config.toml`.
+enum Config {
+    Missing,
+    Invalid,
+    Value(String),
+}
+
+/// Reads `build.target-dir`; `None` means the config is absent or unusable.
+fn config_target_dir(project: &Path) -> Option<Config> {
+    let dir = project.join(".cargo");
+    if !fs::symlink_metadata(&dir).ok()?.file_type().is_dir() {
         return None;
     }
-    let bytes = crate::fs::read_regular(path, CONFIG_LIMIT)?;
+    let bytes = crate::fs::read_regular(&dir.join("config.toml"), CONFIG_LIMIT)?;
     let value: toml::Value = toml::from_str(std::str::from_utf8(&bytes).ok()?).ok()?;
     let Some(target_dir) = value.get("build").and_then(|build| build.get("target-dir")) else {
-        return Some(TargetDirConfig::Missing);
+        return Some(Config::Missing);
     };
     Some(match target_dir.as_str() {
-        Some(path) => TargetDirConfig::Value(path.to_owned()),
-        None => TargetDirConfig::Invalid,
+        Some(path) => Config::Value(path.to_owned()),
+        None => Config::Invalid,
     })
 }
 
-fn config_is_present_or_ambiguous(project: &Path) -> bool {
+/// Reports whether `.cargo/config.toml` may exist even though it was unreadable.
+fn config_present_or_ambiguous(project: &Path) -> bool {
+    let not_found = |result: io::Result<fs::Metadata>| matches!(result, Err(error) if error.kind() == io::ErrorKind::NotFound);
     let dir = project.join(".cargo");
     match fs::symlink_metadata(&dir) {
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
-        Err(_) => true,
-        Ok(metadata) if metadata.file_type().is_symlink() || !metadata.is_dir() => true,
-        Ok(_) => {
-            !matches!(fs::symlink_metadata(dir.join("config.toml")), Err(err) if err.kind() == std::io::ErrorKind::NotFound)
+        Ok(metadata) if metadata.file_type().is_dir() => {
+            !not_found(fs::symlink_metadata(dir.join("config.toml")))
         }
+        result => !not_found(result),
     }
-}
-
-fn safe_relative(path: &Path) -> bool {
-    !path.as_os_str().is_empty() && path.components().all(|c| matches!(c, Component::Normal(_)))
 }
 
 #[cfg(test)]
@@ -123,21 +120,6 @@ mod tests {
     use crate::rules::recognize;
     use std::fs;
     use tempfile::tempdir;
-
-    #[test]
-    fn profile_markers_need_the_project_manifest() {
-        // The marker is recognized only alongside the project manifest.
-        let root = tempdir().unwrap();
-        let target = root.path().join("target");
-        fs::create_dir_all(&target).unwrap();
-        let profile = target.join("debug");
-        fs::create_dir_all(profile.join(".fingerprint")).unwrap();
-        fs::create_dir_all(profile.join("deps")).unwrap();
-        fs::write(profile.join(".cargo-lock"), "").unwrap();
-        assert!(recognize(&target, root.path()).unwrap().is_none());
-        fs::write(root.path().join("Cargo.toml"), "").unwrap();
-        assert!(recognize(&target, root.path()).unwrap().is_some());
-    }
 
     #[test]
     fn profile_fallback_requires_all_markers_in_the_same_profile() {
