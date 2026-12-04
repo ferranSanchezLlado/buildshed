@@ -21,6 +21,7 @@
 //! [`native`] and [`platform`]; single-ecosystem modules stay at this level,
 //! and [`table`] holds the declarative [`Rule::Entry`] signatures.
 
+use crate::protection::Protection;
 use std::{
     ffi::OsStr,
     path::{Component, Path},
@@ -124,6 +125,8 @@ pub(crate) struct Match {
     /// Short command or action that can recreate the matched output.
     pub(crate) hint: &'static str,
     pub(crate) nested_projects: NestedProjectPolicy,
+    /// A reason found by the recognizer itself to keep the claimed output.
+    pub(crate) protection: Option<Protection>,
 }
 
 /// How removal treats project manifests found inside a matched output.
@@ -141,6 +144,7 @@ impl Match {
         Self {
             hint,
             nested_projects: NestedProjectPolicy::Protect,
+            protection: None,
         }
     }
 
@@ -149,6 +153,16 @@ impl Match {
         Self {
             hint,
             nested_projects: NestedProjectPolicy::IncludeContents,
+            protection: None,
+        }
+    }
+
+    /// Claim the output for its tool but keep it, for `reason`; its contents
+    /// are not cleaned either.
+    pub(crate) fn protected(self, reason: Protection) -> Self {
+        Self {
+            protection: Some(reason),
+            ..self
         }
     }
 }
@@ -281,6 +295,20 @@ const RULES: &[(&str, Rule)] = &[
     (
         "swift",
         Rule::cache(".build", &["Package.swift"], &["build.db"], "swift build"),
+    ),
+    // SwiftPM 6 with the Swift Build system keeps its database under `out/`.
+    (
+        "swift",
+        Rule::cache(
+            ".build",
+            &["Package.swift"],
+            &[
+                "workspace-state.json",
+                "manifest.pif",
+                "out/Intermediates.noindex/XCBuildData/build.db",
+            ],
+            "swift build",
+        ),
     ),
     (
         "swift",

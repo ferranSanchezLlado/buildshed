@@ -92,6 +92,29 @@ fn clean_removes_recognized_venv_but_preserves_similarly_named_directory() {
     assert!(similarly_named.join("bin/python").exists());
 }
 
+#[test]
+fn venv_with_user_file_is_protected_with_its_contents() {
+    let tmp = tempdir().unwrap();
+    let root = tmp.path();
+    let venv = root.join(".venv");
+    let package = venv.join("lib/python3.14/site-packages/pkg");
+    fs::write(root.join("requirements.txt"), "pkg==1.0").unwrap();
+    fs::create_dir_all(package.join("__pycache__")).unwrap();
+    fs::write(venv.join("pyvenv.cfg"), "home = /usr/bin").unwrap();
+    fs::write(package.join("mod.py"), "").unwrap();
+    fs::write(package.join("__pycache__/mod.cpython-314.pyc"), "").unwrap();
+    fs::write(venv.join("notes.txt"), "keep me").unwrap();
+
+    let report = run_ok("clean", root, &["--verbose"]);
+    assert!(
+        report.contains("[contains an entry its tool does not create]")
+            && report.contains("Nothing to clean."),
+        "{report}"
+    );
+    assert!(venv.join("notes.txt").is_file());
+    assert!(package.join("__pycache__/mod.cpython-314.pyc").is_file());
+}
+
 #[cfg(unix)]
 #[test]
 fn symlinked_output_is_not_traversed_or_cleaned() {

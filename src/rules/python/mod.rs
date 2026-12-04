@@ -7,6 +7,7 @@ pub(super) mod pre_commit;
 pub(super) mod tools;
 
 use super::{Context, Match, any, digits, file};
+use crate::protection::Protection;
 use std::{ffi::OsStr, fs, io::Read, path::Path};
 
 const CACHEDIR_SIGNATURE: &[u8; 43] = b"Signature: 8a477f597d28d172789f06886806bc55";
@@ -21,9 +22,14 @@ pub(super) fn recognize(ctx: &Context<'_>) -> crate::Result<Option<Match>> {
                     &["requirements.txt", "uv.lock", "poetry.lock", "Pipfile.lock"],
                 ) =>
         {
-            Some(Match::cache(
+            let venv = Match::cache(
                 "recreate the virtualenv and install the project's declared dependencies",
-            ))
+            );
+            Some(if only_venv_entries(ctx.output)? {
+                venv
+            } else {
+                venv.protected(Protection::UnexpectedEntry)
+            })
         }
         ".pytest_cache" if has_valid_tag(ctx.output)? && file(ctx.output, "README.md") => {
             Some(Match::cache("pytest"))
@@ -53,6 +59,49 @@ pub(super) fn recognize(ctx: &Context<'_>) -> crate::Result<Option<Match>> {
     })
 }
 
+/// Top-level names that environment creators and installers write.
+///
+/// - `bin`, `Scripts`, `lib`, `Lib`, `include`, `Include`, `pyvenv.cfg` and
+///   `.gitignore`: CPython `venv` (`EnvBuilder.ensure_directories`,
+///   `create_git_ignore_file`), virtualenv and uv.
+/// - `lib64`: the `lib` symlink that CPython `venv` (bpo-21197) and uv
+///   (`uv-virtualenv/src/virtualenv.rs`) create on 64-bit POSIX other than macOS.
+/// - `CACHEDIR.TAG`: virtualenv (`Creator.add_cachedir_tag`) and uv
+///   (`cachedir::ensure_tag`).
+/// - `.lock`: uv's environment lock (`PythonEnvironment::lock`).
+/// - `.Python`: virtualenv's link to a macOS framework Python
+///   (`CPython3macOsFramework`).
+/// - `share`, `etc`: wheel data files, which the `venv` install scheme puts
+///   under `data = {base}`, the environment root.
+const VENV_ENTRIES: &[&str] = &[
+    "bin",
+    "Scripts",
+    "lib",
+    "Lib",
+    "lib64",
+    "include",
+    "Include",
+    "share",
+    "etc",
+    "pyvenv.cfg",
+    ".gitignore",
+    "CACHEDIR.TAG",
+    ".lock",
+    ".Python",
+];
+
+/// Tests that an environment holds nothing a creator or installer would not
+/// put at its top level, such as a user's notes.
+fn only_venv_entries(dir: &Path) -> std::io::Result<bool> {
+    for item in fs::read_dir(dir)? {
+        let name = item?.file_name();
+        if !VENV_ENTRIES.iter().any(|entry| name == *entry) {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
 /// Requires a nonempty directory containing only regular bytecode files with sources.
 fn has_bytecode(parent: &Path, dir: &Path) -> std::io::Result<bool> {
     let mut found = false;
@@ -76,8 +125,18 @@ fn has_matching_source(dir: &Path, filename: &OsStr) -> std::io::Result<bool> {
     else {
         return Ok(false);
     };
+    // pytest's assertion rewriter writes `<module>.<cache_tag>-pytest-<version>.pyc`
+    // (`PYTEST_TAG` in `_pytest/assertion/rewrite.py`), never with `.opt-`.
+    let (cache_tag, pytest) = match cache_tag.split_once("-pytest-") {
+        Some((cache_tag, pytest)) => (cache_tag, Some(pytest)),
+        None => (cache_tag, None),
+    };
     let (version, opt) = cache_tag.split_once(".opt-").unwrap_or((cache_tag, "0"));
-    if module.is_empty() || !digits(version) || !digits(opt) {
+    if module.is_empty()
+        || !digits(version)
+        || !digits(opt)
+        || pytest.is_some_and(|pytest| opt != "0" || !pytest_version(pytest))
+    {
         return Ok(false);
     }
     let source = dir.join(format!("{module}.py"));
@@ -87,6 +146,18 @@ fn has_matching_source(dir: &Path, filename: &OsStr) -> std::io::Result<bool> {
         Err(error) => return Err(error),
     };
     Ok(metadata.file_type().is_file())
+}
+
+/// Tests for a pytest version: dot-separated alphanumeric parts with a leading
+/// release number, plus an optional `+local` part (`9.2.0`, `8.4.0rc1`,
+/// `9.1.0.dev3+g1a2b3c4`).
+fn pytest_version(text: &str) -> bool {
+    let (public, local) = text.split_once('+').unwrap_or((text, "x"));
+    let parts = |text: &str| {
+        text.split('.')
+            .all(|part| !part.is_empty() && part.bytes().all(|b| b.is_ascii_alphanumeric()))
+    };
+    public.split('.').next().is_some_and(digits) && parts(public) && parts(local)
 }
 
 /// Checks `dir/CACHEDIR.TAG` for the standard signature, without following symlinks.
@@ -105,7 +176,7 @@ pub(super) fn has_valid_tag(dir: &Path) -> std::io::Result<bool> {
 
 #[cfg(test)]
 mod tests {
-    use super::{CACHEDIR_SIGNATURE, has_valid_tag};
+    use super::{CACHEDIR_SIGNATURE, Protection, has_valid_tag};
     use crate::rules::{NestedProjectPolicy, recognize};
     use std::{fs, path::Path};
     use tempfile::tempdir;
@@ -133,6 +204,78 @@ mod tests {
 
         fs::write(output.join("stray"), "").unwrap();
         assert!(recognize(&output, &parent).unwrap().is_none());
+    }
+
+    #[test]
+    fn venv_requires_only_standard_top_level_entries() {
+        let (_root, parent, output) = setup(".venv");
+        fs::write(parent.join("requirements.txt"), "").unwrap();
+        // The layout of `python3.14 -m venv`, plus uv's tag and lock.
+        fs::create_dir_all(output.join("bin")).unwrap();
+        fs::create_dir_all(output.join("include")).unwrap();
+        fs::create_dir_all(output.join("lib/python3.14/site-packages")).unwrap();
+        fs::write(output.join("bin/python"), "").unwrap();
+        fs::write(output.join("pyvenv.cfg"), "home = /usr/bin\n").unwrap();
+        fs::write(output.join(".gitignore"), "*\n").unwrap();
+        fs::write(output.join("CACHEDIR.TAG"), CACHEDIR_SIGNATURE).unwrap();
+        fs::write(output.join(".lock"), "").unwrap();
+        let protection = || {
+            recognize(&output, &parent)
+                .unwrap()
+                .unwrap()
+                .rule
+                .protection
+        };
+        let found = recognize(&output, &parent).unwrap().unwrap();
+        assert_eq!(
+            found.rule.nested_projects,
+            NestedProjectPolicy::IncludeContents
+        );
+        assert_eq!(protection(), None);
+
+        fs::write(output.join("notes.txt"), "keep me").unwrap();
+        assert_eq!(protection(), Some(Protection::UnexpectedEntry));
+        fs::remove_file(output.join("notes.txt")).unwrap();
+        fs::create_dir(output.join("data")).unwrap();
+        assert_eq!(protection(), Some(Protection::UnexpectedEntry));
+    }
+
+    #[test]
+    fn bytecode_accepts_pytest_rewrites_but_not_near_misses() {
+        let (_root, parent, output) = setup("__pycache__");
+        fs::write(parent.join("test_x.py"), "").unwrap();
+        let pyc = output.join("test_x.cpython-314-pytest-9.2.0.pyc");
+        fs::write(&pyc, "").unwrap();
+        fs::write(output.join("test_x.cpython-314.pyc"), "").unwrap();
+        assert_build(&parent, &output);
+        fs::remove_file(&pyc).unwrap();
+        for near_miss in [
+            "test_x.cpython-314-pytest-.pyc",
+            "test_x.cpython-314-pytest-9..0.pyc",
+            "test_x.cpython-314-pytest-v9.2.0.pyc",
+            "test_x.cpython-314-pytest-9.2.0-x.pyc",
+            "test_x.cpython-314-pytest-9.2.0.opt-1.pyc",
+            "test_x.cpython-314.opt-1-pytest-9.2.0.pyc",
+            "test_x.cpython-314-pytes-9.2.0.pyc",
+            "test_x.cpython-3a-pytest-9.2.0.pyc",
+        ] {
+            let path = output.join(near_miss);
+            fs::write(&path, "").unwrap();
+            assert!(
+                recognize(&output, &parent).unwrap().is_none(),
+                "{near_miss}"
+            );
+            fs::remove_file(path).unwrap();
+        }
+        for accepted in [
+            "test_x.cpython-314-pytest-8.4.0rc1.pyc",
+            "test_x.cpython-314-pytest-9.1.0.dev3+g1a2b3c4.pyc",
+        ] {
+            let path = output.join(accepted);
+            fs::write(&path, "").unwrap();
+            assert_build(&parent, &output);
+            fs::remove_file(path).unwrap();
+        }
     }
 
     #[test]

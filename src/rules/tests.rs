@@ -123,6 +123,15 @@ fn rules_accept_signatures_and_reject_near_misses() {
         ),
         (".build", &["project:Package.swift", "output:build.db"]),
         (
+            ".build",
+            &[
+                "project:Package.swift",
+                "output:workspace-state.json",
+                "output:manifest.pif",
+                "output:out/Intermediates.noindex/XCBuildData/build.db",
+            ],
+        ),
+        (
             "node_modules",
             &[
                 "project:package.json",
