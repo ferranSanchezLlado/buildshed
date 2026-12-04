@@ -1,10 +1,10 @@
-//! Recognizes build output from Maven and Gradle projects.
-use super::{Context, any, directory, file, layout, owner};
-use std::path::{Component, Path, PathBuf};
+//! Maven and Gradle build output.
+use super::{Context, Match, any, directory, file, layout, owner, plain_relative};
+use std::path::{Path, PathBuf};
 
-/// Matches a Gradle build directory with generated compiler markers.
-pub(super) fn gradle(ctx: &Context<'_>) -> crate::Result<Option<super::Match>> {
-    Ok((ctx.name == "build"
+/// Matches a Gradle build directory holding generated compiler state.
+pub(super) fn gradle(ctx: &Context<'_>) -> Option<Match> {
+    (ctx.name == "build"
         && (file(ctx.parent, "build.gradle") || file(ctx.parent, "build.gradle.kts"))
         && (directory(ctx.output, "intermediates")
             || directory(ctx.output, "generated/sources")
@@ -15,39 +15,34 @@ pub(super) fn gradle(ctx: &Context<'_>) -> crate::Result<Option<super::Match>> {
                     ctx.output,
                     "tmp/compileKotlin/previous-compilation-data.bin",
                 ))))
-    .then(|| super::Match::build("use the project's Gradle build task")))
+    .then(|| Match::build("use the project's Gradle build task"))
 }
 
 /// Matches Gradle's `.gradle/buildOutputCleanup` cache in a settings-file project.
-pub(super) fn gradle_cleanup(ctx: &Context<'_>) -> crate::Result<Option<super::Match>> {
-    Ok((ctx.name == "buildOutputCleanup"
+pub(super) fn gradle_cleanup(ctx: &Context<'_>) -> Option<Match> {
+    (ctx.name == "buildOutputCleanup"
         && file(ctx.output, "cache.properties")
         && layout(ctx.parent, &[".gradle"]).is_some_and(|project| {
             project.starts_with(ctx.scope)
                 && any(project, &["settings.gradle", "settings.gradle.kts"])
         }))
-    .then(|| super::Match::build("rerun the Gradle build")))
+    .then(|| Match::build("rerun the Gradle build"))
 }
 
-/// Find the nearest Maven project in scope and recognize its configured output.
-pub(super) fn maven(ctx: &Context<'_>) -> crate::Result<Option<super::Match>> {
-    Ok(maven_output(ctx))
-}
-
-fn maven_output(ctx: &Context<'_>) -> Option<super::Match> {
-    let (parent, output, scope) = (ctx.parent, ctx.output, ctx.scope);
-    if !output.starts_with(scope) || !directory(output, "maven-status") {
+/// Matches the nearest in-scope Maven project's configured build directory.
+pub(super) fn maven(ctx: &Context<'_>) -> Option<Match> {
+    if !ctx.output.starts_with(ctx.scope) || !directory(ctx.output, "maven-status") {
         return None;
     }
-    let project = owner(parent, scope, &["pom.xml"])?;
+    let project = owner(ctx.parent, ctx.scope, &["pom.xml"])?;
     let expected = project.join(maven_build_directory(project)?);
-    (expected == output)
-        .then(|| super::Match::build("use the project's Maven wrapper or mvn package"))
+    (expected == ctx.output).then(|| Match::build("use the project's Maven wrapper or mvn package"))
 }
 
+/// Reads `project.build.directory` from `pom.xml`, defaulting to `target`.
+/// Duplicates, interpolation and non-literal paths make it unknowable.
 fn maven_build_directory(project: &Path) -> Option<PathBuf> {
-    let path = project.join("pom.xml");
-    let xml = crate::fs::read_regular(&path, 128 * 1024)?;
+    let xml = crate::fs::read_regular(&project.join("pom.xml"), 128 * 1024)?;
     let doc = roxmltree::Document::parse(std::str::from_utf8(&xml).ok()?).ok()?;
     let root = doc.root_element();
     if root.tag_name().name() != "project"
@@ -77,13 +72,5 @@ fn maven_build_directory(project: &Path) -> Option<PathBuf> {
         return None;
     }
     let raw = node.text()?.trim();
-    let path = Path::new(raw);
-    if raw.is_empty()
-        || raw.contains('$')
-        || path.is_absolute()
-        || !path.components().all(|c| matches!(c, Component::Normal(_)))
-    {
-        return None;
-    }
-    Some(path.to_path_buf())
+    (!raw.contains('$') && plain_relative(Path::new(raw))).then(|| raw.into())
 }

@@ -1,5 +1,5 @@
 //! npm's project-owned cacache content blobs.
-use super::{Match, hex};
+use super::{Context, Match, hex, layout, owner};
 use crate::fs::read_regular;
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use sha2::{Digest, Sha512};
@@ -13,29 +13,24 @@ use std::{
 const LOCK_LIMIT: u64 = 32 * 1024 * 1024;
 const BLOB_LIMIT: u64 = 512 * 1024 * 1024;
 
-/// Match a complete cacache shard (`content-v2/sha512/aa/bb`).
-/// Each file in the shard is independently verified against its SHA-512 name
-/// and a public-registry lockfile entry before the shard can be removed.
-pub(super) fn recognize(ctx: &super::Context<'_>) -> crate::Result<Option<Match>> {
-    Ok(shard(ctx))
-}
-
-fn shard(ctx: &super::Context<'_>) -> Option<Match> {
-    let (parent, output, scope) = (ctx.parent, ctx.output, ctx.scope);
-    let second = output.file_name()?.to_str()?;
-    let first = parent.file_name()?.to_str()?;
+/// Matches a complete cacache shard (`content-v2/sha512/aa/bb`).
+///
+/// Each file in the shard must hash to its own name and to a public-registry
+/// lockfile entry before the shard can be removed.
+pub(super) fn recognize(ctx: &Context<'_>) -> Option<Match> {
+    let second = ctx.output.file_name()?.to_str()?;
+    let first = ctx.parent.file_name()?.to_str()?;
     if !hex(first.as_bytes(), 2) || !hex(second.as_bytes(), 2) {
         return None;
     }
-    let cacache = super::layout(output, &["content-v2", "sha512", "*", "*"])?;
-    let project = project_for_cache(cacache, scope)?;
-    let expected = lock_hashes(&project)?;
-    let dir_meta = output.symlink_metadata().ok()?;
-    if !dir_meta.is_dir() {
+    let cacache = layout(ctx.output, &["content-v2", "sha512", "*", "*"])?;
+    let project = project_for_cache(cacache, ctx.scope)?;
+    let expected = lock_hashes(project)?;
+    if !ctx.output.symlink_metadata().ok()?.is_dir() {
         return None;
     }
     let mut count = 0usize;
-    for entry in fs::read_dir(output).ok()? {
+    for entry in fs::read_dir(ctx.output).ok()? {
         let entry = entry.ok()?;
         if !entry.file_type().ok()?.is_file() {
             return None;
@@ -58,7 +53,8 @@ fn shard(ctx: &super::Context<'_>) -> Option<Match> {
     (count != 0).then(|| Match::cache("npm install (npm will refetch missing cache blobs)"))
 }
 
-fn project_for_cache(cacache: &Path, scope: &Path) -> Option<PathBuf> {
+/// Returns the project whose npm configuration names `cacache` as its cache.
+fn project_for_cache<'a>(cacache: &'a Path, scope: &Path) -> Option<&'a Path> {
     if cacache.file_name()? != "_cacache" {
         return None;
     }
@@ -76,47 +72,42 @@ fn project_for_cache(cacache: &Path, scope: &Path) -> Option<PathBuf> {
     {
         return None;
     }
-    let project = super::owner(cache_dir, scope, &["package.json", "package-lock.json"])?;
-    let env_cache =
-        std::env::var_os("npm_config_cache").or_else(|| std::env::var_os("NPM_CONFIG_CACHE"));
-    if let Some(value) = env_cache {
-        let configured = PathBuf::from(value);
-        let configured = if configured.is_absolute() {
-            configured
-        } else {
-            project.join(configured)
-        };
-        return (configured.join("_cacache") == cacache && configured.starts_with(project))
-            .then(|| project.to_owned());
-    }
-    let cfg = read_regular(&project.join(".npmrc"), 1024 * 1024)?;
-    let text = std::str::from_utf8(&cfg).ok()?;
-    // Accept a single literal local cache setting only. No interpolation,
-    // home expansion, environment values, or ambiguous duplicate assignments.
-    let values: Vec<_> = text
+    let project = owner(cache_dir, scope, &["package.json", "package-lock.json"])?;
+    // An absolute setting replaces the project prefix when joined.
+    let configured = match std::env::var_os("npm_config_cache")
+        .or_else(|| std::env::var_os("NPM_CONFIG_CACHE"))
+    {
+        Some(value) => project.join(value),
+        None => project.join(npmrc_cache(project)?),
+    };
+    (configured.join("_cacache") == cacache && configured.starts_with(project)).then_some(project)
+}
+
+/// Reads one literal, relative `cache=` setting from the project's `.npmrc`.
+///
+/// No interpolation, home expansion, environment values, or ambiguous duplicates.
+fn npmrc_cache(project: &Path) -> Option<PathBuf> {
+    let config = read_regular(&project.join(".npmrc"), 1024 * 1024)?;
+    let mut values = std::str::from_utf8(&config)
+        .ok()?
         .lines()
         .filter_map(|line| {
             let line = line.split('#').next()?.trim();
             let (key, value) = line.split_once('=')?;
             (key.trim() == "cache").then_some(value.trim())
-        })
-        .collect();
-    if values.len() != 1 {
-        return None;
-    }
-    let configured = Path::new(values[0]);
-    if configured.is_absolute()
-        || values[0].is_empty()
-        || values[0].contains('$')
-        || values[0].contains('~')
+        });
+    let value = values.next()?;
+    if values.next().is_some()
+        || Path::new(value).is_absolute()
+        || value.is_empty()
+        || value.contains(['$', '~'])
     {
         return None;
     }
-    let resolved = project.join(configured);
-    (resolved.join("_cacache") == cacache && resolved.starts_with(project))
-        .then_some(project.to_owned())
+    Some(value.into())
 }
 
+/// Collects SHA-512 integrity digests of public-registry packages in `package-lock.json`.
 fn lock_hashes(project: &Path) -> Option<HashSet<[u8; 64]>> {
     let bytes = read_regular(&project.join("package-lock.json"), LOCK_LIMIT)?;
     let value: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
@@ -154,6 +145,7 @@ fn public_registry_url(url: &str) -> bool {
         })
 }
 
+/// Hashes a bounded regular file and compares it with `expected`.
 fn verify_blob(path: &Path, expected: &[u8; 64]) -> bool {
     let Ok(file) = crate::fs::open_regular(path) else {
         return false;

@@ -1,5 +1,8 @@
-//! Strict recognition of project-local Julia precompile caches.
-use super::{Context, Match};
+//! Project-local Julia precompile caches (`.julia/compiled/vX.Y/Package`).
+//!
+//! Every `.ji` file must carry a slug derived from a package UUID the project
+//! declares, and a header for a format that has no paired native image.
+use super::{Context, Match, digits};
 use std::{fs, io::Read, path::Path};
 
 const MANIFESTS: &[&str] = &["Project.toml", "JuliaProject.toml"];
@@ -9,6 +12,7 @@ const TOML_LIMIT: u64 = 4 * 1024 * 1024;
 const JI_HEADER_LIMIT: u64 = 16 * 1024;
 const SLUG_CHARS: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
 
+/// Matches a package's compiled cache when every entry is a verified `.ji` file.
 pub(super) fn recognize(ctx: &Context<'_>) -> crate::Result<Option<Match>> {
     let output = ctx.output;
     let Some((project, package_name, version_dir)) = project_layout(output) else {
@@ -32,10 +36,10 @@ pub(super) fn recognize(ctx: &Context<'_>) -> crate::Result<Option<Match>> {
         return Ok(None);
     }
 
-    let Some(project_toml) = read_toml_marker(project, MANIFESTS)? else {
+    let Some(project_toml) = read_project(project) else {
         return Ok(None);
     };
-    let Some(manifest) = read_manifest(project, version_dir)? else {
+    let Some(manifest) = read_manifest(project, version_dir) else {
         return Ok(None);
     };
     let mut identities = manifest_package_uuids(&manifest, package_name);
@@ -56,7 +60,7 @@ pub(super) fn recognize(ctx: &Context<'_>) -> crate::Result<Option<Match>> {
     for entry in fs::read_dir(output)? {
         let entry = entry?;
         let ty = entry.file_type()?;
-        if ty.is_symlink() || ty.is_dir() || !ty.is_file() {
+        if !ty.is_file() {
             return Ok(None);
         }
         let Some(filename) = entry.file_name().to_str().map(str::to_owned) else {
@@ -100,57 +104,44 @@ fn valid_package_name(name: &str) -> bool {
     !name.is_empty() && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
 }
 
+/// Accepts `vMAJOR.MINOR`.
 fn valid_version_dir(name: &str) -> bool {
-    let Some(version) = name.strip_prefix('v') else {
-        return false;
-    };
-    let mut pieces = version.split('.');
-    pieces
-        .next()
-        .is_some_and(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()))
-        && pieces
-            .next()
-            .is_some_and(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()))
-        && pieces.next().is_none()
+    name.strip_prefix('v')
+        .and_then(|version| version.split_once('.'))
+        .is_some_and(|(major, minor)| digits(major) && digits(minor))
 }
 
-fn read_toml_marker(dir: &Path, names: &[&str]) -> crate::Result<Option<toml::Value>> {
-    for name in names {
-        let path = dir.join(name);
-        let Some(bytes) = crate::fs::read_regular(&path, TOML_LIMIT) else {
-            continue;
-        };
-        if let Ok(value) = toml::from_str::<toml::Value>(&String::from_utf8_lossy(&bytes)) {
-            return Ok(Some(value));
-        }
-    }
-    Ok(None)
+/// Parses a bounded TOML file, decoding invalid UTF-8 lossily.
+fn read_toml(path: &Path) -> Option<toml::Value> {
+    let bytes = crate::fs::read_regular(path, TOML_LIMIT)?;
+    toml::from_str(&String::from_utf8_lossy(&bytes)).ok()
 }
 
-fn read_manifest(project: &Path, version_dir: &str) -> crate::Result<Option<toml::Value>> {
-    let Some(version) = version_dir.strip_prefix('v') else {
-        return Ok(None);
-    };
+/// Reads the first parseable project file.
+fn read_project(project: &Path) -> Option<toml::Value> {
+    MANIFESTS
+        .iter()
+        .find_map(|name| read_toml(&project.join(name)))
+}
+
+/// Reads the first nonempty manifest that applies to this Julia version.
+fn read_manifest(project: &Path, version_dir: &str) -> Option<toml::Value> {
+    let version = version_dir.strip_prefix('v')?;
     let candidates = [
         format!("Manifest-v{version}.toml"),
         format!("JuliaManifest-v{version}.toml"),
         "Manifest.toml".to_owned(),
         "JuliaManifest.toml".to_owned(),
     ];
-    for name in candidates {
-        let Some(bytes) = crate::fs::read_regular(&project.join(name), TOML_LIMIT) else {
-            continue;
-        };
-        if let Ok(parsed) = toml::from_str::<toml::Value>(&String::from_utf8_lossy(&bytes))
-            && !parsed.as_table().is_none_or(|table| table.is_empty())
-            && manifest_version_matches(&parsed, version)
-        {
-            return Ok(Some(parsed));
-        }
-    }
-    Ok(None)
+    candidates.iter().find_map(|name| {
+        read_toml(&project.join(name)).filter(|parsed| {
+            !parsed.as_table().is_none_or(|table| table.is_empty())
+                && manifest_version_matches(parsed, version)
+        })
+    })
 }
 
+/// A manifest without `julia_version` applies to every version.
 fn manifest_version_matches(manifest: &toml::Value, cache_version: &str) -> bool {
     let Some(declared) = manifest.get("julia_version").and_then(toml::Value::as_str) else {
         return true;
@@ -164,6 +155,7 @@ fn manifest_version_matches(manifest: &toml::Value, cache_version: &str) -> bool
     major == cache_major && minor.split('.').next() == Some(cache_minor)
 }
 
+/// UUIDs the manifest records for `package`, in either manifest format.
 fn manifest_package_uuids(manifest: &toml::Value, package: &str) -> Vec<String> {
     let mut found = Vec::new();
     // Manifest format 2: [deps] -> package -> [[package]] entries.
@@ -226,6 +218,7 @@ fn package_slug(uuid: &str) -> String {
     slug
 }
 
+/// Extracts the slug from a `SLUG_KEY.ji` cache filename.
 fn ji_slug(name: &str) -> Option<&str> {
     let stem = name.strip_suffix(".ji")?;
     let (slug, key) = stem.split_once('_')?;
@@ -236,6 +229,7 @@ fn ji_slug(name: &str) -> Option<&str> {
     .then_some(slug)
 }
 
+/// Accepts only a well-formed `.ji` header whose format has no paired native image.
 fn julia_ji_header(path: &Path) -> crate::Result<bool> {
     let Ok(file) = crate::fs::open_regular(path) else {
         return Ok(false);
@@ -283,6 +277,7 @@ fn julia_ji_header(path: &Path) -> crate::Result<bool> {
     Ok(header.len() >= pos + 24)
 }
 
+/// The user's own depot is shared, never project-local.
 fn is_global_depot(output: &Path) -> bool {
     let Some(home) = std::env::var_os("HOME") else {
         return false;

@@ -1,4 +1,20 @@
-//! Git index and ignore queries. Discovery can reuse snapshots; cleanup verifies each path afresh.
+//! Git protection: a path is safe to touch only if no enclosing repository
+//! tracks it and its owning worktree ignores it. Other VCS markers always protect.
+//!
+//! Discovery reuses one [`VerifiedWorktrees`] across many paths; cleanup uses a
+//! fresh one per path, so it always sees the current repository state.
+//!
+//! ```text
+//! path ─▶ each ancestor with .git, nearest first
+//!           │
+//!           ├─ tracked?  first query in a worktree: live `git ls-files`
+//!           │            next query: load the index once, if it fits the budget
+//!           │            (4 MiB per worktree, 16 MiB total), then look up ASCII
+//!           │            paths in memory; anything else stays a live query
+//!           │
+//!           └─ ignored?  owning worktree only, via one long-lived
+//!                        `git check-ignore --stdin` stream, restarted on failure
+//! ```
 
 mod git;
 mod ignore;
@@ -19,10 +35,11 @@ use std::{
     path::{Path, PathBuf},
 };
 
+/// Metadata directories of version control systems other than Git.
 pub(crate) const OTHER_VCS: [&str; 5] = [".hg", ".svn", ".bzr", "_darcs", ".jj"];
 
-#[derive(Default)]
 /// Caches repository checks while discovering paths that may be modified.
+#[derive(Default)]
 pub(crate) struct VerifiedWorktrees {
     roots: HashMap<PathBuf, IndexCache>,
     index_bytes: usize,
@@ -30,9 +47,12 @@ pub(crate) struct VerifiedWorktrees {
     ignore: Option<(PathBuf, IgnoreProcess)>,
 }
 
+/// Per-worktree index state; a worktree has an entry once `git rev-parse` verified it.
 enum IndexCache {
+    /// Verified; the next tracked query loads the index.
     Pending,
     Ready(TrackedPaths),
+    /// Too large or unreadable; every query asks Git.
     Unavailable,
 }
 
@@ -167,6 +187,7 @@ fn ignored(
     relative: &OsStr,
 ) -> io::Result<bool> {
     if !matches!(ignore, Some((owner, _)) if owner == root) {
+        // Stop the previous stream before starting another.
         *ignore = None;
         *ignore = Some((root.to_owned(), IgnoreProcess::start(root)?));
     }

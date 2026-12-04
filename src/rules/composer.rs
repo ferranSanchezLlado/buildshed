@@ -1,38 +1,42 @@
-//! Recognizes Composer dependency installs and PHPUnit caches.
+//! Composer dependency installs and PHPUnit result caches.
 use super::{Context, Match, any, file, owner};
-use std::path::Path;
+use std::path::{Component, Path, PathBuf};
+
+const MANIFEST_LIMIT: u64 = 256 * 1024;
 
 /// Matches PHPUnit's result cache directory.
-pub(super) fn phpunit(ctx: &Context<'_>) -> crate::Result<Option<Match>> {
-    Ok((ctx.name == ".phpunit.cache"
+pub(super) fn phpunit(ctx: &Context<'_>) -> Option<Match> {
+    (ctx.name == ".phpunit.cache"
         && file(ctx.parent, "composer.json")
         && any(ctx.parent, &["phpunit.xml", "phpunit.xml.dist"])
         && file(ctx.output, "test-results"))
-    .then(|| Match::build("rerun the PHPUnit test suite")))
+    .then(|| Match::build("rerun the PHPUnit test suite"))
 }
 
-/// Matches Composer's installed vendor tree in its configured location.
-/// Called only after terminal dispatch has confirmed Composer output markers.
-pub(super) fn vendor_claimed(ctx: &Context<'_>) -> crate::Result<Option<Match>> {
-    Ok(vendor(ctx))
+/// Detects Composer's install record, which claims the candidate for [`vendor`].
+pub(super) fn has_output_markers(output: &Path) -> bool {
+    file(output, "composer/installed.json")
 }
 
-fn vendor(ctx: &Context<'_>) -> Option<Match> {
-    let (parent, output, scope) = (ctx.parent, ctx.output, ctx.scope);
-    if !output.starts_with(scope) {
+/// Matches a locked project's installed vendor tree at its configured location.
+pub(super) fn vendor(ctx: &Context<'_>) -> Option<Match> {
+    if !ctx.output.starts_with(ctx.scope) {
         return None;
     }
-    let project = owner(parent, scope, &["composer.json"])?;
+    let project = owner(ctx.parent, ctx.scope, &["composer.json"])?;
     if !file(project, "composer.lock") {
         return None;
     }
     let configured = match std::env::var_os("COMPOSER_VENDOR_DIR") {
-        Some(value) => std::path::PathBuf::from(value),
+        Some(value) => PathBuf::from(value),
         None => configured_vendor_dir(project)?,
     };
     let project = project.canonicalize().ok()?;
-    let candidate = output.canonicalize().ok()?;
-    if !is_safe_vendor_dir(&configured) {
+    let candidate = ctx.output.canonicalize().ok()?;
+    // Reject empty and traversing overrides before joining paths.
+    if configured.as_os_str().is_empty()
+        || configured.components().any(|c| c == Component::ParentDir)
+    {
         return None;
     }
     let expected = project.join(configured);
@@ -41,23 +45,9 @@ fn vendor(ctx: &Context<'_>) -> Option<Match> {
         .then(|| Match::cache("composer install"))
 }
 
-/// Reject empty and traversing vendor-directory overrides before joining paths.
-fn is_safe_vendor_dir(path: &Path) -> bool {
-    !path.as_os_str().is_empty()
-        && !path
-            .components()
-            .any(|component| matches!(component, std::path::Component::ParentDir))
-}
-
-pub(super) fn has_output_markers(output: &Path) -> bool {
-    file(output, "composer/installed.json")
-}
-
-const MANIFEST_LIMIT: u64 = 256 * 1024;
-
-fn configured_vendor_dir(project: &Path) -> Option<std::path::PathBuf> {
-    let path = project.join("composer.json");
-    let bytes = crate::fs::read_regular(&path, MANIFEST_LIMIT)?;
+/// Reads `config.vendor-dir` from `composer.json`, defaulting to `vendor`.
+fn configured_vendor_dir(project: &Path) -> Option<PathBuf> {
+    let bytes = crate::fs::read_regular(&project.join("composer.json"), MANIFEST_LIMIT)?;
     let value: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
     value.as_object()?;
     if let Some(config) = value.get("config") {
@@ -89,15 +79,15 @@ mod tests {
             name: ".phpunit.cache",
             scope: parent,
         };
-        assert_eq!(phpunit(&ctx).unwrap(), None);
+        assert_eq!(phpunit(&ctx), None);
         fs::write(parent.join("phpunit.xml.dist"), "<phpunit/>").unwrap();
         assert_eq!(
-            phpunit(&ctx).unwrap(),
+            phpunit(&ctx),
             Some(Match::build("rerun the PHPUnit test suite"))
         );
         fs::remove_file(output.join("test-results")).unwrap();
         fs::create_dir(output.join("test-results")).unwrap();
-        assert_eq!(phpunit(&ctx).unwrap(), None);
+        assert_eq!(phpunit(&ctx), None);
     }
 
     #[test]

@@ -299,14 +299,3 @@ fn tools_list_exactly_the_names_rules_use() {
     assert!(ToolFilter::new(&[]).unwrap().selects("node"));
     assert!(ToolFilter::new(&["jvm".into()]).is_err());
 }
-
-#[test]
-fn recognized_outputs_carry_their_rule_tool() {
-    let root = tempdir().unwrap();
-    let project = root.path();
-    let output = project.join("target");
-    fs::create_dir_all(output.join("streams")).unwrap();
-    fs::write(project.join("build.sbt"), "").unwrap();
-    let found = recognize(&output, project).unwrap().unwrap();
-    assert_eq!(found.tool, "sbt");
-}

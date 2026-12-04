@@ -1,10 +1,11 @@
-//! Project-local Bazel build output and Zig build cache signatures.
+//! Project-local Bazel build output and Zig build caches.
 
 use super::{Context, Match, any, directory, file, hex, layout, owner};
 use std::{fs, io, io::Read, path::Path};
 
 const BAZEL_MANIFESTS: &[&str] = &["MODULE.bazel", "REPO.bazel", "WORKSPACE.bazel", "WORKSPACE"];
 
+/// Matches a project's local Zig cache, never the global one.
 pub(super) fn zig(ctx: &Context<'_>) -> crate::Result<Option<Match>> {
     let named = matches!(ctx.name, ".zig-cache" | "zig-cache");
     Ok(
@@ -13,6 +14,7 @@ pub(super) fn zig(ctx: &Context<'_>) -> crate::Result<Option<Match>> {
     )
 }
 
+/// Matches `bazel-out` inside an output base that names this workspace.
 pub(super) fn bazel(ctx: &Context<'_>) -> crate::Result<Option<Match>> {
     Ok((ctx.name == "bazel-out" && bazel_output(ctx)?)
         .then(|| Match::build("rerun the project's Bazel build")))
@@ -45,6 +47,7 @@ fn zig_cache(ctx: &Context<'_>) -> io::Result<bool> {
     Ok(false)
 }
 
+/// Requires a compiled build runner and no runtime libraries from a global cache.
 fn zig_build_runner(outputs: &Path) -> io::Result<bool> {
     let mut has_runner = false;
     for entry in fs::read_dir(outputs)? {

@@ -7,9 +7,12 @@ use std::{
     path::Path,
 };
 
+/// Memory budget for one worktree's cached index.
 pub(super) const INDEX_LIMIT: usize = 4 * 1024 * 1024;
+/// Memory budget for all cached indexes together.
 pub(super) const TOTAL_INDEX_LIMIT: usize = 16 * 1024 * 1024;
 
+/// Tracked paths, ASCII-lowercased and sorted, packed into one buffer.
 pub(super) struct TrackedPaths {
     names: Box<[u8]>,
     paths: Box<[Range<usize>]>,

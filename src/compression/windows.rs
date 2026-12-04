@@ -35,6 +35,8 @@ pub(super) type FileId = (u64, [u8; 16]);
 /// A change time in 100-nanosecond intervals.
 pub(super) type Time = i64;
 
+/// Reject executables, links, special attributes, extra streams and extended
+/// attributes; otherwise capture the handle's stamp.
 pub(super) fn eligible_stamp(path: &Path) -> io::Result<Option<Stamp>> {
     // Filesystem/API/sharing failures make only this file ineligible; during
     // revalidation, None differs from the original stamp and prevents removal.
@@ -51,6 +53,7 @@ pub(super) fn sync_parent_dir(_: &Path) -> io::Result<()> {
     Ok(())
 }
 
+/// Reads one fixed-size `GetFileInformationByHandleEx` structure.
 fn info<T>(handle: HANDLE, class: FILE_INFO_BY_HANDLE_CLASS) -> io::Result<T> {
     let mut value = std::mem::MaybeUninit::<T>::uninit();
     let ok = unsafe {
@@ -93,6 +96,7 @@ fn ordinary_stream_only(handle: HANDLE) -> io::Result<bool> {
         && &bytes[24..24 + DEFAULT_NAME.len()] == DEFAULT_NAME)
 }
 
+/// Reports whether the file carries NTFS extended attributes.
 fn has_extended_attributes(handle: HANDLE) -> io::Result<bool> {
     let mut result = FILE_EA_INFORMATION::default();
     let mut status = IO_STATUS_BLOCK::default();
@@ -117,7 +121,7 @@ fn has_extended_attributes(handle: HANDLE) -> io::Result<bool> {
     Ok(result.EaSize != 0)
 }
 
-fn read_stamp(path: &Path) -> io::Result<Option<super::eligible::Stamp>> {
+fn read_stamp(path: &Path) -> io::Result<Option<Stamp>> {
     let file = crate::fs::open_reparse_point(path)?;
     let handle = file.as_raw_handle().cast();
     let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
@@ -145,10 +149,11 @@ fn read_stamp(path: &Path) -> io::Result<Option<super::eligible::Stamp>> {
     Ok(Some(stamp(handle, standard, basic)?))
 }
 
+/// Compare the scan-time stamp with one read afresh from the opened handle.
 pub(super) fn matches_stamp(
     file: &File,
     _opened: &fs::Metadata,
-    stamp: &super::eligible::Stamp,
+    stamp: &Stamp,
 ) -> io::Result<bool> {
     let handle = file.as_raw_handle().cast();
     Ok(&self::stamp(
@@ -162,9 +167,9 @@ fn stamp(
     handle: HANDLE,
     standard: FILE_STANDARD_INFO,
     basic: FILE_BASIC_INFO,
-) -> io::Result<super::eligible::Stamp> {
+) -> io::Result<Stamp> {
     let id: FILE_ID_INFO = info(handle, FileIdInfo)?;
-    Ok(super::eligible::Stamp {
+    Ok(Stamp {
         identity: (id.VolumeSerialNumber, id.FileId.Identifier),
         bytes: standard.EndOfFile.max(0) as u64,
         modified: basic.LastWriteTime,
@@ -172,11 +177,13 @@ fn stamp(
     })
 }
 
+/// Allocated size in bytes, read from the handle.
 pub(super) fn allocated(file: &File, _metadata: &fs::Metadata) -> io::Result<u64> {
     let standard: FILE_STANDARD_INFO = info(file.as_raw_handle().cast(), FileStandardInfo)?;
     Ok(standard.AllocationSize.max(0) as u64)
 }
 
+/// Reports whether `path` still names the file open as `file`.
 pub(super) fn same_file(file: &File, path: &Path) -> io::Result<bool> {
     let other = File::options()
         .access_mode(0)

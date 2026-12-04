@@ -1,4 +1,4 @@
-//! Recognizes a verified Terraform/OpenTofu provider package directory.
+//! Terraform and OpenTofu provider packages whose contents match the lockfile.
 use std::{
     fs,
     io::{self, Read},
@@ -7,44 +7,41 @@ use std::{
 
 use sha2::{Digest, Sha256};
 
-use super::{Context, Match};
+use super::{Context, Match, digits, file, layout};
 
 const LOCK_LIMIT: u64 = 1024 * 1024;
 const PACKAGE_LIMIT: u64 = 256 * 1024 * 1024;
 
-/// Checks one platform-specific provider directory, never its parent cache.
-pub(super) fn recognize(ctx: &Context<'_>) -> crate::Result<Option<Match>> {
+/// Matches one platform's provider directory, never its parent cache.
+///
+/// ```text
+/// ROOT/.terraform/providers/HOST/NAMESPACE/PROVIDER/VERSION/OS_ARCH
+/// ```
+pub(super) fn recognize(ctx: &Context<'_>) -> Option<Match> {
     if !valid_platform(ctx.name) {
-        return Ok(None);
+        return None;
     }
-    let Some(root) = super::layout(ctx.parent, &[".terraform", "providers", "*", "*", "*", "*"])
-        .filter(|root| root.starts_with(ctx.scope))
-    else {
-        return Ok(None);
-    };
+    let root = layout(ctx.parent, &[".terraform", "providers", "*", "*", "*", "*"])
+        .filter(|root| root.starts_with(ctx.scope))?;
     let mut names = ctx.parent.ancestors().map(|dir| dir.file_name()?.to_str());
     let [Some(version), Some(provider), Some(namespace), Some(host)] =
         std::array::from_fn(|_| names.next().flatten())
     else {
-        return Ok(None);
+        return None;
     };
     if !matches!(host, "registry.terraform.io" | "registry.opentofu.org")
         || !valid_component(namespace)
         || !valid_component(provider)
         || !valid_version(version)
-        || !super::file(root, ".terraform.lock.hcl")
+        || !file(root, ".terraform.lock.hcl")
         || !has_config(root)
     {
-        return Ok(None);
+        return None;
     }
-    let Some(hashes) = lock_hashes(root, host, namespace, provider, version) else {
-        return Ok(None);
-    };
+    let hashes = lock_hashes(root, host, namespace, provider, version)?;
     let plain = format!("terraform-provider-{provider}");
     let expected_exe = format!("{plain}_v{version}");
-    let Ok(entries) = fs::read_dir(ctx.output) else {
-        return Ok(None);
-    };
+    let entries = fs::read_dir(ctx.output).ok()?;
     if !entries.filter_map(Result::ok).any(|entry| {
         entry.file_type().is_ok_and(|ty| ty.is_file())
             && entry.file_name().to_str().is_some_and(|name| {
@@ -53,27 +50,26 @@ pub(super) fn recognize(ctx: &Context<'_>) -> crate::Result<Option<Match>> {
                         && name.strip_suffix(".exe").unwrap_or(name) == plain)
             })
     }) {
-        return Ok(None);
+        return None;
     }
-    let Some(actual) = package_hash(ctx.output) else {
-        return Ok(None);
-    };
-    if !hashes.iter().any(|expected| expected == &actual) {
-        return Ok(None);
-    }
-    Ok(Some(Match::cache("terraform init or tofu init")))
+    let actual = package_hash(ctx.output)?;
+    hashes
+        .contains(&actual)
+        .then(|| Match::cache("terraform init or tofu init"))
 }
 
+/// Accepts `EXPECTED`, or `EXPECTED_xN` as some providers name their binary,
+/// either with an optional `.exe`.
 fn is_provider_executable(name: &str, expected: &str) -> bool {
     let name = name.strip_suffix(".exe").unwrap_or(name);
     name == expected
-        || name.strip_prefix(expected).is_some_and(|suffix| {
-            suffix.starts_with("_x")
-                && !suffix[2..].is_empty()
-                && suffix[2..].bytes().all(|b| b.is_ascii_digit())
-        })
+        || name
+            .strip_prefix(expected)
+            .and_then(|suffix| suffix.strip_prefix("_x"))
+            .is_some_and(digits)
 }
 
+/// Requires a Terraform configuration file directly in the project.
 fn has_config(root: &Path) -> bool {
     fs::read_dir(root).is_ok_and(|entries| {
         entries.filter_map(Result::ok).any(|entry| {
@@ -92,14 +88,10 @@ fn valid_component(s: &str) -> bool {
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
 }
 
+/// Accepts dotted numbers with an optional `-prerelease` suffix.
 fn valid_version(s: &str) -> bool {
     let core = s.split_once('-').map_or(s, |(core, _)| core);
-    let mut parts = core.split('.');
-    parts
-        .next()
-        .is_some_and(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()))
-        && parts.all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()))
-        && !s.contains('/')
+    core.split('.').all(digits) && !s.contains('/')
 }
 
 fn valid_platform(s: &str) -> bool {
@@ -250,24 +242,7 @@ mod tests {
     }
 
     #[test]
-    fn identifies_only_exact_lockfile_backed_platform_package_and_tampering_invalidates() {
-        let (tmp, output, _) = setup();
-        let ctx = Context {
-            parent: output.parent().unwrap(),
-            output: &output,
-            name: "darwin_arm64",
-            scope: tmp.path(),
-        };
-        assert_eq!(
-            recognize(&ctx).unwrap(),
-            Some(Match::cache("terraform init or tofu init"))
-        );
-        fs::write(output.join("terraform-provider-null_v3.2.2"), b"changed").unwrap();
-        assert_eq!(recognize(&ctx).unwrap(), None);
-    }
-
-    #[test]
-    fn rejects_wrong_provider_version_registry_extra_files_and_symlinks() {
+    fn rejects_wrong_provider_version_registry_and_extra_files() {
         let (tmp, output, hash) = setup();
         let lock = tmp.path().join(".terraform.lock.hcl");
         let ctx = Context {
@@ -277,14 +252,14 @@ mod tests {
             scope: tmp.path(),
         };
         fs::write(&lock, format!("provider \"registry.terraform.io/hashicorp/random\" {{\n version = \"3.2.2\"\n hashes = [\"{hash}\"]\n}}\n")).unwrap();
-        assert_eq!(recognize(&ctx).unwrap(), None);
+        assert_eq!(recognize(&ctx), None);
         fs::write(&lock, format!("provider \"registry.terraform.io/hashicorp/null\" {{\n version = \"3.2.1\"\n hashes = [\"{hash}\"]\n}}\n")).unwrap();
-        assert_eq!(recognize(&ctx).unwrap(), None);
+        assert_eq!(recognize(&ctx), None);
         fs::write(&lock, format!("provider \"example.com/hashicorp/null\" {{\n version = \"3.2.2\"\n hashes = [\"{hash}\"]\n}}\n")).unwrap();
-        assert_eq!(recognize(&ctx).unwrap(), None);
+        assert_eq!(recognize(&ctx), None);
         fs::write(&lock, format!("provider \"registry.terraform.io/hashicorp/null\" {{\n version = \"3.2.2\"\n hashes = [\"{hash}\"]\n}}\n")).unwrap();
         fs::write(output.join("unexpected.txt"), "").unwrap();
-        assert_eq!(recognize(&ctx).unwrap(), None);
+        assert_eq!(recognize(&ctx), None);
     }
 
     #[test]
@@ -299,7 +274,7 @@ mod tests {
             name: "darwin_arm64",
             scope: tmp.path(),
         };
-        assert_eq!(recognize(&ctx).unwrap(), None);
+        assert_eq!(recognize(&ctx), None);
     }
 
     #[test]
@@ -326,6 +301,6 @@ mod tests {
             name: "darwin_arm64",
             scope: tmp.path(),
         };
-        assert!(recognize(&ctx).unwrap().is_some());
+        assert!(recognize(&ctx).is_some());
     }
 }

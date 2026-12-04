@@ -1,5 +1,24 @@
 //! Tree sizing that stops at the first protected entry. Sizing also records the
 //! newest modification time, from the metadata it already reads.
+//!
+//! Every entry is checked before it counts, and the first protection ends the walk:
+//!
+//! ```text
+//! entry ─▶ keep marker? ─▶ VCS metadata? ─▶ project manifest? ─▶ boundary or special?
+//!              │                │           (build output only)          │
+//!              └────────────────┴─────────────────┴──────────────────────┴─▶ Protected
+//! ```
+//!
+//! Directories are read in batches of 512 entries. A batch of 48 or more is
+//! shared among up to four scoped threads, each streaming its whole subtree
+//! without splitting again; a smaller batch is measured inline and its
+//! subdirectories may still split. Narrow roots thus reach wide build trees:
+//!
+//! ```text
+//! target/ ─▶ debug/ ─▶ deps/ (530 entries)
+//!                       ├─ batch 1 (512) ─▶ workers 1‥4, no further splitting
+//!                       └─ batch 2 (18)  ─▶ inline
+//! ```
 
 use crate::{
     fs::{EntryKind, EntryMetadata},
@@ -40,8 +59,8 @@ impl Size {
     }
 }
 
-#[derive(Debug, PartialEq)]
 /// Result of measuring a tree, or the reason measurement is refused.
+#[derive(Debug, PartialEq)]
 pub(crate) enum Measurement {
     Bytes(Size),
     Protected(Protection),
@@ -58,7 +77,7 @@ pub(crate) fn tree_size(dir: &Path, kind: TreeKind) -> io::Result<Measurement> {
     directory_size(dir, &metadata, kind, true)
 }
 
-/// Measures a directory's entries, optionally splitting work into batches.
+/// Measures a directory's entries, splitting them into parallel batches if allowed.
 fn directory_size(
     dir: &Path,
     metadata: &EntryMetadata,
@@ -69,8 +88,6 @@ fn directory_size(
         return Ok(Protected(Protection::GitAdministrativeDirectory));
     }
     let mut entries = fs::read_dir(dir)?;
-    // Narrow directories can lead to wide build trees. Once a batch splits,
-    // each worker streams its whole subtree without starting more workers.
     if !may_split {
         return entry_sizes(entries, metadata, kind, false);
     }
@@ -135,7 +152,7 @@ fn parallel_sizes(
     })
 }
 
-/// CMake writes its own Makefiles into the build tree. They do not mark a nested source project.
+/// CMake writes its own Makefiles into the build tree; they don't mark a nested project.
 fn generated_makefile(path: &Path) -> bool {
     use std::io::Read;
     if path.file_name().is_none_or(|name| name != "Makefile") {

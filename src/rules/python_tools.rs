@@ -1,13 +1,10 @@
-//! Recognize individual tox environments; a container or generic virtualenv is insufficient.
-use super::{Context, Match, file};
+//! Individual tox environments; a container or generic virtualenv is insufficient.
+use super::{Context, Match, file, layout};
 use crate::fs::read_regular;
 
-pub(super) fn recognize(ctx: &Context<'_>) -> crate::Result<Option<Match>> {
-    Ok(tox_env(ctx))
-}
-
-fn tox_env(ctx: &Context<'_>) -> Option<Match> {
-    let project = super::layout(ctx.parent, &[".tox"])?;
+/// Matches `.tox/NAME` when tox's own metadata names this environment.
+pub(super) fn recognize(ctx: &Context<'_>) -> Option<Match> {
+    let project = layout(ctx.parent, &[".tox"])?;
     if !project.starts_with(ctx.scope)
         || !file(project, "tox.ini")
         || !file(ctx.output, "pyvenv.cfg")

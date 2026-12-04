@@ -12,6 +12,7 @@ use windows_sys::Win32::Storage::FileSystem::{
     SetFileAttributesW,
 };
 
+/// Encodes `path` as a NUL-terminated UTF-16 string for Win32 calls.
 fn wide(path: &Path) -> io::Result<Vec<u16>> {
     let mut value: Vec<u16> = path.as_os_str().encode_wide().collect();
     if value.contains(&0) {

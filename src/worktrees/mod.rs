@@ -1,5 +1,25 @@
-//! Verify linked-checkout registration and cleanliness before asking Git to
-//! remove the checkout without `--force`. The branch stays in the owner repository.
+//! Stale linked Git checkouts, removed by `git worktree remove` without
+//! `--force`. The branch stays in the owner repository.
+//!
+//! [`inspect_registered`] checks, in order, cheapest first:
+//!
+//! ```text
+//!  1. not the owner, the scan root, or an ancestor of either; canonical  else Retained
+//!  2. on the same filesystem as its parent                    else FilesystemBoundary
+//!  3. does not contain the working directory                    else WorkingDirectory
+//!  4. no keep marker above the checkout or the owner                  else KeepMarker
+//!  5. checkout mtime older than the cutoff                              else Retained
+//!  6. no opaque `.git` file (worktree, submodule) above it  else VersionControlMetadata
+//!  7. Git's metadata agrees with the registration                      else Retained
+//!  8. its git dir: no keep marker above, no boundary up to the owner     else …
+//!  9. no recent activity in the index, HEAD, reflogs or branch ref      else Retained
+//! 10. no enclosing repository tracks it                 else VersionControlMetadata
+//! 11. its git dir sizes without a protection                         else the reason
+//! 12. clean: no operation state, private config, filters or changes   else Retained
+//! 13. the checkout sizes without a protection                              Eligible
+//! ```
+//!
+//! [`Measured::remove`] repeats the whole list just before invoking Git.
 
 mod registration;
 mod safety;
@@ -19,8 +39,8 @@ use std::{
     time::SystemTime,
 };
 
-#[derive(Debug, PartialEq)]
 /// A registered checkout verified as safe for non-forced removal.
+#[derive(Debug, PartialEq)]
 pub(crate) struct Candidate {
     /// Branch retained in the owner repository after removal.
     pub(crate) branch: String,
@@ -43,6 +63,7 @@ pub(crate) struct Measured {
     pub(crate) bytes: u64,
 }
 
+/// A linked checkout named directly as the scan root, and its owner.
 #[derive(PartialEq)]
 pub(crate) struct LinkedRoot {
     pub(crate) owner: PathBuf,
@@ -50,9 +71,12 @@ pub(crate) struct LinkedRoot {
     git_identity: Identity,
 }
 
+/// The outcome of [`inspect_registered`].
 pub(crate) enum Inspection {
     Eligible(Measured),
+    /// Reported as protected, with the reason.
     Protected(Protection),
+    /// Silently kept: not stale, not ordinary, or not ours to judge.
     Retained,
 }
 
@@ -161,6 +185,7 @@ impl Measured {
     }
 }
 
+/// Re-lists the owner's checkouts and returns the one at `path`, if still registered.
 fn fresh_registration(owner: &Path, path: &Path) -> Result<Option<Registration>> {
     if !git_marker(owner)?.is_some_and(|marker| marker.is_dir()) {
         return Ok(None);
@@ -172,6 +197,7 @@ fn fresh_registration(owner: &Path, path: &Path) -> Result<Option<Registration>>
     }))
 }
 
+/// Asks Git to remove the checkout; Git refuses if it became dirty meanwhile.
 fn git_remove(expected: &Candidate) -> Result<()> {
     let output = git(
         &expected.owner,

@@ -1,84 +1,66 @@
-//! Recognizes Mix and rebar3 application output under `_build`.
+//! Mix and rebar3 application output under `_build`.
 use super::{Context, Match, file, layout};
-use std::path::Path;
+use std::{io::Read, path::Path};
 
-// Mix writes compiler manifests and the application's .app descriptor inside
-// each app's own build subtree. Never match the shared `_build` root.
-pub(super) fn mix(ctx: &Context<'_>) -> crate::Result<Option<Match>> {
-    Ok(mix_app(ctx).then(|| Match::build("rerun mix compile")))
-}
-
-fn mix_app(ctx: &Context<'_>) -> bool {
-    let Some(project) = layout(ctx.parent, &["_build", "*", "lib"]) else {
-        return false;
-    };
+/// Matches one Mix app's build subtree, never the shared `_build` root.
+///
+/// Mix writes compiler manifests and the `.app` descriptor inside each app's subtree.
+pub(super) fn mix(ctx: &Context<'_>) -> Option<Match> {
+    let project = layout(ctx.parent, &["_build", "*", "lib"])?;
     let app = ctx.name;
     if !project.starts_with(ctx.scope)
         || !file(project, "mix.exs")
         || !file(ctx.output, ".mix/compile.elixir")
         || !file(ctx.output, &format!("ebin/{app}.app"))
     {
-        return false;
+        return None;
     }
-    let Ok(entries) = std::fs::read_dir(ctx.output.join("ebin")) else {
-        return false;
-    };
-    entries.flatten().any(|entry| {
-        let name = entry.file_name();
-        let name = name.to_string_lossy();
-        name.ends_with(".beam") && beam_file(&entry.path())
-    })
+    let entries = std::fs::read_dir(ctx.output.join("ebin")).ok()?;
+    entries
+        .flatten()
+        .any(|entry| {
+            entry.file_name().to_string_lossy().ends_with(".beam") && beam_file(&entry.path())
+        })
+        .then(|| Match::build("rerun mix compile"))
 }
 
-pub(super) fn rebar(ctx: &Context<'_>) -> crate::Result<Option<Match>> {
-    Ok((ctx.name == "ebin" && rebar_ebin(ctx)).then(|| Match::build("rebar3 compile")))
+/// Matches a rebar3 `ebin` whose modules can all be rebuilt from this project's `src/`.
+///
+/// Rebar also keeps downloaded dependency sources under `_build`; those don't qualify.
+pub(super) fn rebar(ctx: &Context<'_>) -> Option<Match> {
+    if ctx.name != "ebin" {
+        return None;
+    }
+    let owner = layout(ctx.parent, &["_build", "*", "lib", "*"])
+        .filter(|p| p.starts_with(ctx.scope) && file(p, "rebar.config"))?;
+    let name = ctx.parent.file_name()?.to_str()?;
+    let descriptor = format!("{name}.app");
+    if !file(owner, &format!("src/{descriptor}.src")) || !file(ctx.output, &descriptor) {
+        return None;
+    }
+    let mut has_module = false;
+    for entry in std::fs::read_dir(ctx.output).ok()? {
+        let entry = entry.ok()?;
+        let filename = entry.file_name();
+        if filename == descriptor.as_str() {
+            continue;
+        }
+        let module = filename.to_str()?.strip_suffix(".beam")?;
+        if !file(owner, &format!("src/{module}.erl")) || !beam_file(&entry.path()) {
+            return None;
+        }
+        has_module = true;
+    }
+    has_module.then(|| Match::build("rebar3 compile"))
 }
 
+/// Checks the IFF header of a regular BEAM file.
 fn beam_file(path: &Path) -> bool {
-    use std::io::Read;
     let Ok(mut file) = crate::fs::open_regular(path) else {
         return false;
     };
     let mut header = [0; 12];
     file.read_exact(&mut header).is_ok() && &header[..4] == b"FOR1" && &header[8..] == b"BEAM"
-}
-
-/// Rebar can also store downloaded dependency sources under `_build`.
-/// Only accept an ebin whose modules can all be rebuilt from this project's src/.
-fn rebar_ebin(ctx: &Context<'_>) -> bool {
-    let Some(owner) = layout(ctx.parent, &["_build", "*", "lib", "*"])
-        .filter(|p| p.starts_with(ctx.scope) && file(p, "rebar.config"))
-    else {
-        return false;
-    };
-    let Some(name) = ctx.parent.file_name().and_then(|n| n.to_str()) else {
-        return false;
-    };
-    let descriptor = format!("{name}.app");
-    if !file(owner, &format!("src/{descriptor}.src")) || !file(ctx.output, &descriptor) {
-        return false;
-    }
-    let Ok(entries) = std::fs::read_dir(ctx.output) else {
-        return false;
-    };
-    let mut has_module = false;
-    for entry in entries {
-        let Ok(entry) = entry else {
-            return false;
-        };
-        let filename = entry.file_name();
-        if filename == descriptor.as_str() {
-            continue;
-        }
-        let Some(module) = filename.to_str().and_then(|s| s.strip_suffix(".beam")) else {
-            return false;
-        };
-        if !file(owner, &format!("src/{module}.erl")) || !beam_file(&entry.path()) {
-            return false;
-        }
-        has_module = true;
-    }
-    has_module
 }
 
 #[cfg(test)]
@@ -103,13 +85,13 @@ mod tests {
             name: "example",
             scope: project,
         };
-        assert!(mix(&ctx).unwrap().is_some());
+        assert!(mix(&ctx).is_some());
         let elsewhere = project.join("elsewhere");
         ctx.scope = &elsewhere;
-        assert!(mix(&ctx).unwrap().is_none());
+        assert!(mix(&ctx).is_none());
         ctx.scope = project;
         fs::remove_file(output.join(".mix/compile.elixir")).unwrap();
-        assert!(mix(&ctx).unwrap().is_none());
+        assert!(mix(&ctx).is_none());
     }
 
     #[cfg(unix)]
@@ -132,6 +114,6 @@ mod tests {
             name: "example",
             scope: project,
         };
-        assert!(mix(&ctx).unwrap().is_none());
+        assert!(mix(&ctx).is_none());
     }
 }

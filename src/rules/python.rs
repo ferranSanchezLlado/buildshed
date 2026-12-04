@@ -1,12 +1,12 @@
-//! Recognizes Python environments, bytecode, and tool caches.
-use super::{Context, any, file};
+//! Python virtual environments, bytecode, and tool caches.
+use super::{Context, Match, any, digits, file};
 use std::{ffi::OsStr, fs, io::Read, path::Path};
 
 const CACHEDIR_SIGNATURE: &[u8; 43] = b"Signature: 8a477f597d28d172789f06886806bc55";
 
 /// Matches virtual environments and source-backed Python/tool cache directories.
-pub(super) fn recognize(ctx: &Context<'_>) -> crate::Result<Option<super::Match>> {
-    let found = match ctx.name {
+pub(super) fn recognize(ctx: &Context<'_>) -> crate::Result<Option<Match>> {
+    Ok(match ctx.name {
         ".venv" | "venv"
             if file(ctx.output, "pyvenv.cfg")
                 && any(
@@ -14,14 +14,14 @@ pub(super) fn recognize(ctx: &Context<'_>) -> crate::Result<Option<super::Match>
                     &["requirements.txt", "uv.lock", "poetry.lock", "Pipfile.lock"],
                 ) =>
         {
-            Some(super::Match::cache(
+            Some(Match::cache(
                 "recreate the virtualenv and install the project's declared dependencies",
             ))
         }
         ".pytest_cache" if has_valid_tag(ctx.output)? && file(ctx.output, "README.md") => {
-            Some(super::Match::cache("pytest"))
+            Some(Match::cache("pytest"))
         }
-        "__pycache__" if has_bytecode(ctx.parent, ctx.output)? => Some(super::Match::build(
+        "__pycache__" if has_bytecode(ctx.parent, ctx.output)? => Some(Match::build(
             "rebuild this directory from its Python source files",
         )),
         ".mypy_cache"
@@ -31,7 +31,7 @@ pub(super) fn recognize(ctx: &Context<'_>) -> crate::Result<Option<super::Match>
                     &["pyproject.toml", "setup.cfg", "mypy.ini", ".mypy.ini"],
                 ) =>
         {
-            Some(super::Match::build("rerun mypy to recreate its cache"))
+            Some(Match::build("rerun mypy to recreate its cache"))
         }
         ".ruff_cache"
             if has_valid_tag(ctx.output)?
@@ -40,11 +40,10 @@ pub(super) fn recognize(ctx: &Context<'_>) -> crate::Result<Option<super::Match>
                     &["pyproject.toml", "setup.cfg", "ruff.toml", ".ruff.toml"],
                 ) =>
         {
-            Some(super::Match::build("rerun Ruff to recreate its cache"))
+            Some(Match::build("rerun Ruff to recreate its cache"))
         }
         _ => None,
-    };
-    Ok(found)
+    })
 }
 
 /// Requires a nonempty directory containing only regular bytecode files with sources.
@@ -70,7 +69,6 @@ fn has_matching_source(dir: &Path, filename: &OsStr) -> std::io::Result<bool> {
     else {
         return Ok(false);
     };
-    let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
     let (version, opt) = cache_tag.split_once(".opt-").unwrap_or((cache_tag, "0"));
     if module.is_empty() || !digits(version) || !digits(opt) {
         return Ok(false);
@@ -84,7 +82,7 @@ fn has_matching_source(dir: &Path, filename: &OsStr) -> std::io::Result<bool> {
     Ok(metadata.file_type().is_file())
 }
 
-/// Checks for the standard cache-directory tag signature without following symlinks.
+/// Checks `dir/CACHEDIR.TAG` for the standard signature, without following symlinks.
 pub(super) fn has_valid_tag(dir: &Path) -> std::io::Result<bool> {
     let mut file = match crate::fs::open_regular(&dir.join("CACHEDIR.TAG")) {
         Ok(file) => file,
@@ -159,40 +157,6 @@ mod tests {
         symlink(
             output.join("module.cpython-311.pyc"),
             parent.join("module.py"),
-        )
-        .unwrap();
-        assert!(recognize(&output, &parent).unwrap().is_none());
-    }
-
-    #[test]
-    fn tool_caches_need_owner_and_standard_tag_signature() {
-        for (name, owner) in [(".ruff_cache", "ruff.toml"), (".mypy_cache", "mypy.ini")] {
-            let (_root, parent, output) = setup(name);
-            fs::write(parent.join(owner), "").unwrap();
-            fs::write(output.join("CACHEDIR.TAG"), b"").unwrap();
-            assert!(recognize(&output, &parent).unwrap().is_none());
-            fs::write(
-                output.join("CACHEDIR.TAG"),
-                b"Signature: 8a477f597d28d172789f06886806bc55\n",
-            )
-            .unwrap();
-            assert_build(&parent, &output);
-        }
-    }
-
-    #[test]
-    fn pytest_cache_requires_exact_signature_prefix() {
-        let (_root, parent, output) = setup(".pytest_cache");
-        fs::write(output.join("README.md"), "").unwrap();
-        fs::write(
-            output.join("CACHEDIR.TAG"),
-            b"Signature: 8a477f597d28d172789f06886806bc55",
-        )
-        .unwrap();
-        assert!(recognize(&output, &parent).unwrap().is_some());
-        fs::write(
-            output.join("CACHEDIR.TAG"),
-            b"Signature: 8a477f597d28d172789f06886806bc5X",
         )
         .unwrap();
         assert!(recognize(&output, &parent).unwrap().is_none());

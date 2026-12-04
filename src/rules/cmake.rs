@@ -1,28 +1,25 @@
-//! Recognizes configured CMake build directories.
-use super::{Context, file, owner};
+//! CMake build directories, by name or by what their cache records.
+use super::{Context, Match, file, owner};
 use std::path::Path;
 
 pub(super) const HINT: &str = "configure and build with the project's CMake options";
 
-/// Matches conventional build directories with generated CMake install metadata.
-/// Directories with a `CMakeCache.txt` are matched by catalog entries.
-pub(super) fn installed(ctx: &Context<'_>) -> crate::Result<Option<super::Match>> {
-    Ok((matches!(ctx.name, "build" | "out")
+/// Matches a conventional build directory holding generated install metadata.
+/// Catalog entries match those holding a `CMakeCache.txt`.
+pub(super) fn installed(ctx: &Context<'_>) -> Option<Match> {
+    (matches!(ctx.name, "build" | "out")
         && file(ctx.parent, "CMakeLists.txt")
         && file(ctx.output, "cmake_install.cmake")
         && (file(ctx.output, "CMakeFiles/cmake.check_cache")
             || file(ctx.output, "CMakeFiles/TargetDirectories.txt")))
-    .then(|| super::Match::build(HINT)))
+    .then(|| Match::build(HINT))
 }
 
-/// CMake records both sides of `cmake -S SOURCE -B OUTPUT` in its cache.
-/// Compare those paths with directories already reached by the scanner; never
-/// follow a path supplied by the cache to establish ownership.
-pub(super) fn configured(ctx: &Context<'_>) -> crate::Result<Option<super::Match>> {
-    Ok(configured_cache(ctx))
-}
-
-fn configured_cache(ctx: &Context<'_>) -> Option<super::Match> {
+/// Matches any build directory whose cache records it and its in-scope source.
+///
+/// CMake records both sides of `cmake -S SOURCE -B OUTPUT` in its cache. Compare
+/// them with directories the scanner already reached; never follow a cached path.
+pub(super) fn configured(ctx: &Context<'_>) -> Option<Match> {
     if !file(ctx.output, "CMakeCache.txt") || !file(ctx.output, "CMakeFiles/cmake.check_cache") {
         return None;
     }
@@ -38,7 +35,7 @@ fn configured_cache(ctx: &Context<'_>) -> Option<super::Match> {
     }
     let source = cached("CMAKE_HOME_DIRECTORY:INTERNAL=")?;
     let owner = owner(ctx.parent, ctx.scope, &["CMakeLists.txt"])?;
-    (source == owner).then(|| super::Match::build(HINT))
+    (source == owner).then(|| Match::build(HINT))
 }
 
 #[cfg(test)]
@@ -70,12 +67,12 @@ mod tests {
             name: "debug",
             scope,
         };
-        assert!(super::configured(&context(owner)).unwrap().is_some());
-        assert!(super::configured(&context(&parent)).unwrap().is_none());
+        assert!(super::configured(&context(owner)).is_some());
+        assert!(super::configured(&context(&parent)).is_none());
         fs::write(&cache, text.replace("debug", "release")).unwrap();
-        assert!(super::configured(&context(owner)).unwrap().is_none());
+        assert!(super::configured(&context(owner)).is_none());
         fs::write(&cache, format!("{text}{text}")).unwrap();
-        assert!(super::configured(&context(owner)).unwrap().is_none());
+        assert!(super::configured(&context(owner)).is_none());
     }
 
     #[test]
@@ -94,19 +91,19 @@ mod tests {
             name: "build",
             scope: project,
         };
-        assert!(installed(&ctx).unwrap().is_some());
+        assert!(installed(&ctx).is_some());
 
         fs::remove_file(output.join("CMakeFiles/cmake.check_cache")).unwrap();
-        assert!(installed(&ctx).unwrap().is_none());
+        assert!(installed(&ctx).is_none());
         fs::write(output.join("Makefile"), "").unwrap();
         fs::write(output.join("build.ninja"), "").unwrap();
-        assert!(installed(&ctx).unwrap().is_none());
+        assert!(installed(&ctx).is_none());
         fs::write(output.join("CMakeFiles/TargetDirectories.txt"), "").unwrap();
-        assert!(installed(&ctx).unwrap().is_some());
+        assert!(installed(&ctx).is_some());
 
         fs::remove_file(output.join("CMakeFiles/TargetDirectories.txt")).unwrap();
         fs::remove_file(output.join("cmake_install.cmake")).unwrap();
         fs::write(output.join("Makefile"), "").unwrap();
-        assert!(installed(&ctx).unwrap().is_none());
+        assert!(installed(&ctx).is_none());
     }
 }

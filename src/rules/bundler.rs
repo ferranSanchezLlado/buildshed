@@ -1,9 +1,8 @@
-//! Recognizes generated Ruby ecosystem outputs.
+//! Ruby outputs: Jekyll and Bootsnap caches, and installed Bundler gems.
 use super::{Context, Match, directory, file, layout, lower_hex};
 use std::{fs, path::Path};
 
-/// Matches known Jekyll, Bootsnap, and installed Bundler outputs.
-pub(super) fn recognize(ctx: &Context<'_>) -> crate::Result<Option<super::Match>> {
+pub(super) fn recognize(ctx: &Context<'_>) -> Option<Match> {
     let (parent, output) = (ctx.parent, ctx.output);
     match ctx.name {
         ".jekyll-cache"
@@ -12,7 +11,7 @@ pub(super) fn recognize(ctx: &Context<'_>) -> crate::Result<Option<super::Match>
                 && file(output, ".gitignore")
                 && directory(output, "Jekyll/Cache/Jekyll--Cache") =>
         {
-            return Ok(Some(Match::build("bundle exec jekyll build")));
+            Some(Match::build("bundle exec jekyll build"))
         }
         "compile-cache-iseq"
             if layout(parent, &["tmp", "cache", "bootsnap"]).is_some_and(|project| {
@@ -20,23 +19,20 @@ pub(super) fn recognize(ctx: &Context<'_>) -> crate::Result<Option<super::Match>
             }) && file(parent, "load-path-cache")
                 && bootsnap_shard(output) =>
         {
-            return Ok(Some(Match::build(
+            Some(Match::build(
                 "restart the application to rebuild the Bootsnap cache",
-            )));
+            ))
         }
-        _ => {}
-    }
-
-    let hint = match ctx.name {
         "bundle"
             if layout(parent, &["vendor"]).is_some_and(|project| file(project, "Gemfile.lock"))
                 && directory(output, "ruby") =>
         {
-            Some("bundle install with the project's bundle path")
+            Some(Match::cache(
+                "bundle install with the project's bundle path",
+            ))
         }
         _ => None,
-    };
-    Ok(hint.map(Match::cache))
+    }
 }
 
 /// Checks for the two-level hexadecimal filenames used by Bootsnap shards.
@@ -74,10 +70,10 @@ mod tests {
             name: ".jekyll-cache",
             scope: parent,
         };
-        assert_eq!(recognize(&ctx).unwrap(), None);
+        assert_eq!(recognize(&ctx), None);
         fs::write(output.join(".gitignore"), "*\n").unwrap();
         assert_eq!(
-            recognize(&ctx).unwrap(),
+            recognize(&ctx),
             Some(Match::build("bundle exec jekyll build"))
         );
         assert_eq!(
