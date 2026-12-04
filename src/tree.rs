@@ -181,11 +181,7 @@ fn entry_sizes<E: std::borrow::Borrow<fs::DirEntry>>(
         {
             return Ok(Protected(Protection::ProjectManifest));
         }
-        #[cfg(windows)]
-        let metadata = EntryMetadata::read_entry(entry, parent)?;
-        #[cfg(not(windows))]
-        let metadata = EntryMetadata::read_child(&path, parent, |_| true)?;
-        let Some(metadata) = metadata else {
+        let Some(metadata) = EntryMetadata::read_child(&path, parent, |_| true)? else {
             return Ok(Protected(Protection::FilesystemBoundary));
         };
         let entry_size = match metadata.kind {

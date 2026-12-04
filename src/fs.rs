@@ -192,35 +192,6 @@ impl EntryMetadata {
         Ok((expected(&child.kind) && !child.crosses_from(parent)).then_some(child))
     }
 
-    /// Reads a directory entry during tree measurement, like `read_child`.
-    ///
-    /// Std serves `DirEntry::metadata` from the FindFirstFileExW/FindNextFileW
-    /// record without another system call. Changing volumes needs a mount
-    /// point or junction, both reparse points, so an entry without the reparse
-    /// point attribute cannot cross a boundary and needs no handle-based check.
-    #[cfg(windows)]
-    pub(crate) fn read_entry(entry: &fs::DirEntry, parent: &Self) -> io::Result<Option<Self>> {
-        use std::os::windows::fs::MetadataExt;
-        use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
-
-        let metadata = entry.metadata()?;
-        if metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
-            return Self::read_child(&entry.path(), parent, |_| true);
-        }
-        let kind = if metadata.is_dir() {
-            EntryKind::Directory
-        } else if metadata.is_file() {
-            EntryKind::File(metadata.len())
-        } else {
-            EntryKind::Special
-        };
-        Ok(Some(Self {
-            kind,
-            modified: metadata.modified()?,
-            directory_reparse_point: false,
-        }))
-    }
-
     /// Reports whether this entry crosses a filesystem boundary from `parent`.
     pub(crate) fn crosses_from(&self, _parent: &Self) -> bool {
         #[cfg(target_os = "linux")]
