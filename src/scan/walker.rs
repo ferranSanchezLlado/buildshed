@@ -32,6 +32,7 @@ pub(super) enum Finding<'a> {
     Review { path: &'a Path, bytes: u64 },
 }
 
+#[derive(Clone, Copy)]
 pub(super) struct ReviewOptions {
     pub(super) threshold: u64,
     pub(super) compress_level: Option<u8>,
@@ -100,10 +101,11 @@ impl Walker<'_> {
         if is_main_project && allow_cleanup && !self.visit_project(dir)? {
             return Ok(());
         }
-        let review = self
-            .review
-            .as_ref()
-            .map(|_| review::for_directory(dir, entries.iter().map(|(name, _)| name.as_os_str())));
+        let review = self.review.map(|options| {
+            let files =
+                review::for_directory(dir, entries.iter().map(|(name, _)| name.as_os_str()));
+            (options, files)
+        });
         for (name, entry) in entries {
             if tree::metadata_name(&name) {
                 continue;
@@ -157,7 +159,7 @@ impl Walker<'_> {
         entry: &DirEntry,
         parent_metadata: &EntryMetadata,
         allow_cleanup: bool,
-        review: Option<&ReviewFiles>,
+        review: Option<&(ReviewOptions, ReviewFiles)>,
     ) -> Result<()> {
         let build_path =
             (allow_cleanup && build_files::possible_name(Path::new(name))).then(|| entry.path());
@@ -175,7 +177,7 @@ impl Walker<'_> {
             };
             return (self.emit)(Finding::Candidate(Candidate::File(item)));
         }
-        let Some((options, review)) = self.review.as_ref().zip(review) else {
+        let Some((options, review)) = review else {
             return Ok(());
         };
         let bytes = entry.metadata()?.len();
