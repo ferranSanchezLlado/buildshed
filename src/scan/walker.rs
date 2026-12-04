@@ -20,6 +20,7 @@ use crate::{
 };
 use std::{
     collections::HashSet,
+    ffi::OsStr,
     fs::{self, DirEntry},
     path::{Path, PathBuf},
 };
@@ -111,7 +112,7 @@ impl Walker<'_> {
             if ty.is_dir() {
                 self.visit_directory(&dir.join(&name), metadata, allow_cleanup)?;
             } else if ty.is_file() {
-                self.visit_file(dir, &entry, metadata, allow_cleanup, review.as_ref())?;
+                self.visit_file(dir, &name, &entry, metadata, allow_cleanup, review.as_ref())?;
             }
         }
         Ok(())
@@ -152,21 +153,22 @@ impl Walker<'_> {
     fn visit_file(
         &mut self,
         dir: &Path,
+        name: &OsStr,
         entry: &DirEntry,
         parent_metadata: &EntryMetadata,
         allow_cleanup: bool,
         review: Option<&ReviewFiles>,
     ) -> Result<()> {
-        let path = entry.path();
-        if allow_cleanup
-            && build_files::possible_name(&path)
-            && !EntryMetadata::read(&path)?.crosses_from(parent_metadata)?
-            && let Some(hint) = build_files::recognize(&path, &self.scope.root)
-            && removal::protection_during_scan(&mut self.verified, dir, &path).is_none()
+        let build_path =
+            (allow_cleanup && build_files::possible_name(Path::new(name))).then(|| entry.path());
+        if let Some(path) = &build_path
+            && !EntryMetadata::read(path)?.crosses_from(parent_metadata)?
+            && let Some(hint) = build_files::recognize(path, &self.scope.root)
+            && removal::protection_during_scan(&mut self.verified, dir, path).is_none()
         {
             let metadata = entry.metadata()?;
             let item = FileCandidate {
-                path: self.relative(&path)?,
+                path: self.relative(path)?,
                 bytes: metadata.len(),
                 identity: Identity::from_metadata(&metadata),
                 hint,
@@ -178,9 +180,10 @@ impl Walker<'_> {
         };
         let bytes = entry.metadata()?.len();
         let large = bytes >= options.threshold;
-        if !large && !review.matches(dir, &entry.file_name()) {
+        if !large && !review.matches(dir, name) {
             return Ok(());
         }
+        let path = build_path.unwrap_or_else(|| entry.path());
         if allow_cleanup
             && large
             && bytes != 0
