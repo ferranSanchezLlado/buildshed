@@ -12,11 +12,14 @@ use std::{ffi::OsStr, path::Path};
 pub(super) fn is_safe(candidate: &Candidate) -> Result<bool> {
     let checkout = &candidate.checkout;
     let git_dir = &candidate.git_dir;
+    // Most checkouts in use fail on status, so it runs before the other Git
+    // queries. Clean filters must be ruled out first because status can run them.
     Ok(no_operation_state(git_dir)?
-        && no_private_setup(checkout, git_dir)?
-        && ordinary_index(checkout)?
+        && no_private_files(git_dir)?
         && no_external_filters(checkout)?
         && clean_status(checkout)?
+        && not_sparse(checkout)?
+        && ordinary_index(checkout)?
         && no_private_history(checkout, git_dir)?)
 }
 
@@ -48,8 +51,8 @@ fn no_operation_state(git_dir: &Path) -> Result<bool> {
     Ok(true)
 }
 
-/// Reject per-worktree configuration and sparse-checkout settings.
-fn no_private_setup(checkout: &Path, git_dir: &Path) -> Result<bool> {
+/// Reject per-worktree configuration and sparse-checkout files.
+fn no_private_files(git_dir: &Path) -> Result<bool> {
     for path in [
         "config.worktree",
         "config.worktree.lock",
@@ -60,6 +63,11 @@ fn no_private_setup(checkout: &Path, git_dir: &Path) -> Result<bool> {
             return Ok(false);
         }
     }
+    Ok(true)
+}
+
+/// Reject a checkout with sparse checkout enabled in its configuration.
+fn not_sparse(checkout: &Path) -> Result<bool> {
     let config = git(
         checkout,
         &["config", "--bool", "--get", "core.sparseCheckout"],

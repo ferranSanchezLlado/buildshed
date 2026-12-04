@@ -124,13 +124,14 @@ pub(crate) fn inspect_registered(
     {
         return Ok(Protected(reason));
     }
+    // Most checkouts in use are dirty; reject them before measuring the tree.
+    if !safety::is_safe(&candidate)? {
+        return Ok(Retained);
+    }
     let bytes = match tree::tree_size(path, TreeKind::LinkedCheckoutRoot)? {
         Measurement::Protected(reason) => return Ok(Protected(reason)),
         Measurement::Bytes(size) => size.bytes,
     };
-    if !safety::is_safe(&candidate)? {
-        return Ok(Retained);
-    }
     Ok(Eligible(Measured { candidate, bytes }))
 }
 
