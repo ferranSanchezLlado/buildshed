@@ -226,21 +226,21 @@ fn entry_sizes<E: std::borrow::Borrow<fs::DirEntry>>(
     for entry in entries {
         let entry = entry?;
         let entry = entry.borrow();
-        let name = entry.file_name();
+        let path = entry.path();
+        let name = path.file_name().expect("directory entry has a filename");
         if name == KEEP_MARKER {
             return Ok(Protected(Protection::KeepMarker));
         }
         let worktree_pointer = kind == TreeKind::LinkedCheckoutRoot && name == ".git";
-        if !worktree_pointer && metadata_name(&name) {
+        if !worktree_pointer && metadata_name(name) {
             return Ok(Protected(Protection::VersionControlMetadata));
         }
         if kind == TreeKind::BuildOutput
-            && rules::is_project_manifest(&name)
-            && !generated_makefile(&entry.path())
+            && rules::is_project_manifest(name)
+            && !generated_makefile(&path)
         {
             return Ok(Protected(Protection::ProjectManifest));
         }
-        let path = entry.path();
         let metadata = EntryMetadata::read(&path)?;
         if metadata.crosses_from(parent)? {
             return Ok(Protected(Protection::FilesystemBoundary));
