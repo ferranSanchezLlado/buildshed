@@ -22,19 +22,22 @@ pub(super) const MANIFESTS: &[&str] = &["package.json"];
 pub(super) fn recognize(ctx: &Context<'_>) -> crate::Result<Option<super::Match>> {
     let (parent, output) = (ctx.parent, ctx.output);
     match ctx.name {
-        ".parcel-cache" if file(output, "data.mdb") && file(output, "lock.mdb") => {
-            if file(parent, "package.json") && file(parent, ".parcelrc") {
-                return Ok(Some(Match::build("rerun the Parcel build")));
-            }
+        ".parcel-cache"
+            if file(output, "data.mdb")
+                && file(output, "lock.mdb")
+                && file(parent, "package.json")
+                && file(parent, ".parcelrc") =>
+        {
+            return Ok(Some(Match::build("rerun the Parcel build")));
         }
         "webpack"
             if parent.ends_with(".next/cache")
+                && file(output, "client-production/index.pack")
                 && parent
                     .parent()
                     .and_then(|next| next.parent())
                     .is_some_and(|project| {
-                        file(output, "client-production/index.pack")
-                            && file(project, "package.json")
+                        file(project, "package.json")
                             && any(
                                 project,
                                 &["next.config.js", "next.config.mjs", "next.config.ts"],
@@ -102,16 +105,14 @@ pub(super) fn recognize(ctx: &Context<'_>) -> crate::Result<Option<super::Match>
 pub(super) fn tool_cache(ctx: &Context<'_>) -> Option<Match> {
     let (parent, output, scope) = (ctx.parent, ctx.output, ctx.scope);
     let name = output.file_name()?.to_str()?;
-    if let Some(project) = tool_cache_project(parent) {
-        if project.starts_with(scope) {
-            return TOOL_CACHES
-                .iter()
-                .any(|(dependency, names)| {
-                    names.contains(&name) && package_has_dependency(project, dependency)
-                })
-                .then(|| Match::cache("rerun the Node.js build or tool"));
-        }
-        return None;
+    if parent.ends_with("node_modules/.cache") {
+        let project = parent.parent()?.parent().filter(|p| p.starts_with(scope))?;
+        return TOOL_CACHES
+            .iter()
+            .any(|(dependency, names)| {
+                names.contains(&name) && package_has_dependency(project, dependency)
+            })
+            .then(|| Match::cache("rerun the Node.js build or tool"));
     }
 
     // The scanner candidate is the deps directory, not its metadata file.
@@ -125,18 +126,6 @@ pub(super) fn tool_cache(ctx: &Context<'_>) -> Option<Match> {
             .then(|| Match::cache("rerun the Vite dependency optimizer"));
     }
     None
-}
-
-/// Return the project owning a conventional `node_modules/.cache` directory.
-fn tool_cache_project(cache: &Path) -> Option<&Path> {
-    if cache.file_name()? != ".cache" {
-        return None;
-    }
-    let node_modules = cache.parent()?;
-    if node_modules.file_name()? != "node_modules" {
-        return None;
-    }
-    node_modules.parent()
 }
 
 /// Match only conventional cache locations, backed by an exact direct
