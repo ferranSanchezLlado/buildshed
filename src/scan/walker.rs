@@ -180,7 +180,7 @@ impl Walker<'_> {
         &mut self,
         path: &Path,
         parent_metadata: &EntryMetadata,
-        mut allow_cleanup: bool,
+        allow_cleanup: bool,
     ) -> Result<()> {
         let metadata = match EntryMetadata::read_child(path, parent_metadata, EntryKind::is_dir) {
             Ok(Some(metadata)) => metadata,
@@ -214,19 +214,11 @@ impl Walker<'_> {
                     };
                     return (self.emit)(Finding::Candidate(Candidate::Directory(item)));
                 }
-                // An active or unselected output is still an output: its
-                // contents are neither candidates nor worth reviewing.
-                // An unreadable output cannot be reviewed either.
-                Decision::Protected(
-                    reason @ (Protection::RecentlyModified | Protection::Unreadable),
-                ) => {
-                    return self.protected(path, reason);
-                }
+                // A recognized output is generated content: whether it is kept
+                // or merely unselected, nothing inside it is a candidate, and
+                // reviewing its files would only list build artifacts.
+                Decision::Protected(reason) => return self.protected(path, reason),
                 Decision::Unselected => return Ok(()),
-                Decision::Protected(reason) => {
-                    self.protected(path, reason)?;
-                    allow_cleanup = false;
-                }
                 Decision::Unrecognized => (),
             }
         }

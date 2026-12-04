@@ -57,3 +57,35 @@ fn lookalikes_without_manager_signatures_are_preserved() {
     assert!(env.exists());
     assert!(nox_env.exists());
 }
+
+#[test]
+fn tox_uv_environments_configured_in_pyproject_are_cleaned() {
+    let temp = tempdir().unwrap();
+    let project = temp.path().join("project");
+    let env = project.join(".tox/py");
+    fs::create_dir_all(&env).unwrap();
+    fs::write(env.join("pyvenv.cfg"), "").unwrap();
+    // tox-uv records no interpreter path.
+    tox_info(&env, r#"{"ToxEnv":{"name":"py","type":"UvVenvRunner"}}"#);
+
+    // Near misses: a pyproject without [tool.tox], and a mismatched env name.
+    fs::write(
+        project.join("pyproject.toml"),
+        "[project]\nname = \"demo\"\n",
+    )
+    .unwrap();
+    clean(&project);
+    assert!(env.exists());
+    fs::write(
+        project.join("pyproject.toml"),
+        "[project]\nname = \"demo\"\n\n[tool.tox]\nenv_list = [\"py\"]\n",
+    )
+    .unwrap();
+    tox_info(&env, r#"{"ToxEnv":{"name":"other","type":"UvVenvRunner"}}"#);
+    clean(&project);
+    assert!(env.exists());
+
+    tox_info(&env, r#"{"ToxEnv":{"name":"py","type":"UvVenvRunner"}}"#);
+    clean(&project);
+    assert!(!env.exists());
+}

@@ -11,7 +11,7 @@
 | Bazel | `bazel` | `execroot/<workspace>/bazel-out/` under a project-local output base | Workspace path recorded by Bazel, generated status files and no server PID file; convenience symlinks are skipped |
 | Zig | `zig` | `.zig-cache/`, `zig-cache/` | `build.zig`, hash manifests and a cached build runner; mixed global caches and installed `zig-out/` binaries stay |
 | Mix / rebar3 | `mix`, `rebar3` | One compiled app (Mix) or one `ebin/` (rebar3) under `_build/` | Generated `.app` and BEAM files plus a Mix compiler manifest or corresponding local Erlang sources; the shared `_build/` stays |
-| tox | `python` | One `.tox/<env>/` | `tox.ini`, virtualenv metadata and a matching tox runner identity; sibling environments stay |
+| tox | `python` | One `.tox/<env>/` | `tox.ini`, `tox.toml` or `[tool.tox]` in `pyproject.toml`; virtualenv metadata and a matching tox runner identity (virtualenv or tox-uv); sibling environments stay |
 | pre-commit (multiple languages) | `pre-commit` | One completed hook environment | Explicit local cache setting, install-state metadata, and the store database linking the repository to the project's config. Hook repositories stay |
 | Terraform / OpenTofu | `terraform` | One installed provider version and platform | Project configuration and a matching `h1:` package hash in `.terraform.lock.hcl`. Other providers, backend metadata and state stay |
 | Julia | `julia` | `.julia/compiled/vX.Y/<package>/` inside a project | Package UUID, Julia cache filename and binary precompile header agree. Mixed directories, native package images and the user's default depot stay |
