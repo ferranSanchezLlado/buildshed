@@ -137,20 +137,21 @@ impl<W: Write> Reporter<W> {
         let root = &plan.scope.root;
         let mut largest = BTreeMap::new();
         let mut total_bytes = 0u128;
+        let mut cutoff = None;
         for item in &plan.candidates {
             let bytes = item.bytes();
             total_bytes += u128::from(bytes);
             let rank = (Reverse(bytes), item.path(root).as_os_str());
-            if largest.len() == limit
-                && largest
-                    .last_key_value()
-                    .is_some_and(|(last, _)| rank > *last)
-            {
+            // Only strictly worse ranks can skip the map: an equal rank replaces its entry.
+            if cutoff.is_some_and(|last| rank > last) {
                 continue;
             }
             largest.insert(rank, item);
             if largest.len() > limit {
                 largest.pop_last();
+            }
+            if largest.len() == limit {
+                cutoff = largest.last_key_value().map(|(last, _)| *last);
             }
         }
         let shown = largest.len();
@@ -356,6 +357,60 @@ mod tests {
             String::from_utf8(output)
                 .unwrap()
                 .contains("\"bytes\":18446744073709551616")
+        );
+    }
+
+    #[test]
+    fn largest_replaces_equal_ranks_and_counts_all_omitted_bytes() {
+        use crate::scan::{build_files::Hint, plan::FileCandidate, projects::ScanScope};
+        use std::{path::PathBuf, time::SystemTime};
+
+        let temp = tempfile::tempdir().unwrap();
+        let metadata = temp.path().metadata().unwrap();
+        let candidates = [
+            ("z.o", u64::MAX, Hint::CompilerObject),
+            ("small.o", 1, Hint::CompilerObject),
+            ("a.o", u64::MAX, Hint::CompilerObject),
+            ("a.o", u64::MAX, Hint::NinjaLog),
+        ]
+        .into_iter()
+        .map(|(path, bytes, hint)| {
+            Candidate::File(FileCandidate {
+                path: PathBuf::from(path).try_into().unwrap(),
+                bytes,
+                identity: crate::tree::Identity::from_metadata(&metadata),
+                hint,
+            })
+        })
+        .collect();
+        let plan = Plan {
+            scope: ScanScope {
+                root: temp.path().to_owned(),
+                linked_root: None,
+                worktree_cutoff: SystemTime::UNIX_EPOCH,
+            },
+            candidates,
+            compressions: Vec::new(),
+            compression_enabled: false,
+        };
+        let mut output = Vec::new();
+        Reporter::new(&mut output, true)
+            .finish(
+                &plan,
+                Output::Largest {
+                    json: true,
+                    limit: 1,
+                },
+            )
+            .unwrap();
+        assert_eq!(
+            String::from_utf8(output).unwrap(),
+            concat!(
+                r#"{"v":1,"type":"candidate","path":{"text":"a.o"},"bytes":18446744073709551615,"hint":"Ninja build log"}"#,
+                "\n",
+                r#"{"v":1,"type":"summary","candidates":1,"bytes":18446744073709551615,"omitted":3,"omitted_bytes":36893488147419103231}"#,
+                "\n",
+            )
         );
     }
 
