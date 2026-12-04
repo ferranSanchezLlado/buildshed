@@ -2,7 +2,7 @@
 use super::{Context, Match};
 use std::{fs, io::Read, path::Path};
 
-pub(super) const MANIFESTS: &[&str] = &["Project.toml", "JuliaProject.toml"];
+const MANIFESTS: &[&str] = &["Project.toml", "JuliaProject.toml"];
 
 const JI_MAGIC: &[u8; 8] = b"\xfbjli\r\n\x1a\n";
 const TOML_LIMIT: u64 = 4 * 1024 * 1024;

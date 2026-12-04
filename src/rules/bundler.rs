@@ -1,9 +1,6 @@
 //! Recognizes generated Ruby ecosystem outputs.
-use super::{Context, Match, directory, file};
-use std::{ffi::OsStr, fs, path::Path};
-
-/// Ruby project marker used when protecting nested projects.
-pub(super) const MANIFESTS: &[&str] = &["Gemfile"];
+use super::{Context, Match, directory, file, lower_hex};
+use std::{fs, path::Path};
 
 /// Matches known Jekyll, Bootsnap, and installed Bundler outputs.
 pub(super) fn recognize(ctx: &Context<'_>) -> crate::Result<Option<super::Match>> {
@@ -54,24 +51,15 @@ fn bootsnap_shard(output: &Path) -> bool {
         return false;
     };
     shards.flatten().any(|shard| {
-        hex_name(&shard.file_name(), 2)
+        lower_hex(shard.file_name().as_encoded_bytes(), 2)
             && shard.file_type().is_ok_and(|kind| kind.is_dir())
             && fs::read_dir(shard.path()).is_ok_and(|entries| {
                 entries.flatten().any(|entry| {
-                    hex_name(&entry.file_name(), 14)
+                    lower_hex(entry.file_name().as_encoded_bytes(), 14)
                         && entry.file_type().is_ok_and(|kind| kind.is_file())
                 })
             })
     })
-}
-
-/// Checks whether a filename is lowercase hexadecimal with the requested length.
-fn hex_name(name: &OsStr, length: usize) -> bool {
-    let bytes = name.as_encoded_bytes();
-    bytes.len() == length
-        && bytes
-            .iter()
-            .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
 }
 
 #[cfg(test)]

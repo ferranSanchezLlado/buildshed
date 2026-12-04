@@ -1,9 +1,6 @@
 //! Recognizes Dart and Flutter package, build-runner, and test outputs.
-use super::{Context, Match, directory, file};
+use super::{Context, Match, directory, file, lower_hex};
 use std::{fs, path::Path};
-
-/// Dart project marker.
-pub(super) const MANIFESTS: &[&str] = &["pubspec.yaml"];
 
 /// Matches Dart/Flutter generated output using project and tool markers.
 pub(super) fn recognize(ctx: &Context<'_>) -> crate::Result<Option<super::Match>> {
@@ -51,10 +48,7 @@ fn flutter_test_kernel(output: &Path) -> bool {
                 else {
                     return false;
                 };
-                digest.len() == 32
-                    && digest
-                        .bytes()
-                        .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+                lower_hex(digest.as_bytes(), 32)
                     && matches!(suffix, "cache.dill" | "cache.dill.track.dill")
                     && entry.file_type().is_ok_and(|kind| kind.is_file())
             })

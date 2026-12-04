@@ -1,57 +1,44 @@
-//! Project-local caches with fixed on-disk signatures. Every marker is required.
-use super::{Context, Match, any, file};
+//! Fixed on-disk signatures, plus Mix, rebar3 and Gradle outputs.
+use super::{Context, Match, any, directory, file};
 
-pub(super) const MANIFESTS: &[&str] = &[
-    "meson.build",
-    "dune-project",
-    "settings.gradle",
-    "settings.gradle.kts",
-    "cabal.project",
-    "stack.yaml",
-    "mix.exs",
-    "rebar.config",
-    "deps.edn",
-    "project.clj",
-    "build.zig",
-    "SConstruct",
-    "build.xml",
-    "wscript",
-];
-
-struct Entry {
-    output: &'static str,
-    manifests: &'static [&'static str],
-    markers: &'static [&'static str],
-    hint: &'static str,
+/// A fixed signature: the output name, any one manifest beside it, and every
+/// marker inside it. A leading `*` in `output` matches a name suffix; a
+/// trailing `/` on a marker requires a directory instead of a regular file.
+pub(super) struct Entry {
+    pub(super) output: &'static str,
+    pub(super) manifests: &'static [&'static str],
+    pub(super) markers: &'static [&'static str],
+    pub(super) hint: &'static str,
+    /// [`Match::build`] or [`Match::cache`].
+    pub(super) kind: fn(&'static str) -> Match,
 }
 
-const ENTRIES: &[Entry] = &[
-    Entry {
-        output: "build",
-        manifests: &["meson.build"],
-        markers: &["meson-private/coredata.dat", "build.ninja"],
-        hint: "meson setup and compile",
-    },
-    Entry {
-        output: "_build",
-        manifests: &["dune-project"],
-        markers: &[".db", ".digest-db"],
-        hint: "dune build",
-    },
-    Entry {
-        output: "dist-newstyle",
-        manifests: &["cabal.project"],
-        markers: &["cache/plan.json", "cache/compiler"],
-        hint: "cabal build",
-    },
-];
+impl Entry {
+    pub(super) fn recognize(&self, ctx: &Context<'_>) -> Option<Match> {
+        let named = match self.output.strip_prefix('*') {
+            Some(suffix) => ctx.name.ends_with(suffix),
+            None => ctx.name == self.output,
+        };
+        (named
+            && any(ctx.parent, self.manifests)
+            && self
+                .markers
+                .iter()
+                .all(|marker| match marker.strip_suffix('/') {
+                    Some(dir) => directory(ctx.output, dir),
+                    None => file(ctx.output, marker),
+                }))
+        .then(|| (self.kind)(self.hint))
+    }
+}
 
-pub(super) fn recognize(ctx: &Context<'_>) -> Option<Match> {
+/// Matches Mix and rebar3 application output and Gradle's cleanup cache.
+pub(super) fn recognize(ctx: &Context<'_>) -> crate::Result<Option<Match>> {
     if mix_app(ctx) {
-        return Some(Match::build("rerun mix compile"));
+        return Ok(Some(Match::build("rerun mix compile")));
     }
     if ctx.name == "ebin" && rebar_ebin(ctx) {
-        return Some(Match::build("rebar3 compile"));
+        return Ok(Some(Match::build("rebar3 compile")));
     }
     if ctx.name == "buildOutputCleanup"
         && ctx.parent.ends_with(".gradle")
@@ -60,16 +47,9 @@ pub(super) fn recognize(ctx: &Context<'_>) -> Option<Match> {
         && project.starts_with(ctx.scope)
         && any(project, &["settings.gradle", "settings.gradle.kts"])
     {
-        return Some(Match::build("rerun the Gradle build"));
+        return Ok(Some(Match::build("rerun the Gradle build")));
     }
-    ENTRIES
-        .iter()
-        .find(|entry| {
-            ctx.name == entry.output
-                && any(ctx.parent, entry.manifests)
-                && entry.markers.iter().all(|marker| file(ctx.output, marker))
-        })
-        .map(|entry| Match::build(entry.hint))
+    Ok(None)
 }
 
 // Mix writes compiler manifests and the application's .app descriptor inside
@@ -171,24 +151,40 @@ mod tests {
     use std::fs;
     #[test]
     fn complete_signatures_required() {
-        for entry in ENTRIES {
+        let entries = crate::rules::RULES.iter().filter_map(|rule| match rule {
+            crate::rules::Rule::Entry(entry) => Some(entry),
+            _ => None,
+        });
+        for entry in entries {
             let tmp = tempfile::tempdir().unwrap();
             let parent = tmp.path();
-            let output = parent.join(entry.output);
+            let name = entry.output.replace('*', "pkg");
+            let output = parent.join(&name);
             let ctx = Context {
                 parent,
                 output: &output,
-                name: entry.output,
+                name: &name,
                 scope: parent,
             };
-            fs::write(parent.join(entry.manifests[0]), "").unwrap();
-            for marker in entry.markers {
-                assert!(recognize(&ctx).is_none());
-                let path = output.join(marker);
-                fs::create_dir_all(path.parent().unwrap()).unwrap();
-                fs::write(path, "").unwrap();
+            for manifest in entry.manifests {
+                assert!(entry.recognize(&ctx).is_none());
+                fs::write(parent.join(manifest), "").unwrap();
             }
-            assert!(recognize(&ctx).is_some());
+            for marker in entry.markers {
+                assert!(entry.recognize(&ctx).is_none(), "{name} before {marker}");
+                let path = output.join(marker.trim_end_matches('/'));
+                if marker.ends_with('/') {
+                    fs::create_dir_all(path.parent().unwrap()).unwrap();
+                    fs::write(&path, "").unwrap();
+                    assert!(entry.recognize(&ctx).is_none(), "{name} file {marker}");
+                    fs::remove_file(&path).unwrap();
+                    fs::create_dir_all(path).unwrap();
+                } else {
+                    fs::create_dir_all(path.parent().unwrap()).unwrap();
+                    fs::write(path, "").unwrap();
+                }
+            }
+            assert_eq!(entry.recognize(&ctx), Some((entry.kind)(entry.hint)));
         }
     }
 
@@ -209,13 +205,13 @@ mod tests {
             name: "example",
             scope: project,
         };
-        assert!(recognize(&ctx).is_some());
+        assert!(recognize(&ctx).unwrap().is_some());
         let elsewhere = project.join("elsewhere");
         ctx.scope = &elsewhere;
-        assert!(recognize(&ctx).is_none());
+        assert!(recognize(&ctx).unwrap().is_none());
         ctx.scope = project;
         fs::remove_file(output.join(".mix/compile.elixir")).unwrap();
-        assert!(recognize(&ctx).is_none());
+        assert!(recognize(&ctx).unwrap().is_none());
     }
 
     #[cfg(unix)]
@@ -238,6 +234,6 @@ mod tests {
             name: "example",
             scope: project,
         };
-        assert!(recognize(&ctx).is_none());
+        assert!(recognize(&ctx).unwrap().is_none());
     }
 }

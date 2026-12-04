@@ -1,6 +1,5 @@
 //! Recognizes Node.js dependency installs and selected bundler caches.
 use super::{Context, Match, any, directory, file};
-use std::ffi::OsStr;
 use std::path::Path;
 
 // These packages use the conventional `find-cache-dir` location
@@ -14,9 +13,6 @@ const TOOL_CACHES: &[(&str, &[&str])] = &[
     ("stylelint-webpack-plugin", &["stylelint-webpack-plugin"]),
     ("storybook", &["storybook"]),
 ];
-
-/// Node.js project marker.
-pub(super) const MANIFESTS: &[&str] = &["package.json"];
 
 /// Matches Node dependency installs and Parcel/Next.js generated caches.
 pub(super) fn recognize(ctx: &Context<'_>) -> crate::Result<Option<super::Match>> {
@@ -102,7 +98,11 @@ pub(super) fn recognize(ctx: &Context<'_>) -> crate::Result<Option<super::Match>
 /// Scoped project-local cache recognition. The candidate must be directly
 /// inside the cache directory, and ownership is the manifest immediately
 /// above that candidate's `node_modules`.
-pub(super) fn tool_cache(ctx: &Context<'_>) -> Option<Match> {
+pub(super) fn tool_cache(ctx: &Context<'_>) -> crate::Result<Option<Match>> {
+    Ok(find_tool_cache(ctx))
+}
+
+fn find_tool_cache(ctx: &Context<'_>) -> Option<Match> {
     let (parent, output, scope) = (ctx.parent, ctx.output, ctx.scope);
     let name = output.file_name()?.to_str()?;
     if parent.ends_with("node_modules/.cache") {
@@ -147,28 +147,11 @@ fn package_has_dependency(project: &Path, package: &str) -> bool {
         })
 }
 
-/// Identifies lint caches and TypeScript incremental state for manual review.
-pub(super) fn review_file(name: &OsStr) -> bool {
-    name == ".eslintcache"
-        || name == ".stylelintcache"
-        || name.as_encoded_bytes().ends_with(b".tsbuildinfo")
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::rules::recognize_in_scope;
     use std::fs;
-
-    #[test]
-    fn named_lint_caches_and_incremental_typescript_state_are_review_only() {
-        for name in [".eslintcache", ".stylelintcache", "tsconfig.tsbuildinfo"] {
-            assert!(review_file(OsStr::new(name)));
-        }
-        for name in ["eslint.config.js", "stylelint.config.js", "tsbuildinfo.txt"] {
-            assert!(!review_file(OsStr::new(name)));
-        }
-    }
 
     #[test]
     fn tool_caches_require_exact_dependency_and_conventional_location() {

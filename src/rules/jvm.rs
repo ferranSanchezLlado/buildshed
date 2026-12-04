@@ -1,42 +1,34 @@
-//! Recognizes build output from Maven, sbt, and Gradle projects.
-use super::{Context, ancestors_in_scope, directory, file};
+//! Recognizes build output from Maven and Gradle projects.
+use super::{Context, directory, file, owner};
 use std::path::{Component, Path, PathBuf};
 
-/// Common JVM project build-file markers.
-pub(super) const MANIFESTS: &[&str] = &["pom.xml", "build.gradle", "build.gradle.kts", "build.sbt"];
-
-/// Matches JVM build directories with tool-specific generated markers.
-pub(super) fn recognize(ctx: &Context<'_>) -> crate::Result<Option<super::Match>> {
-    let hint = match ctx.name {
-        "target" if file(ctx.parent, "build.sbt") && directory(ctx.output, "streams") => {
-            Some("sbt compile")
-        }
-        "build"
-            if (file(ctx.parent, "build.gradle") || file(ctx.parent, "build.gradle.kts"))
-                && (directory(ctx.output, "intermediates")
-                    || directory(ctx.output, "generated/sources")
-                    || (directory(ctx.output, "classes/java/main")
-                        && file(ctx.output, "tmp/compileJava/previous-compilation-data.bin"))
-                    || (directory(ctx.output, "classes/kotlin/main")
-                        && file(
-                            ctx.output,
-                            "tmp/compileKotlin/previous-compilation-data.bin",
-                        ))) =>
-        {
-            Some("use the project's Gradle build task")
-        }
-        _ => None,
-    };
-    Ok(hint.map(super::Match::build))
+/// Matches a Gradle build directory with generated compiler markers.
+pub(super) fn gradle(ctx: &Context<'_>) -> crate::Result<Option<super::Match>> {
+    Ok((ctx.name == "build"
+        && (file(ctx.parent, "build.gradle") || file(ctx.parent, "build.gradle.kts"))
+        && (directory(ctx.output, "intermediates")
+            || directory(ctx.output, "generated/sources")
+            || (directory(ctx.output, "classes/java/main")
+                && file(ctx.output, "tmp/compileJava/previous-compilation-data.bin"))
+            || (directory(ctx.output, "classes/kotlin/main")
+                && file(
+                    ctx.output,
+                    "tmp/compileKotlin/previous-compilation-data.bin",
+                ))))
+    .then(|| super::Match::build("use the project's Gradle build task")))
 }
 
 /// Find the nearest Maven project in scope and recognize its configured output.
-pub(super) fn maven(ctx: &Context<'_>) -> Option<super::Match> {
+pub(super) fn maven(ctx: &Context<'_>) -> crate::Result<Option<super::Match>> {
+    Ok(maven_output(ctx))
+}
+
+fn maven_output(ctx: &Context<'_>) -> Option<super::Match> {
     let (parent, output, scope) = (ctx.parent, ctx.output, ctx.scope);
     if !output.starts_with(scope) || !directory(output, "maven-status") {
         return None;
     }
-    let project = ancestors_in_scope(parent, scope).find(|p| file(p, "pom.xml"))?;
+    let project = owner(parent, scope, &["pom.xml"])?;
     let expected = project.join(maven_build_directory(project)?);
     (expected == output)
         .then(|| super::Match::build("use the project's Maven wrapper or mvn package"))

@@ -1,13 +1,11 @@
 //! Recognizes Cargo build outputs and review-only coverage files.
 use std::{
-    ffi::OsStr,
     fs,
     path::{Component, Path, PathBuf},
 };
 
 use super::{Context, directory, file};
 
-pub(super) const MANIFESTS: &[&str] = &["Cargo.toml"];
 const CONFIG_LIMIT: u64 = 128 * 1024;
 enum TargetDirConfig {
     Missing,
@@ -23,8 +21,7 @@ pub(super) fn recognize_claimed(ctx: &Context<'_>) -> crate::Result<Option<super
     if !output.starts_with(scope) {
         return Ok(None);
     }
-    let Some(project) = super::ancestors_in_scope(parent, scope).find(|p| file(p, "Cargo.toml"))
-    else {
+    let Some(project) = super::owner(parent, scope, &["Cargo.toml"]) else {
         return Ok(None);
     };
 
@@ -114,28 +111,14 @@ fn safe_relative(path: &Path) -> bool {
     !path.as_os_str().is_empty() && path.components().all(|c| matches!(c, Component::Normal(_)))
 }
 
-/// Cargo coverage artifacts are useful but not safe to remove automatically.
-/// The caller should apply this only in a directory with a Cargo.toml.
-pub(crate) fn review_file(name: &OsStr) -> bool {
-    Path::new(name)
-        .extension()
-        .is_some_and(|extension| extension == "profraw")
-}
-
 #[cfg(test)]
 mod tests {
-    use super::review_file;
     use crate::rules::recognize;
-    use std::{ffi::OsStr, fs};
+    use std::fs;
     use tempfile::tempdir;
 
     #[test]
-    fn profraw_is_review_only_and_not_name_only_cleanup_evidence() {
-        assert!(review_file(OsStr::new("default_123.profraw")));
-        assert!(!review_file(OsStr::new("default.profdata")));
-        assert!(!review_file(OsStr::new("snapshot.profraw.backup")));
-        assert!(!review_file(OsStr::new("Cargo.toml")));
-
+    fn profile_markers_need_the_project_manifest() {
         // The marker is recognized only alongside the project manifest.
         let root = tempdir().unwrap();
         let target = root.path().join("target");

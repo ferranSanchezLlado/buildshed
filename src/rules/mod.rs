@@ -1,12 +1,12 @@
-//! Tool-specific output signatures. Register each recognizer and its nested
-//! project markers in [`RULES`]; a match still needs [`crate::removal`] checks.
+//! Tool-specific output signatures. Register each recognizer in [`RULES`] and
+//! project markers in [`PROJECT_MANIFESTS`]; a match still needs [`crate::removal`] checks.
 //!
 //! Use [`Match::build`] when a nested project must survive, or [`Match::cache`]
 //! when project manifests are expected contents (e.g. installed dependencies).
 
 use std::{ffi::OsStr, path::Path};
 
-mod autoconf;
+mod bazel_zig;
 mod bundler;
 mod cargo;
 mod catalog;
@@ -14,21 +14,16 @@ mod cmake;
 mod composer;
 mod dart;
 mod dotnet;
-mod go;
 mod ide;
 mod julia;
 mod jvm;
-mod native_extra;
 mod node;
-mod package_store;
-mod powershell;
+mod npm_cache;
 mod pre_commit;
 mod python;
 mod python_cache;
 mod python_tools;
-mod r;
 pub(crate) mod review;
-mod swift;
 mod terraform;
 
 #[cfg(test)]
@@ -89,73 +84,119 @@ impl Match {
 
 type Recognizer = for<'a> fn(&Context<'a>) -> crate::Result<Option<Match>>;
 
-/// A recognizer and the exact manifest names it contributes to project protection.
-struct Rule {
-    recognize: Recognizer,
-    manifests: &'static [&'static str],
-    claims: Option<fn(&Path) -> bool>,
+enum Rule {
+    /// A match or an error ends dispatch.
+    Check(Recognizer),
+    /// Once the marker claims a candidate, even a no-match ends dispatch.
+    Terminal(fn(&Path) -> bool, Recognizer),
+    /// A fixed signature; a match ends dispatch.
+    Entry(catalog::Entry),
 }
 
 impl Rule {
-    const fn new(recognize: Recognizer, manifests: &'static [&'static str]) -> Self {
-        Self {
-            recognize,
+    const fn build(
+        output: &'static str,
+        manifests: &'static [&'static str],
+        markers: &'static [&'static str],
+        hint: &'static str,
+    ) -> Self {
+        Self::Entry(catalog::Entry {
+            output,
             manifests,
-            claims: None,
-        }
+            markers,
+            hint,
+            kind: Match::build,
+        })
     }
 
-    /// Once the marker claims a candidate, even a no-match stops dispatch.
-    const fn terminal(
-        claims: fn(&Path) -> bool,
-        recognize: Recognizer,
+    const fn cache(
+        output: &'static str,
         manifests: &'static [&'static str],
+        markers: &'static [&'static str],
+        hint: &'static str,
     ) -> Self {
-        Self {
-            recognize,
+        Self::Entry(catalog::Entry {
+            output,
             manifests,
-            claims: Some(claims),
-        }
+            markers,
+            hint,
+            kind: Match::cache,
+        })
     }
 }
 
 // Configured outputs can collide with conventional names. The first match,
 // error, or terminal marker claim ends dispatch.
 const RULES: &[Rule] = &[
-    Rule::terminal(
-        cargo::has_output_markers,
-        cargo::recognize_claimed,
-        cargo::MANIFESTS,
+    Rule::Terminal(cargo::has_output_markers, cargo::recognize_claimed),
+    Rule::Terminal(composer::has_output_markers, composer::vendor_claimed),
+    Rule::Check(composer::phpunit),
+    Rule::Check(node::tool_cache),
+    Rule::Check(npm_cache::recognize),
+    Rule::Check(cmake::configured),
+    Rule::Check(julia::recognize),
+    Rule::Check(terraform::recognize),
+    Rule::Check(pre_commit::recognize),
+    Rule::Check(bazel_zig::recognize),
+    Rule::Check(ide::recognize),
+    Rule::Check(catalog::recognize),
+    Rule::build(
+        "build",
+        &["meson.build"],
+        &["meson-private/coredata.dat", "build.ninja"],
+        "meson setup and compile",
     ),
-    Rule::terminal(
-        composer::has_output_markers,
-        |ctx| Ok(composer::vendor_claimed(ctx)),
-        composer::MANIFESTS,
+    Rule::build(
+        "_build",
+        &["dune-project"],
+        &[".db", ".digest-db"],
+        "dune build",
     ),
-    Rule::new(|ctx| Ok(composer::phpunit(ctx)), &[]),
-    Rule::new(|ctx| Ok(node::tool_cache(ctx)), &[]),
-    Rule::new(|ctx| Ok(package_store::recognize(ctx)), &[]),
-    Rule::new(|ctx| Ok(cmake::configured(ctx)), &[]),
-    Rule::new(julia::recognize, julia::MANIFESTS),
-    Rule::new(terraform::recognize, terraform::MANIFESTS),
-    Rule::new(|ctx| Ok(pre_commit::recognize(ctx)), pre_commit::MANIFESTS),
-    Rule::new(native_extra::recognize, native_extra::MANIFESTS),
-    Rule::new(ide::recognize, ide::MANIFESTS),
-    Rule::new(|ctx| Ok(catalog::recognize(ctx)), catalog::MANIFESTS),
-    Rule::new(python_cache::recognize, &[]),
-    Rule::new(|ctx| Ok(jvm::maven(ctx)), &[]),
-    Rule::new(|ctx| Ok(python_tools::recognize(ctx)), &[]),
-    Rule::new(jvm::recognize, jvm::MANIFESTS),
-    Rule::new(cmake::recognize, cmake::MANIFESTS),
-    Rule::new(dotnet::recognize, &[]),
-    Rule::new(swift::recognize, swift::MANIFESTS),
-    Rule::new(autoconf::recognize, autoconf::MANIFESTS),
-    Rule::new(node::recognize, node::MANIFESTS),
-    Rule::new(python::recognize, python::MANIFESTS),
-    Rule::new(go::recognize, go::MANIFESTS),
-    Rule::new(bundler::recognize, bundler::MANIFESTS),
-    Rule::new(dart::recognize, dart::MANIFESTS),
-    Rule::new(r::recognize, r::MANIFESTS),
+    Rule::build(
+        "dist-newstyle",
+        &["cabal.project"],
+        &["cache/plan.json", "cache/compiler"],
+        "cabal build",
+    ),
+    Rule::Check(python_cache::recognize),
+    Rule::Check(jvm::maven),
+    Rule::Check(python_tools::recognize),
+    Rule::build("target", &["build.sbt"], &["streams/"], "sbt compile"),
+    Rule::Check(jvm::gradle),
+    Rule::build(
+        "build",
+        &["CMakeLists.txt"],
+        &["CMakeCache.txt"],
+        cmake::HINT,
+    ),
+    Rule::build("out", &["CMakeLists.txt"], &["CMakeCache.txt"], cmake::HINT),
+    Rule::Check(cmake::installed),
+    Rule::Check(dotnet::recognize),
+    // SwiftPM: a build database marks a cache, before the build-output check.
+    Rule::cache(".build", &["Package.swift"], &["build.db"], "swift build"),
+    Rule::build(
+        ".build",
+        &["Package.swift"],
+        &["workspace-state.json", "debug.yaml"],
+        "swift build",
+    ),
+    Rule::cache(
+        "autom4te.cache",
+        &["configure.ac", "configure.in"],
+        &["requests"],
+        "autoreconf with the project's options",
+    ),
+    Rule::Check(node::recognize),
+    Rule::Check(python::recognize),
+    Rule::cache("vendor", &["go.mod"], &["modules.txt"], "go mod vendor"),
+    Rule::Check(bundler::recognize),
+    Rule::Check(dart::recognize),
+    Rule::cache(
+        "*.Rcheck",
+        &["DESCRIPTION"],
+        &["00check.log"],
+        "R CMD check",
+    ),
 ];
 
 /// Returns the first tool-specific match for an output path, if any.
@@ -176,12 +217,14 @@ pub(crate) fn recognize_in_scope(
         scope,
     };
     for rule in RULES {
-        if let Some(claims) = rule.claims {
-            if claims(output) {
-                return (rule.recognize)(&ctx);
-            }
-        } else if let Some(found) = (rule.recognize)(&ctx)? {
-            return Ok(Some(found));
+        let found = match rule {
+            Rule::Check(recognize) => recognize(&ctx)?,
+            Rule::Terminal(claims, recognize) if claims(output) => return recognize(&ctx),
+            Rule::Terminal(..) => None,
+            Rule::Entry(entry) => entry.recognize(&ctx),
+        };
+        if found.is_some() {
+            return Ok(found);
         }
     }
     Ok(None)
@@ -192,24 +235,94 @@ pub(crate) fn recognize(parent: &Path, output: &Path) -> crate::Result<Option<Ma
     recognize_in_scope(parent, output, parent)
 }
 
+/// Exact filenames that mark a project; a nested one protects build output.
+const PROJECT_MANIFESTS: &[&str] = &[
+    // Rust, PHP, Julia, Terraform, pre-commit
+    "Cargo.toml",
+    "composer.json",
+    "Project.toml",
+    "JuliaProject.toml",
+    ".terraform.lock.hcl",
+    ".pre-commit-config.yaml",
+    // Bazel, Zig, Xcode
+    "MODULE.bazel",
+    "REPO.bazel",
+    "WORKSPACE.bazel",
+    "WORKSPACE",
+    "build.zig",
+    "build.zig.zon",
+    "project.pbxproj",
+    "contents.xcworkspacedata",
+    // Meson, OCaml, Gradle, Haskell, Elixir/Erlang, Clojure, SCons, Ant, Waf
+    "meson.build",
+    "dune-project",
+    "settings.gradle",
+    "settings.gradle.kts",
+    "cabal.project",
+    "stack.yaml",
+    "mix.exs",
+    "rebar.config",
+    "deps.edn",
+    "project.clj",
+    "SConstruct",
+    "build.xml",
+    "wscript",
+    // JVM, CMake, Swift, Autoconf
+    "pom.xml",
+    "build.gradle",
+    "build.gradle.kts",
+    "build.sbt",
+    "CMakeLists.txt",
+    "Package.swift",
+    "configure.ac",
+    "configure.in",
+    // Node, Python, Go, Ruby, Dart, R
+    "package.json",
+    "pyproject.toml",
+    "setup.py",
+    "setup.cfg",
+    "go.mod",
+    "Gemfile",
+    "pubspec.yaml",
+    "DESCRIPTION",
+];
+
 /// Reports whether a filename is a recognized project manifest.
 pub(crate) fn is_project_manifest(name: &OsStr) -> bool {
-    RULES
-        .iter()
-        .flat_map(|rule| rule.manifests)
-        .any(|manifest| name == *manifest)
+    PROJECT_MANIFESTS.iter().any(|manifest| name == *manifest)
         || microsoft_project(name)
         || matches!(name, n if n == "Makefile" || n == "makefile" || n == "GNUmakefile")
 }
 
 /// Tests whether a filename has a known .NET project-file suffix.
 fn microsoft_project(name: &OsStr) -> bool {
-    let bytes = name.as_encoded_bytes();
-    [b".csproj".as_slice(), b".fsproj", b".vbproj", b".vcxproj"]
+    [".csproj", ".fsproj", ".vbproj", ".vcxproj"]
         .iter()
-        .any(|ext| {
-            bytes.len() >= ext.len() && bytes[bytes.len() - ext.len()..].eq_ignore_ascii_case(ext)
-        })
+        .any(|ext| ends_with_ci(name, ext))
+}
+
+/// Tests for an ASCII case-insensitive filename suffix.
+fn ends_with_ci(name: &OsStr, suffix: &str) -> bool {
+    let (name, suffix) = (name.as_encoded_bytes(), suffix.as_bytes());
+    name.len() >= suffix.len() && name[name.len() - suffix.len()..].eq_ignore_ascii_case(suffix)
+}
+
+/// Tests for exactly `len` ASCII hex digits of either case.
+fn hex(name: &[u8], len: usize) -> bool {
+    name.len() == len && name.iter().all(u8::is_ascii_hexdigit)
+}
+
+/// Tests for exactly `len` lowercase ASCII hex digits.
+fn lower_hex(name: &[u8], len: usize) -> bool {
+    name.len() == len && name.iter().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+/// Returns the nearest of `start` and its ancestors within `scope` holding any of `manifests`.
+fn owner<'a>(start: &'a Path, scope: &Path, manifests: &[&str]) -> Option<&'a Path> {
+    start
+        .ancestors()
+        .take_while(|path| path.starts_with(scope))
+        .find(|path| any(path, manifests))
 }
 
 // The scanner already reached `dir` without following links. Inspect only

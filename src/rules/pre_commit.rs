@@ -1,11 +1,11 @@
 //! Recognize completed hook environments beneath an explicitly project-local pre-commit store.
 
-use super::{Context, Match, ancestors_in_scope, file};
+use super::{Context, Match, file, owner};
 use crate::file_io::read_regular;
 use rusqlite::{Connection, OpenFlags};
 use std::{env, path::Path};
 
-pub(super) const MANIFESTS: &[&str] = &[".pre-commit-config.yaml"];
+const CONFIG: &str = ".pre-commit-config.yaml";
 
 // pre_commit.lang_base.environment_dir appends "-{language_version}" to
 // each language's ENVIRONMENT_DIR. Docker only records state on disk.
@@ -27,7 +27,11 @@ const ENVIRONMENT_PREFIXES: &[&str] = &[
     "swift_env",
 ];
 
-pub(super) fn recognize(ctx: &Context<'_>) -> Option<Match> {
+pub(super) fn recognize(ctx: &Context<'_>) -> crate::Result<Option<Match>> {
+    Ok(environment(ctx))
+}
+
+fn environment(ctx: &Context<'_>) -> Option<Match> {
     let (language_dir, version) = ctx.name.split_once('-')?;
     if version.is_empty()
         || !ENVIRONMENT_PREFIXES.contains(&language_dir)
@@ -54,11 +58,8 @@ pub(super) fn recognize(ctx: &Context<'_>) -> Option<Match> {
         return None;
     }
 
-    let project = ancestors_in_scope(store, ctx.scope)
-        .skip(1)
-        .find(|ancestor| file(ancestor, MANIFESTS[0]))?;
-    if !completed_install(ctx.output) || !registered(store, ctx.parent, &project.join(MANIFESTS[0]))
-    {
+    let project = owner(store.parent()?, ctx.scope, &[CONFIG])?;
+    if !completed_install(ctx.output) || !registered(store, ctx.parent, &project.join(CONFIG)) {
         return None;
     }
 

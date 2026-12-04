@@ -9,8 +9,6 @@ use sha2::{Digest, Sha256};
 
 use super::{Context, Match};
 
-pub(super) const MANIFESTS: &[&str] = &[".terraform.lock.hcl"];
-
 const LOCK_LIMIT: u64 = 1024 * 1024;
 const PACKAGE_LIMIT: u64 = 256 * 1024 * 1024;
 

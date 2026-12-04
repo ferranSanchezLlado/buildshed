@@ -2,7 +2,11 @@
 use super::{Context, Match, file};
 use crate::file_io::read_regular;
 
-pub(super) fn recognize(ctx: &Context<'_>) -> Option<Match> {
+pub(super) fn recognize(ctx: &Context<'_>) -> crate::Result<Option<Match>> {
+    Ok(tox_env(ctx))
+}
+
+fn tox_env(ctx: &Context<'_>) -> Option<Match> {
     if ctx.parent.file_name().is_none_or(|name| name != ".tox") {
         return None;
     }

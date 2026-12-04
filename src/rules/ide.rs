@@ -1,8 +1,6 @@
 //! Narrow project-local signatures for Xcode and native MSBuild intermediates.
-use super::{Context, Match, ancestors_in_scope, file};
+use super::{Context, Match, file, owner};
 use std::path::Path;
-
-pub(super) const MANIFESTS: &[&str] = &["project.pbxproj", "contents.xcworkspacedata"];
 
 /// Recognize only generated intermediate data tied to project evidence inside the scan scope.
 pub(super) fn recognize(ctx: &Context<'_>) -> crate::Result<Option<Match>> {
@@ -74,5 +72,5 @@ fn msbuild(ctx: &Context<'_>) -> bool {
     let manifest = format!("{stem}.vcxproj");
     file(ctx.output, "CL.read.1.tlog")
         && file(ctx.output, "CL.write.1.tlog")
-        && ancestors_in_scope(ctx.parent, ctx.scope).any(|p| file(p, &manifest))
+        && owner(ctx.parent, ctx.scope, &[&manifest]).is_some()
 }
