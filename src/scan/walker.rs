@@ -1,9 +1,10 @@
-//! Read-only discovery. Findings are delivered in traversal order.
+//! Read-only discovery: a depth-first walk in name order that emits findings
+//! as it goes. Beneath a protected directory only review findings remain.
 
 use super::{
     display_path,
     plan::{Candidate, CompressionCandidate, DirectoryCandidate, FileCandidate},
-    projects::ScanScope,
+    scope::Scope,
 };
 use crate::{
     Result,
@@ -34,6 +35,7 @@ enum FileDecision {
     Other,
 }
 
+/// One discovery result. Protected and review paths are relative to the root.
 pub(super) enum Finding<'a> {
     Candidate(Candidate),
     Compression(CompressionCandidate),
@@ -41,17 +43,20 @@ pub(super) enum Finding<'a> {
     Review { path: &'a Path, bytes: u64 },
 }
 
+/// Settings for review-only and compression findings; absent when cleaning a selection.
 #[derive(Clone, Copy)]
 pub(super) struct ReviewOptions {
+    /// Files at least this large are reviewed and, if enabled, compressed.
     pub(super) threshold: u64,
     pub(super) compress_level: Option<u8>,
 }
 
+/// Walk `scope.root` and emit each finding. With `allow_cleanup` false (the
+/// root is kept or inside a foreign checkout) only review findings remain.
 pub(super) fn discover(
-    scope: &ScanScope,
+    scope: &Scope,
     tools: &ToolFilter,
     root_metadata: &EntryMetadata,
-    inherited_keep: bool,
     allow_cleanup: bool,
     review: Option<ReviewOptions>,
     mut emit: impl FnMut(Finding<'_>) -> Result<()>,
@@ -64,9 +69,6 @@ pub(super) fn discover(
         seen_checkouts: HashSet::new(),
         emit: &mut emit,
     };
-    if inherited_keep {
-        walker.protected(&scope.root, Protection::KeepMarker)?;
-    }
     if let Some(linked) = &scope.linked_root
         && !protection::kept_by_ancestor(&scope.root)?
     {
@@ -76,15 +78,19 @@ pub(super) fn discover(
 }
 
 struct Walker<'a> {
-    scope: &'a ScanScope,
+    scope: &'a Scope,
     tools: &'a ToolFilter,
     review: Option<ReviewOptions>,
+    /// Git snapshots reused across the walk.
     verified: VerifiedWorktrees,
+    /// Worktrees already reported, so each appears once.
     seen_checkouts: HashSet<PathBuf>,
     emit: &'a mut dyn FnMut(Finding<'_>) -> Result<()>,
 }
 
 impl Walker<'_> {
+    /// Visit the entries of `dir`. A nested linked checkout or Git
+    /// administrative directory is skipped whole.
     fn walk(
         &mut self,
         dir: &Path,

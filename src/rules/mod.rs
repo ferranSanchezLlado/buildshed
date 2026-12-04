@@ -93,29 +93,18 @@ pub(crate) const WORKTREE: &str = "worktree";
 
 /// The tools whose outputs may become candidates (`--only`).
 #[derive(Debug, Default)]
-pub(crate) struct ToolFilter(Option<Vec<&'static str>>);
+pub(crate) struct ToolFilter(Option<Vec<String>>);
 
 impl ToolFilter {
-    /// Select `names` from [`TOOLS`]; an empty list selects every tool.
-    pub(crate) fn new(names: &[String]) -> crate::Result<Self> {
-        if names.is_empty() {
-            return Ok(Self(None));
-        }
-        let tools = names
-            .iter()
-            .map(|name| {
-                TOOLS
-                    .iter()
-                    .copied()
-                    .find(|tool| tool == name)
-                    .ok_or_else(|| format!("unknown tool: {name:?}").into())
-            })
-            .collect::<crate::Result<_>>()?;
-        Ok(Self(Some(tools)))
+    /// Select `names`, already validated against [`TOOLS`] by the CLI; an empty list selects every tool.
+    pub(crate) fn new(names: &[String]) -> Self {
+        Self((!names.is_empty()).then(|| names.to_vec()))
     }
 
     pub(crate) fn selects(&self, tool: &str) -> bool {
-        self.0.as_ref().is_none_or(|tools| tools.contains(&tool))
+        self.0
+            .as_ref()
+            .is_none_or(|tools| tools.iter().any(|name| name == tool))
     }
 }
 

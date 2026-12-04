@@ -1,5 +1,5 @@
-//! Reasons to keep a candidate, shared by discovery, cleanup, and CLI reporting,
-//! and the policy checks that find them.
+//! Why a path stays: the [`Protection`] reasons shown in previews and cleanup
+//! errors, and the keep-marker, metadata, and age checks that find them.
 
 use crate::{Result, fs::present, vcs::OTHER_VCS};
 use std::{

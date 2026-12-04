@@ -1,14 +1,16 @@
-//! Git checkout scope shared by discovery and pre-deletion revalidation.
+//! The scan root and its Git checkout context, shared by discovery and
+//! revalidation, and the route checks that keep candidates inside it.
 
 use crate::{
     Result,
     fs::{self, EntryKind, EntryMetadata, RelativePath},
     protection::{self, Cutoff, Protection},
-    removal, vcs,
+    rules, vcs,
     worktrees::{self, LinkedRoot},
 };
 use std::path::{Path, PathBuf};
 
+/// Whether `path` or an ancestor is a Git checkout purgo must not enter.
 pub(super) fn inside_opaque_checkout(path: Option<&Path>) -> Result<bool> {
     for ancestor in path.into_iter().flat_map(Path::ancestors) {
         if vcs::opaque_checkout(ancestor)? {
@@ -18,23 +20,27 @@ pub(super) fn inside_opaque_checkout(path: Option<&Path>) -> Result<bool> {
     Ok(false)
 }
 
-pub(super) struct ScanScope {
+pub(super) struct Scope {
+    /// The canonical scan root.
     pub(super) root: PathBuf,
+    /// Set when the root is itself a verified linked checkout.
     pub(super) linked_root: Option<LinkedRoot>,
-    /// Now minus `--older-than`, computed once: outputs and worktrees modified
-    /// since then stay, during discovery and revalidation alike.
+    /// Computed once, so discovery and revalidation agree on what is recent.
     pub(super) cutoff: Cutoff,
 }
 
+/// What the last component of a candidate route must be.
 #[derive(Clone, Copy)]
 pub(super) enum RouteTarget {
     File,
     Directory,
 }
 
-impl ScanScope {
+impl Scope {
+    /// Candidates never sit beneath another checkout or a recognized output,
+    /// whether that output is eligible or protected.
     fn blocks_descendants(&self, path: &Path) -> Result<bool> {
-        Ok(vcs::opaque_checkout(path)? || removal::blocks_descendants(&self.root, path)?)
+        Ok(vcs::opaque_checkout(path)? || rules::recognize(path, &self.root)?.is_some())
     }
 
     /// In-root checkouts must obey the same traversal boundaries as other candidates.
@@ -49,11 +55,7 @@ impl ScanScope {
     }
 
     /// Walk each edge again: only the leaf may be a file or a recognized output.
-    pub(super) fn validate_route(
-        &self,
-        relative: &RelativePath,
-        target: RouteTarget,
-    ) -> Result<PathBuf> {
+    fn validate_route(&self, relative: &RelativePath, target: RouteTarget) -> Result<PathBuf> {
         let root = &self.root;
         let mut parent = EntryMetadata::read(root)?;
         if !matches!(parent.kind, EntryKind::Directory) || !fs::is_canonical(root)? {

@@ -1,8 +1,10 @@
-//! Decide whether a recognized directory is eligible and recheck it before removal.
-//! Unverifiable repository state protects candidates during discovery.
+//! Whether a recognized directory may be removed, and its removal.
+//!
+//! Discovery calls [`inspect`]; cleanup calls [`Removal::apply`], which repeats
+//! the same checks on the live tree. A repository state that cannot be verified
+//! protects the candidate.
 
-use crate::protection::Cutoff;
-use crate::protection::{self, Protection};
+use crate::protection::{self, Cutoff, Protection};
 use crate::{
     Result,
     fs::contains_working_directory,
@@ -13,31 +15,22 @@ use crate::{
 use std::{fs, path::Path};
 
 pub(crate) enum Decision {
-    /// The directory does not match a removable artifact.
+    /// Not a recognized output.
     Unrecognized,
-    /// A recognized output of a tool that `--only` did not select.
+    /// The output of a tool that `--only` did not select.
     Unselected,
-    /// A recognized directory has a protection that prevents cleanup.
     Protected(Protection),
-    /// A recognized directory passed inspection and has a measured size.
     Eligible(Removal),
 }
 
-#[derive(PartialEq)]
-/// A measured removal operation that can be revalidated before application.
+/// A recognized, measured output, kept so cleanup can confirm nothing changed.
 pub(crate) struct Removal {
-    /// Logical bytes measured for the candidate tree.
-    pub bytes: u64,
+    /// Logical bytes measured during discovery.
+    pub(crate) bytes: u64,
     rule: rules::Recognized,
-    /// Revalidation refuses a tree modified at or after this time.
-    cutoff: Cutoff,
 }
 
-/// Classify a directory and, when recognized and selected by `tools`, check
-/// protection and measure it. A tree modified at or after `cutoff` is protected.
-///
-/// # Errors
-/// Returns an error when recognition, working-directory checks, or measurement fail.
+/// Recognize `path`, then check protection and measure it if `tools` selects it.
 pub(crate) fn inspect(
     root: &Path,
     path: &Path,
@@ -66,14 +59,14 @@ pub(crate) fn inspect(
             None => Decision::Eligible(Removal {
                 bytes: size.bytes,
                 rule,
-                cutoff,
             }),
         },
         Measurement::Protected(reason) => Decision::Protected(reason),
     })
 }
 
-/// Keep candidates whose VCS state cannot be verified without blocking other projects.
+/// Treat a VCS query that fails as a protection, so one unreadable repository
+/// does not abort the whole scan.
 pub(crate) fn protection_during_scan(
     verified: &mut vcs::VerifiedWorktrees,
     parent: &Path,
@@ -84,12 +77,6 @@ pub(crate) fn protection_during_scan(
         .unwrap_or(Some(Protection::VersionControlMetadata))
 }
 
-/// A recognized output blocks cleanup beneath it whether it would be eligible
-/// or protected. Checking an ancestor doesn't require sizing its entire tree.
-pub(crate) fn blocks_descendants(root: &Path, path: &Path) -> Result<bool> {
-    Ok(rules::recognize(path, root)?.is_some())
-}
-
 fn tree_kind(rule: &rules::Recognized) -> TreeKind {
     match rule.rule.nested_projects {
         rules::NestedProjectPolicy::Protect => TreeKind::BuildOutput,
@@ -98,15 +85,34 @@ fn tree_kind(rule: &rules::Recognized) -> TreeKind {
 }
 
 impl Removal {
-    /// Confirm the artifact rule, current VCS protection, and measured size are
-    /// unchanged, and that nothing in the tree became recently modified.
-    fn artifact_unchanged(&self, root: &Path, path: &Path) -> Result<bool> {
+    /// The rebuild command shown beside the candidate.
+    pub(crate) fn hint(&self) -> &'static str {
+        self.rule.rule.hint
+    }
+
+    /// Revalidate against the live tree, then delete it.
+    ///
+    /// # Errors
+    /// Fails if the rule, VCS protection, size, or age changed, or if removal
+    /// fails; a failed removal may be partial.
+    pub(crate) fn apply(&self, root: &Path, path: &Path, cutoff: Cutoff) -> Result<()> {
+        if contains_working_directory(path)? || !self.unchanged(root, path, cutoff)? {
+            return Err(format!("candidate changed or is no longer eligible: {path:?}").into());
+        }
+        fs::remove_dir_all(path).map_err(|error| {
+            format!("artifact removal may be partial; some contents may already have been deleted at {path:?}: {error}").into()
+        })
+    }
+
+    /// Whether the rule and size still match. A new protection or a recent
+    /// modification is an error that names the reason.
+    fn unchanged(&self, root: &Path, path: &Path, cutoff: Cutoff) -> Result<bool> {
         let parent = path.parent().ok_or("missing output parent")?;
         if rules::recognize(path, root)?.as_ref() != Some(&self.rule) {
             return Ok(false);
         }
-        // Remeasure while Git checks the current index and ignore rules.
-        // Both reads must finish successfully before removal.
+        // Measure while Git checks the current index and ignore rules; both
+        // must succeed before removal.
         std::thread::scope(|scope| {
             let size = std::thread::Builder::new()
                 .spawn_scoped(scope, || tree_size(path, tree_kind(&self.rule)))?;
@@ -118,29 +124,10 @@ impl Removal {
                 }
                 (None, Measurement::Bytes(size)) => size,
             };
-            if let Some(reason) = protection::staleness(size.newest, self.cutoff) {
+            if let Some(reason) = protection::staleness(size.newest, cutoff) {
                 return Err(format!("{path:?}: {reason}").into());
             }
             Ok(size.bytes == self.bytes)
-        })
-    }
-
-    /// Borrow the rebuild hint without choosing an output format.
-    pub(crate) fn hint(&self) -> &'static str {
-        self.rule.rule.hint
-    }
-
-    /// Revalidate and remove this artifact.
-    ///
-    /// # Errors
-    /// Returns an error if eligibility or size changed, protection is detected,
-    /// or removal fails.
-    pub(crate) fn apply(&self, root: &Path, path: &Path) -> Result<()> {
-        if contains_working_directory(path)? || !self.artifact_unchanged(root, path)? {
-            return Err(format!("candidate changed or is no longer eligible: {path:?}").into());
-        }
-        fs::remove_dir_all(path).map_err(|error| {
-            format!("artifact removal may be partial; some contents may already have been deleted at {path:?}: {error}").into()
         })
     }
 }
