@@ -104,15 +104,10 @@ fn stop(child: &mut Child) {
 /// Parse one bounded verbose `check-ignore` response for the requested path.
 fn read_response(output: &mut impl BufRead, path: &[u8]) -> Option<bool> {
     let mut output = output.take(MAX_RESPONSE_BYTES);
-    let mut field = || {
-        let mut bytes = Vec::new();
-        output.read_until(0, &mut bytes).ok()?;
-        (bytes.pop() == Some(0)).then_some(bytes)
-    };
-    let source = field()?;
-    let line = field()?;
-    let pattern = field()?;
-    if field()? != path {
+    let source = read_field(&mut output)?;
+    let line = read_field(&mut output)?;
+    let pattern = read_field(&mut output)?;
+    if read_field(&mut output)? != path {
         return None;
     }
     if source.is_empty() && line.is_empty() && pattern.is_empty() {
@@ -127,6 +122,13 @@ fn read_response(output: &mut impl BufRead, path: &[u8]) -> Option<bool> {
     }
     // Verbose output includes negations; an escaped leading `!` keeps its backslash.
     Some(pattern[0] != b'!')
+}
+
+/// Read one NUL-terminated field from the bounded response.
+fn read_field(output: &mut impl BufRead) -> Option<Vec<u8>> {
+    let mut bytes = Vec::new();
+    output.read_until(0, &mut bytes).ok()?;
+    (bytes.pop() == Some(0)).then_some(bytes)
 }
 
 #[cfg(test)]
