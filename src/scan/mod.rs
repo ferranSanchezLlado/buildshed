@@ -86,8 +86,8 @@ pub(crate) fn scan(root: &Path, options: &Options, selection: Option<&[PathBuf]>
         .unwrap_or(false);
     let allow_cleanup = !inherited_keep && !scope::inside_opaque_checkout(parent)?;
     let scope = Scope {
-        linked_root: if allow_cleanup {
-            worktrees::linked_root(&root)?
+        checkout: if allow_cleanup {
+            worktrees::checkout_root(&root)?
         } else {
             None
         },

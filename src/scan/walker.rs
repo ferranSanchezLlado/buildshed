@@ -71,11 +71,6 @@ pub(super) fn discover(
         seen_checkouts: HashSet::new(),
         emit: &mut emit,
     };
-    if let Some(linked) = &scope.linked_root
-        && !protection::kept_by_ancestor(&scope.root)?
-    {
-        walker.visit_project(&linked.owner)?;
-    }
     walker.walk(&scope.root, root_metadata, allow_cleanup)
 }
 
@@ -107,7 +102,7 @@ impl Walker<'_> {
             .collect::<std::io::Result<Vec<_>>>()?;
         let is_main_project = match entries.iter().find(|(name, _)| name == ".git") {
             Some((_, entry)) if entry.file_type()?.is_dir() => true,
-            Some(_) if dir != self.scope.root || self.scope.linked_root.is_none() => return Ok(()),
+            Some(_) if dir != self.scope.root || self.scope.checkout.is_none() => return Ok(()),
             _ => false,
         };
         if allow_cleanup && entries.iter().any(|(name, _)| name == KEEP_MARKER) {

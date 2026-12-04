@@ -1,6 +1,6 @@
 //! Verifies that a checkout path corresponds to the expected linked-worktree registration.
 
-use super::{Candidate, LinkedRoot};
+use super::{Candidate, CheckoutRoot};
 use crate::{
     Result,
     vcs::{canonical_absolute_path, git, git_marker, git_outputs, git_path},
@@ -101,25 +101,50 @@ pub(crate) fn checkouts(owner: &Path) -> Result<Option<Vec<Registration>>> {
         .map(|(_, linked)| linked.into_iter().filter_map(|(_, r)| r).collect()))
 }
 
-/// Verify an explicitly named linked root, including locked or detached roots.
-pub(crate) fn linked_root(path: &Path) -> Result<Option<LinkedRoot>> {
+/// Verify a scan root whose `.git` is a file: a linked worktree of a main
+/// repository, or a checkout such as a submodule that owns its Git directory.
+/// Either way Git must report the root itself as the top level.
+pub(crate) fn checkout_root(path: &Path) -> Result<Option<CheckoutRoot>> {
     if !has_pointer(path)? {
         return Ok(None);
     }
+    let git_dir = match linked_root(path)? {
+        Some((_, git_dir)) => git_dir,
+        None => match own_git_dir(path)? {
+            Some(git_dir) => git_dir,
+            None => return Ok(None),
+        },
+    };
+    Ok(Some(CheckoutRoot {
+        identity: super::Identity::from_metadata(&fs::metadata(path)?),
+        git_identity: super::Identity::from_metadata(&fs::metadata(git_dir)?),
+    }))
+}
+
+/// The owner and git dir of a linked checkout, including locked or detached ones.
+pub(super) fn linked_root(path: &Path) -> Result<Option<(PathBuf, PathBuf)>> {
     let Some((owner, linked)) = worktree_list(path)? else {
         return Ok(None);
     };
     if owner == path || !linked.iter().any(|(listed, _)| listed == path) {
         return Ok(None);
     }
-    let Some(git_dir) = linked_git_dir(path, &owner)? else {
+    Ok(linked_git_dir(path, &owner)?.map(|git_dir| (owner, git_dir)))
+}
+
+/// The git dir of a checkout that is not a linked worktree, such as a
+/// submodule. A copied pointer does not qualify: Git reports the original
+/// checkout as top level, or the metadata belongs to a linked worktree.
+fn own_git_dir(path: &Path) -> Result<Option<PathBuf>> {
+    let Some([top, common, git_dir]) = physical_git_paths(
+        path,
+        ["--show-toplevel", "--git-common-dir", "--absolute-git-dir"],
+    )?
+    else {
         return Ok(None);
     };
-    Ok(Some(LinkedRoot {
-        owner,
-        identity: super::Identity::from_metadata(&fs::metadata(path)?),
-        git_identity: super::Identity::from_metadata(&fs::metadata(git_dir)?),
-    }))
+    // Metadata inside the root would be walked as ordinary files.
+    Ok((top == path && common == git_dir && !git_dir.starts_with(path)).then_some(git_dir))
 }
 
 /// Porcelain separates NUL-delimited records with an additional NUL.

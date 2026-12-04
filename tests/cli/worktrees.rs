@@ -275,7 +275,7 @@ fn retained_worktrees_and_malformed_repositories_block_descendant_cleanup() {
 }
 
 #[test]
-fn explicitly_invoked_linked_root_discovers_siblings_without_deleting_itself() {
+fn linked_root_scan_leaves_itself_and_sibling_worktrees_outside_it() {
     let temp = tempdir().unwrap();
     let root = temp.path().join("workspace");
     let owner = temp.path().join("owner");
@@ -301,10 +301,58 @@ fn explicitly_invoked_linked_root_discovers_siblings_without_deleting_itself() {
     let output = run_in(temp.path(), "clean", &fake, DEFAULT_AGE);
     assert!(sibling.exists(), "{output}");
 
+    // Only a scan root containing the owner may offer its outside worktrees.
     let output = run_in(&requested, "clean", &requested, DEFAULT_AGE);
-    assert!(!sibling.exists(), "{output}");
+    assert!(!output.contains("WORKTREE"), "{output}");
+    assert!(sibling.exists(), "{output}");
     assert!(requested.join("tracked").exists());
     assert!(unrelated_sibling.exists() && owner.exists());
+
+    let output = run_in(temp.path(), "clean", &owner, DEFAULT_AGE);
+    assert!(!sibling.exists() && !requested.exists(), "{output}");
+}
+
+#[test]
+fn submodule_root_cleans_its_own_outputs_but_not_the_superproject() {
+    let temp = tempdir().unwrap();
+    let library = temp.path().join("library");
+    let superproject = temp.path().join("superproject");
+    for project in [&library, &superproject] {
+        repo(project);
+        write(&project.join(".gitignore"), "target/\n");
+        target(project);
+        git(project, &["add", ".gitignore", "Cargo.toml"]);
+        git(project, &["commit", "-qm", "cargo"]);
+    }
+    fs::remove_dir_all(library.join("target")).unwrap();
+    git(
+        &superproject,
+        &[
+            "-c",
+            "protocol.file.allow=always",
+            "submodule",
+            "add",
+            "-q",
+            library.to_str().unwrap(),
+            "sub",
+        ],
+    );
+    let submodule = superproject.join("sub");
+    assert!(submodule.join(".git").is_file());
+    target(&submodule);
+
+    let rows = scan_json(&submodule, ANY_AGE);
+    assert_eq!(rows.len(), 2, "{rows:?}");
+    assert_eq!(rows[0]["path"]["text"], "target");
+
+    // Scanning the superproject does not enter the submodule.
+    let output = run_in(temp.path(), "scan", &superproject, ANY_AGE);
+    assert!(!output.contains("sub/target"), "{output}");
+
+    let output = run_in(temp.path(), "clean", &submodule, ANY_AGE);
+    assert!(!submodule.join("target").exists(), "{output}");
+    assert!(submodule.join("Cargo.toml").exists());
+    assert!(superproject.join("target").exists(), "{output}");
 }
 
 #[test]

@@ -8,7 +8,7 @@ use crate::{
     rules,
     vcs::{
         self,
-        worktrees::{self, LinkedRoot},
+        worktrees::{self, CheckoutRoot},
     },
 };
 use std::path::{Path, PathBuf};
@@ -26,8 +26,9 @@ pub(super) fn inside_opaque_checkout(path: Option<&Path>) -> Result<bool> {
 pub(super) struct Scope {
     /// The canonical scan root.
     pub(super) root: PathBuf,
-    /// Set when the root is itself a verified linked checkout.
-    pub(super) linked_root: Option<LinkedRoot>,
+    /// Set when the root is itself a verified `.git`-file checkout: a linked
+    /// worktree or a submodule. Its owner or superproject stays out of scope.
+    pub(super) checkout: Option<CheckoutRoot>,
     /// Computed once, so discovery and revalidation agree on what is recent.
     pub(super) cutoff: Cutoff,
 }
@@ -111,8 +112,8 @@ impl Scope {
 
     /// A scan can enter an opaque checkout only if it was the explicitly verified root.
     pub(super) fn revalidate(&self) -> Result<()> {
-        let changed = match &self.linked_root {
-            Some(expected) => worktrees::linked_root(&self.root)?.as_ref() != Some(expected),
+        let changed = match &self.checkout {
+            Some(expected) => worktrees::checkout_root(&self.root)?.as_ref() != Some(expected),
             None => vcs::opaque_checkout(&self.root)?,
         };
         if changed || inside_opaque_checkout(self.root.parent())? {

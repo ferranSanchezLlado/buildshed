@@ -65,10 +65,10 @@ pub(crate) struct Measured {
     pub(crate) bytes: u64,
 }
 
-/// A linked checkout named directly as the scan root, and its owner.
+/// A checkout whose `.git` is a file (a linked worktree or a submodule),
+/// named directly as the scan root and confirmed by Git as its own top level.
 #[derive(PartialEq)]
-pub(crate) struct LinkedRoot {
-    pub(crate) owner: PathBuf,
+pub(crate) struct CheckoutRoot {
     identity: Identity,
     git_identity: Identity,
 }
@@ -82,7 +82,7 @@ pub(crate) enum Inspection {
     Retained,
 }
 
-pub(crate) use registration::{Registration, checkouts, linked_root};
+pub(crate) use registration::{Registration, checkout_root, checkouts};
 
 /// Inspect only a checkout listed by an owning main repository in the scan scope.
 pub(crate) fn inspect_registered(

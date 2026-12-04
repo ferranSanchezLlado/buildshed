@@ -48,7 +48,7 @@ fn findings(
     let root = root.canonicalize().unwrap();
     let scope = Scope {
         root: root.clone(),
-        linked_root: None,
+        checkout: None,
         cutoff: crate::protection::Cutoff::new(age(older_than_days)),
     };
     let only: Vec<String> = only.iter().map(|tool| tool.to_string()).collect();
@@ -282,6 +282,59 @@ fn worktree_activity_is_revalidated_after_planning() {
         .unwrap();
     assert!(plan.delete().is_err());
     assert!(checkout.join("tracked").exists());
+}
+
+#[test]
+fn submodule_root_scope_is_revalidated_before_deletion() {
+    let temp = tempfile::tempdir().unwrap();
+    let library = temp.path().join("library");
+    let superproject = temp.path().join("superproject");
+    let commit = [
+        "-c",
+        "user.name=Test",
+        "-c",
+        "user.email=test@example.com",
+        "-c",
+        "commit.gpgsign=false",
+        "commit",
+        "-qm",
+        "initial",
+    ];
+    for project in [&library, &superproject] {
+        fs::create_dir(project).unwrap();
+        git(project, &["init", "-qb", "main"]);
+        fs::write(project.join(".gitignore"), "target/\n").unwrap();
+        fs::write(project.join("Cargo.toml"), "").unwrap();
+        git(project, &["add", ".gitignore", "Cargo.toml"]);
+        git(project, &commit);
+    }
+    let library = library.to_str().unwrap();
+    git(
+        &superproject,
+        &[
+            "-c",
+            "protocol.file.allow=always",
+            "submodule",
+            "add",
+            "-q",
+            library,
+            "sub",
+        ],
+    );
+    let submodule = superproject.join("sub");
+    fs::create_dir(submodule.join("target")).unwrap();
+    fs::write(submodule.join("target/.rustc_info.json"), "{}").unwrap();
+
+    let plan = preview(&submodule, 50, 0, None).unwrap();
+    assert_eq!(
+        directories(&plan).collect::<Vec<_>>(),
+        [Path::new("target")]
+    );
+    // Without its pointer the root is an ordinary directory of the superproject.
+    fs::remove_file(submodule.join(".git")).unwrap();
+    let error = plan.delete().unwrap_err().to_string();
+    assert!(error.contains("Git checkout scope changed"), "{error}");
+    assert!(submodule.join("target").exists());
 }
 
 fn plan_ignored_targets(root: &Path, projects: &[&str]) -> scan::Plan {

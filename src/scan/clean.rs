@@ -134,14 +134,9 @@ impl Plan {
             )
             .into());
         }
-        // The owning project must still be reachable without encountering a
-        // different checkout, recognized output, or filesystem boundary.
-        let explicit_owner = scope
-            .linked_root
-            .as_ref()
-            .map(|linked| linked.owner.as_path());
-        if (Some(item.owner()) != explicit_owner
-            && item.owner() != scope.root
+        // The owning project must still be inside the root and reachable without
+        // encountering a different checkout, recognized output, or filesystem boundary.
+        if (item.owner() != scope.root
             && (!item.owner().starts_with(&scope.root) || !scope.checkout_route(item.owner())))
             || !scope.checkout_route(item.path())
         {

@@ -16,7 +16,7 @@ fn run(dir: &Path, args: &[&str], path: Option<&OsStr>) {
 fn inspect(root: &Path, checkout: &Path) -> Result<Option<Candidate>> {
     let root = root.canonicalize()?;
     let checkout = checkout.canonicalize()?;
-    let Some(LinkedRoot { owner, .. }) = linked_root(&checkout)? else {
+    let Some((owner, _)) = registration::linked_root(&checkout)? else {
         return Ok(None);
     };
     if !owner.starts_with(&root) || checkout == root {

@@ -385,7 +385,7 @@ mod tests {
         Plan {
             scope: Scope {
                 root: root.to_owned(),
-                linked_root: None,
+                checkout: None,
                 cutoff: crate::protection::Cutoff::new(std::time::Duration::ZERO),
             },
             candidates: files

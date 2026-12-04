@@ -52,7 +52,7 @@ deleted out from under you. The summary counts them, for example
 | JVM and .NET | Maven, Gradle and sbt outputs, individual `.class` files, restored `obj/` |
 | C and C++ | CMake and Meson build directories, Ninja and SCons logs, relocatable objects beside their source |
 | Others | Bazel, Zig, Mix, rebar3, Dune, Cabal, SwiftPM, Dart, Julia, Terraform, pre-commit, Xcode, MSBuild |
-| Git | Clean, branch-backed linked worktrees, even ones registered outside the scan root |
+| Git | Clean, branch-backed linked worktrees, including ones outside the scan root when it contains their owning repository |
 
 Each rule needs a manifest plus tool-specific markers, not just a directory
 name. See [build outputs and evidence by tool](docs/build-caches.md) for the
@@ -87,7 +87,12 @@ flowchart TD
   everything below. A marker inside a candidate protects the whole candidate.
 - **Age gate.** Anything modified within `--older-than` (default `7d`) stays.
 - **Worktrees.** Dirty, locked, detached and current worktrees stay. Removing
-  a worktree keeps its branch.
+  a worktree keeps its branch. Worktrees outside `DIR` are offered only when
+  `DIR` contains the repository that owns them, so scanning one linked worktree
+  never removes its siblings.
+- **Separate checkouts.** Purgo does not enter a nested checkout whose `.git`
+  is a file. Outputs inside linked worktrees and submodules are cleaned by
+  scanning that checkout directly, for example `purgo clean repo/sub`.
 - **Revalidation.** `clean` checks each path again right before deleting it
   and stops at the first failure. This is not atomic: stop active builds first.
 
