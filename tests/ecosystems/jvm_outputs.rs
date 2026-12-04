@@ -13,7 +13,7 @@ fn configured_maven_output_requires_in_scope_manifest_and_preserves_default_targ
     fs::write(project.join("pom.xml"),
         "<project><modelVersion>4.0.0</modelVersion><build><directory>outputs/artifacts</directory></build></project>").unwrap();
     let report = clean(&scan_root);
-    assert!(report.contains("Deleted 0 outputs"), "{report}");
+    assert!(report.contains("Nothing to clean."), "{report}");
     assert!(artifacts.join("maven-status").is_dir());
 
     let report = clean(&project);
@@ -33,6 +33,6 @@ fn plugin_build_and_comment_directory_do_not_configure_maven_output() {
     fs::write(project.join("pom.xml"),
         "<project><modelVersion>4.0.0</modelVersion><!-- <build><directory>artifacts</directory></build> --><build><plugins><plugin><configuration><directory>artifacts</directory></configuration></plugin></plugins></build></project>").unwrap();
     let report = clean(project);
-    assert!(report.contains("Deleted 0 outputs"), "{report}");
+    assert!(report.contains("Nothing to clean."), "{report}");
     assert!(project.join("artifacts").exists());
 }

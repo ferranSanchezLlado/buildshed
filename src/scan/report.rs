@@ -1,19 +1,58 @@
 //! Text and JSON Lines reporting for scan results.
 
 use super::{
-    Plan, View,
+    Plan,
     plan::{Candidate, Description},
-    walker::Finding,
 };
 use crate::{Result, protection::Protection};
 use serde::Serialize;
-use std::{cmp::Reverse, collections::BTreeMap, ffi::OsStr, fmt, io::Write, path::Path};
+use std::{
+    cmp::Reverse,
+    ffi::OsStr,
+    fmt,
+    io::Write,
+    path::{Path, PathBuf},
+};
+
+/// Preview records that are not part of the [`Plan`], in discovery order.
+#[derive(Default)]
+pub(super) struct Preview {
+    pub(super) protected: Vec<(PathBuf, Protection)>,
+    pub(super) reviews: Vec<(PathBuf, u64)>,
+}
 
 /// Writes scan records as text or as versioned JSON Lines.
 pub(super) struct Reporter<W: Write> {
     writer: W,
     json: bool,
+    verbose: bool,
     line: Vec<u8>,
+}
+
+/// A byte count rendered with IEC units: `512 B`, `1.0 KiB`, `1.7 GiB`.
+/// Honors width and alignment flags.
+pub(super) struct Size(pub(super) u128);
+
+impl fmt::Display for Size {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        const UNITS: [&str; 8] = ["KiB", "MiB", "GiB", "TiB", "PiB", "EiB", "ZiB", "YiB"];
+        if self.0 < 1024 {
+            return f.pad(&format!("{} B", self.0));
+        }
+        #[allow(clippy::cast_precision_loss)] // One decimal place is displayed.
+        let mut value = self.0 as f64 / 1024.0;
+        let mut unit = 0;
+        // Promote values that would round up to 1024.0 of the current unit.
+        while (value * 10.0).round() >= 10240.0 && unit + 1 < UNITS.len() {
+            value /= 1024.0;
+            unit += 1;
+        }
+        f.pad(&format!("{value:.1} {}", UNITS[unit]))
+    }
+}
+
+fn plural(count: usize, singular: &str, plural: &str) -> String {
+    format!("{count} {}", if count == 1 { singular } else { plural })
 }
 
 /// Preserve native path units when a path cannot be represented as Unicode.
@@ -86,21 +125,15 @@ pub(super) enum Event<'a> {
         bytes: u64,
         level: u8,
     },
-    Directory {
-        #[serde(serialize_with = "path_record")]
-        bucket: &'a Path,
-        candidates: usize,
-        bytes: u128,
-    },
     Summary {
         candidates: usize,
         bytes: u128,
         #[serde(skip_serializing_if = "Option::is_none")]
         compression_candidates: Option<usize>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        omitted: Option<usize>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        omitted_bytes: Option<u128>,
+        protected: usize,
+        /// Protected paths were listed, so the text summary omits the `-v` hint.
+        #[serde(skip)]
+        listed: bool,
     },
     Deleted {
         #[serde(serialize_with = "path_record")]
@@ -125,48 +158,48 @@ pub(super) enum Event<'a> {
 
 impl fmt::Display for Event<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let sized = |f: &mut fmt::Formatter<'_>, label: &str, bytes: u64, path: &Path| {
+            write!(f, "{label:<9}{:>10}  {path:?}", Size(bytes.into()))
+        };
         match self {
             Self::Candidate { path, bytes, hint } => {
-                write!(f, "CANDIDATE {bytes:>12} B  {path:?}  [{hint}]")
+                sized(f, "CANDIDATE", *bytes, path)?;
+                write!(f, "  [{hint}]")
             }
             Self::Worktree {
                 path,
                 bytes,
                 branch,
-            } => write!(f, "WORKTREE  {bytes:>12} B  {path:?}  [{branch}]"),
-            Self::Protected { path, reason } => {
-                write!(f, "PROTECTED                 {path:?}  [{reason}]")
+            } => {
+                sized(f, "WORKTREE", *bytes, path)?;
+                write!(f, "  [{branch}]")
             }
-            Self::Review { path, bytes } => write!(f, "REVIEW    {bytes:>12} B  {path:?}"),
+            Self::Protected { path, reason } => write!(f, "PROTECTED  {path:?}  [{reason}]"),
+            Self::Review { path, bytes } => sized(f, "REVIEW", *bytes, path),
             Self::Compress { path, bytes, level } => {
-                write!(f, "COMPRESS  {bytes:>12} B  {path:?}  [level {level}]")
+                sized(f, "COMPRESS", *bytes, path)?;
+                write!(f, "  [level {level}]")
             }
-            Self::Directory {
-                bucket,
-                candidates,
-                bytes,
-            } => write!(
-                f,
-                "DIRECTORY {bytes:>12} B  {bucket:?}  [{candidates} candidates]"
-            ),
             Self::Summary {
                 candidates,
                 bytes,
                 compression_candidates,
-                omitted,
-                omitted_bytes,
+                protected,
+                listed,
             } => {
-                write!(f, "{candidates} candidates, {bytes} logical bytes")?;
+                let candidates = plural(*candidates, "candidate", "candidates");
+                write!(f, "{candidates}, {}", Size(*bytes))?;
                 if let Some(count) = compression_candidates {
-                    write!(f, "\n{count} compression candidates")?;
+                    let count = plural(*count, "compression candidate", "compression candidates");
+                    write!(f, "\n{count}")?;
                 }
-                if let (Some(count), Some(bytes)) = (omitted, omitted_bytes) {
-                    write!(f, "\n{count} candidates omitted, {bytes} logical bytes")?;
+                if *protected > 0 && !listed {
+                    write!(f, "\n{protected} protected (use -v to list)")?;
                 }
                 Ok(())
             }
             Self::Deleted { path, bytes, hint } => {
-                write!(f, "DELETED   {bytes:>12} B  {path:?}")?;
+                sized(f, "DELETED", *bytes, path)?;
                 match hint {
                     Some(hint) => write!(f, "  [{hint}]"),
                     None => Ok(()),
@@ -175,22 +208,18 @@ impl fmt::Display for Event<'_> {
             Self::Compressed {
                 path,
                 saved: Some(saved),
-            } => write!(f, "COMPRESSED {saved:>12} B saved  {path:?}"),
-            Self::Compressed { path, saved: None } => {
-                write!(f, "NOT COMPRESSED             {path:?}")
-            }
+            } => write!(f, "COMPRESSED{:>10} saved  {path:?}", Size((*saved).into())),
+            Self::Compressed { path, saved: None } => write!(f, "NOT COMPRESSED  {path:?}"),
             Self::CleanSummary {
                 deleted,
                 bytes,
                 compressed,
             } => {
-                let noun = if *deleted == 1 { "output" } else { "outputs" };
-                write!(f, "Deleted {deleted} {noun} ({bytes} logical bytes).")?;
+                let deleted = plural(*deleted, "output", "outputs");
+                write!(f, "Deleted {deleted} ({}).", Size(*bytes))?;
                 if let Some((count, saved)) = compressed {
-                    write!(
-                        f,
-                        "\nCompressed {count} files ({saved} logical bytes saved)."
-                    )?;
+                    let count = plural(*count, "file", "files");
+                    write!(f, "\nCompressed {count} ({} saved).", Size(*saved))?;
                 }
                 Ok(())
             }
@@ -213,23 +242,29 @@ impl<'a> Event<'a> {
         }
     }
 
-    fn summary(candidates: usize, bytes: u128) -> Self {
-        Self::Summary {
-            candidates,
-            bytes,
-            compression_candidates: None,
-            omitted: None,
-            omitted_bytes: None,
+    /// Preview order for sized records: largest first, ties by path.
+    fn rank(&self) -> (Reverse<u64>, &OsStr) {
+        match self {
+            Self::Candidate { path, bytes, .. }
+            | Self::Worktree { path, bytes, .. }
+            | Self::Review { path, bytes }
+            | Self::Compress { path, bytes, .. }
+            | Self::Deleted { path, bytes, .. } => (Reverse(*bytes), path.as_os_str()),
+            Self::Protected { path, .. } | Self::Compressed { path, .. } => {
+                (Reverse(0), path.as_os_str())
+            }
+            Self::Summary { .. } | Self::CleanSummary { .. } => (Reverse(0), OsStr::new("")),
         }
     }
 }
 
 impl<W: Write> Reporter<W> {
     /// Create a reporter, writing to `writer` in text or JSON Lines format.
-    pub(super) fn new(writer: W, json: bool) -> Self {
+    pub(super) fn new(writer: W, json: bool, verbose: bool) -> Self {
         Self {
             writer,
             json,
+            verbose,
             line: Vec::new(),
         }
     }
@@ -247,198 +282,247 @@ impl<W: Write> Reporter<W> {
             event: Event<'a>,
         }
         self.line.clear();
-        serde_json::to_writer(&mut self.line, &Record { v: 1, event })?;
+        serde_json::to_writer(&mut self.line, &Record { v: 2, event })?;
         self.line.push(b'\n');
         self.writer.write_all(&self.line)?;
         Ok(())
     }
 
-    /// Report a discovery as soon as the walker finds it.
-    pub(super) fn finding(&mut self, root: &Path, finding: &Finding<'_>) -> Result<()> {
-        self.emit(match finding {
-            Finding::Candidate(item) => Event::candidate(root, item),
-            Finding::Compression(item) => Event::Compress {
+    /// Write the preview: sized records largest first, protected paths, then totals.
+    ///
+    /// JSON always includes protected records, before the sized ones; text lists
+    /// them after the sized records and only when verbose.
+    pub(super) fn preview(&mut self, plan: &Plan, preview: &Preview) -> Result<()> {
+        let root = &plan.scope.root;
+        let mut sized: Vec<_> = plan
+            .candidates
+            .iter()
+            .map(|item| Event::candidate(root, item))
+            .chain(plan.compressions.iter().map(|item| Event::Compress {
                 path: item.path.as_path(),
                 bytes: item.stamp.bytes,
                 level: item.level,
-            },
-            Finding::Protected { path, reason } => Event::Protected {
-                path,
-                reason: *reason,
-            },
-            Finding::Review { path, bytes } => Event::Review {
+            }))
+            .chain(preview.reviews.iter().map(|(path, bytes)| Event::Review {
                 path,
                 bytes: *bytes,
-            },
-        })
-    }
+            }))
+            .collect();
+        sized.sort_by(|a, b| a.rank().cmp(&b.rank()));
+        let protected = || {
+            preview
+                .protected
+                .iter()
+                .map(|(path, reason)| Event::Protected {
+                    path,
+                    reason: *reason,
+                })
+        };
 
-    /// Write deferred preview records, if any, followed by final totals.
-    pub(super) fn finish(&mut self, plan: &Plan, view: View<'_>) -> Result<()> {
-        match view {
-            View::Clean => return Ok(()),
-            View::Full => self.emit(Event::Summary {
-                candidates: plan.candidates.len(),
-                bytes: total_bytes(&plan.candidates),
-                compression_candidates: plan.compression_enabled.then_some(plan.compressions.len()),
-                omitted: None,
-                omitted_bytes: None,
-            })?,
-            View::Largest(limit) => self.largest(plan, limit)?,
-            View::ByDirectory => self.by_directory(plan)?,
-            View::Selected(_) => {
-                let bytes = self.preview(&plan.scope.root, &plan.candidates)?;
-                self.emit(Event::summary(plan.candidates.len(), bytes))?;
-            }
+        if self.json {
+            protected().try_for_each(|event| self.emit(event))?;
         }
+        sized.into_iter().try_for_each(|event| self.emit(event))?;
+        let listed = self.json || self.verbose;
+        if !self.json && self.verbose {
+            protected().try_for_each(|event| self.emit(event))?;
+        }
+        self.emit(Event::Summary {
+            candidates: plan.candidates.len(),
+            bytes: plan.bytes(),
+            compression_candidates: plan.compression_enabled.then_some(plan.compressions.len()),
+            protected: preview.protected.len(),
+            listed,
+        })?;
         self.writer.flush()?;
         Ok(())
     }
-
-    /// Report the highest-ranked candidates and the full totals for the omitted candidates.
-    fn largest(&mut self, plan: &Plan, limit: usize) -> Result<()> {
-        let root = &plan.scope.root;
-        let mut largest = BTreeMap::new();
-        let mut cutoff = None;
-        for item in &plan.candidates {
-            let rank = (Reverse(item.bytes()), item.path(root).as_os_str());
-            // Only strictly worse ranks can skip the map: an equal rank replaces its entry.
-            if cutoff.is_some_and(|last| rank > last) {
-                continue;
-            }
-            largest.insert(rank, item);
-            if largest.len() > limit {
-                largest.pop_last();
-            }
-            if largest.len() == limit {
-                cutoff = largest.last_key_value().map(|(last, _)| *last);
-            }
-        }
-        let shown = largest.len();
-        let shown_bytes = self.preview(root, largest.into_values())?;
-        self.emit(Event::Summary {
-            candidates: shown,
-            bytes: shown_bytes,
-            compression_candidates: None,
-            omitted: Some(plan.candidates.len() - shown),
-            omitted_bytes: Some(total_bytes(&plan.candidates) - shown_bytes),
-        })
-    }
-
-    /// Group removal candidates by their first containing directory, using only plan paths.
-    fn by_directory(&mut self, plan: &Plan) -> Result<()> {
-        let mut buckets = BTreeMap::<&OsStr, (usize, u128)>::new();
-        for item in &plan.candidates {
-            let path = item.path(&plan.scope.root);
-            let bucket = if path.is_absolute() {
-                // An external worktree gets its own bucket.
-                path.as_os_str()
-            } else {
-                path.parent()
-                    .and_then(|parent| parent.iter().next())
-                    .unwrap_or(OsStr::new("."))
-            };
-            let (count, bytes) = buckets.entry(bucket).or_default();
-            *count += 1;
-            *bytes += u128::from(item.bytes());
-        }
-
-        let mut buckets: Vec<_> = buckets.into_iter().collect();
-        buckets.sort_unstable_by_key(|&(bucket, (_, bytes))| (Reverse(bytes), bucket));
-        let mut total = 0;
-        for (bucket, (candidates, bytes)) in buckets {
-            self.emit(Event::Directory {
-                bucket: Path::new(bucket),
-                candidates,
-                bytes,
-            })?;
-            total += bytes;
-        }
-        self.emit(Event::summary(plan.candidates.len(), total))
-    }
-
-    /// Write deferred candidates in preview order and total their logical bytes.
-    fn preview<'a>(
-        &mut self,
-        root: &Path,
-        candidates: impl IntoIterator<Item = &'a Candidate>,
-    ) -> Result<u128> {
-        let mut bytes = 0;
-        for item in candidates {
-            self.emit(Event::candidate(root, item))?;
-            bytes += u128::from(item.bytes());
-        }
-        Ok(bytes)
-    }
-}
-
-fn total_bytes(candidates: &[Candidate]) -> u128 {
-    candidates.iter().map(|item| u128::from(item.bytes())).sum()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{
+        rules::file::Hint,
+        scan::{plan::FileCandidate, projects::ScanScope},
+    };
+    use std::time::SystemTime;
+
+    fn plan(root: &Path, files: impl IntoIterator<Item = (PathBuf, u64)>) -> Plan {
+        let metadata = root.metadata().unwrap();
+        Plan {
+            scope: ScanScope {
+                root: root.to_owned(),
+                linked_root: None,
+                worktree_cutoff: SystemTime::UNIX_EPOCH,
+            },
+            candidates: files
+                .into_iter()
+                .map(|(path, bytes)| {
+                    Candidate::File(FileCandidate {
+                        path: path.try_into().unwrap(),
+                        bytes,
+                        identity: crate::fs::Identity::from_metadata(&metadata),
+                        hint: Hint::CompilerObject,
+                    })
+                })
+                .collect(),
+            compressions: Vec::new(),
+            compression_enabled: false,
+        }
+    }
+
+    fn render(plan: &Plan, preview: &Preview, json: bool, verbose: bool) -> String {
+        let mut output = Vec::new();
+        Reporter::new(&mut output, json, verbose)
+            .preview(plan, preview)
+            .unwrap();
+        String::from_utf8(output).unwrap()
+    }
 
     #[test]
-    fn summary_serializes_full_width_total() {
-        let mut output = Vec::new();
-        Reporter::new(&mut output, true)
-            .emit(Event::summary(2, u128::from(u64::MAX) + 1))
-            .unwrap();
-        assert!(
-            String::from_utf8(output)
-                .unwrap()
-                .contains("\"bytes\":18446744073709551616")
+    fn sizes_use_iec_units_with_one_decimal() {
+        for (bytes, expected) in [
+            (0, "0 B"),
+            (512, "512 B"),
+            (1023, "1023 B"),
+            (1024, "1.0 KiB"),
+            (1536, "1.5 KiB"),
+            (1024 * 1024 - 1, "1.0 MiB"),
+            (12 << 20, "12.0 MiB"),
+            ((17 << 30) / 10, "1.7 GiB"),
+            (u128::from(u64::MAX) + 1, "16.0 EiB"),
+        ] {
+            assert_eq!(Size(bytes).to_string(), expected);
+        }
+        assert_eq!(format!("{:>10}|", Size(512)), "     512 B|");
+    }
+
+    #[test]
+    fn text_lines_match_the_documented_layout() {
+        let path = Path::new("cli/target");
+        let lines = [
+            Event::Candidate {
+                path,
+                bytes: (17 << 30) / 10,
+                hint: "cargo build",
+            },
+            Event::Worktree {
+                path: Path::new("/abs/wt"),
+                bytes: 12 << 20,
+                branch: "topic",
+            },
+            Event::Compress {
+                path,
+                bytes: 80 << 20,
+                level: 3,
+            },
+            Event::Review {
+                path,
+                bytes: 60 << 20,
+            },
+            Event::Protected {
+                path,
+                reason: Protection::KeepMarker,
+            },
+            Event::Deleted {
+                path,
+                bytes: 512,
+                hint: None,
+            },
+            Event::Compressed {
+                path,
+                saved: Some(12 << 20),
+            },
+            Event::Compressed { path, saved: None },
+        ]
+        .map(|event| event.to_string());
+        assert_eq!(
+            lines,
+            [
+                r#"CANDIDATE   1.7 GiB  "cli/target"  [cargo build]"#,
+                r#"WORKTREE   12.0 MiB  "/abs/wt"  [topic]"#,
+                r#"COMPRESS   80.0 MiB  "cli/target"  [level 3]"#,
+                r#"REVIEW     60.0 MiB  "cli/target""#,
+                r#"PROTECTED  "cli/target"  [keep marker]"#,
+                r#"DELETED       512 B  "cli/target""#,
+                r#"COMPRESSED  12.0 MiB saved  "cli/target""#,
+                r#"NOT COMPRESSED  "cli/target""#,
+            ]
+        );
+        let summary = Event::CleanSummary {
+            deleted: 1,
+            bytes: 1024,
+            compressed: Some((2, 0)),
+        };
+        assert_eq!(
+            summary.to_string(),
+            "Deleted 1 output (1.0 KiB).\nCompressed 2 files (0 B saved)."
         );
     }
 
     #[test]
-    fn largest_replaces_equal_ranks_and_counts_all_omitted_bytes() {
-        use crate::{
-            rules::file::Hint,
-            scan::{plan::FileCandidate, projects::ScanScope},
-        };
-        use std::{path::PathBuf, time::SystemTime};
-
+    fn text_preview_sorts_sized_records_and_summarizes_protected_paths() {
         let temp = tempfile::tempdir().unwrap();
-        let metadata = temp.path().metadata().unwrap();
-        let candidates = [
-            ("z.o", u64::MAX, Hint::CompilerObject),
-            ("small.o", 1, Hint::CompilerObject),
-            ("a.o", u64::MAX, Hint::CompilerObject),
-            ("a.o", u64::MAX, Hint::NinjaLog),
-        ]
-        .into_iter()
-        .map(|(path, bytes, hint)| {
-            Candidate::File(FileCandidate {
-                path: PathBuf::from(path).try_into().unwrap(),
-                bytes,
-                identity: crate::fs::Identity::from_metadata(&metadata),
-                hint,
-            })
-        })
-        .collect();
-        let plan = Plan {
-            scope: ScanScope {
-                root: temp.path().to_owned(),
-                linked_root: None,
-                worktree_cutoff: SystemTime::UNIX_EPOCH,
-            },
-            candidates,
-            compressions: Vec::new(),
-            compression_enabled: false,
+        let plan = plan(
+            temp.path(),
+            [
+                (PathBuf::from("b.o"), 10),
+                (PathBuf::from("big.o"), 4096),
+                (PathBuf::from("a.o"), 10),
+            ],
+        );
+        let preview = Preview {
+            protected: vec![
+                (PathBuf::from("z"), Protection::KeepMarker),
+                (PathBuf::from("y"), Protection::TrackedFiles),
+            ],
+            reviews: vec![(PathBuf::from("disk.iso"), 2048)],
         };
-        let mut output = Vec::new();
-        Reporter::new(&mut output, true)
-            .finish(&plan, View::Largest(1))
-            .unwrap();
         assert_eq!(
-            String::from_utf8(output).unwrap(),
+            render(&plan, &preview, false, false),
             concat!(
-                r#"{"v":1,"type":"candidate","path":{"text":"a.o"},"bytes":18446744073709551615,"hint":"Ninja build log"}"#,
+                "CANDIDATE   4.0 KiB  \"big.o\"  [compiler object]\n",
+                "REVIEW      2.0 KiB  \"disk.iso\"\n",
+                "CANDIDATE      10 B  \"a.o\"  [compiler object]\n",
+                "CANDIDATE      10 B  \"b.o\"  [compiler object]\n",
+                "3 candidates, 4.0 KiB\n",
+                "2 protected (use -v to list)\n",
+            )
+        );
+        let verbose = render(&plan, &preview, false, true);
+        assert!(
+            verbose.ends_with(concat!(
+                "PROTECTED  \"z\"  [keep marker]\n",
+                "PROTECTED  \"y\"  [contains tracked files]\n",
+                "3 candidates, 4.0 KiB\n",
+            )),
+            "{verbose}"
+        );
+    }
+
+    #[test]
+    fn json_preview_lists_protected_first_and_keeps_exact_bytes() {
+        let temp = tempfile::tempdir().unwrap();
+        let mut plan = plan(
+            temp.path(),
+            [(PathBuf::from("a.o"), u64::MAX), (PathBuf::from("b.o"), 1)],
+        );
+        plan.compression_enabled = true;
+        let preview = Preview {
+            protected: vec![(PathBuf::from("kept"), Protection::KeepMarker)],
+            reviews: Vec::new(),
+        };
+        assert_eq!(
+            render(&plan, &preview, true, false),
+            concat!(
+                r#"{"v":2,"type":"protected","path":{"text":"kept"},"reason":"keep_marker"}"#,
                 "\n",
-                r#"{"v":1,"type":"summary","candidates":1,"bytes":18446744073709551615,"omitted":3,"omitted_bytes":36893488147419103231}"#,
+                r#"{"v":2,"type":"candidate","path":{"text":"a.o"},"bytes":18446744073709551615,"hint":"compiler object"}"#,
+                "\n",
+                r#"{"v":2,"type":"candidate","path":{"text":"b.o"},"bytes":1,"hint":"compiler object"}"#,
+                "\n",
+                r#"{"v":2,"type":"summary","candidates":2,"bytes":18446744073709551616,"compression_candidates":0,"protected":1}"#,
                 "\n",
             )
         );
@@ -446,75 +530,40 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
+    fn preview_orders_and_encodes_non_utf8_names_losslessly() {
+        use std::os::unix::ffi::OsStrExt;
+
+        let temp = tempfile::tempdir().unwrap();
+        // These names have the same lossy spelling. Use synthetic paths so the
+        // test also works on Unix filesystems that reject malformed UTF-8.
+        let plan = plan(
+            temp.path(),
+            [b"x\xff/output", b"x\xfe/output"]
+                .map(|name| (Path::new(OsStr::from_bytes(name)).to_owned(), 1)),
+        );
+        let output = render(&plan, &Preview::default(), true, false);
+        let rows: Vec<serde_json::Value> = output
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        assert_eq!(rows.len(), 3);
+        for (row, byte) in rows.iter().zip([254, 255]) {
+            assert_eq!(
+                row["path"],
+                serde_json::json!({"unix_bytes": [120, byte, 47, 111, 117, 116, 112, 117, 116]})
+            );
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
     fn invalid_utf8_is_preserved_without_filesystem_support() {
-        use std::{ffi::OsStr, os::unix::ffi::OsStrExt};
+        use std::os::unix::ffi::OsStrExt;
         let name = OsStr::from_bytes(b"x\xff");
         assert_eq!(
             serde_json::to_string(&PathRecord::from(Path::new(name))).unwrap(),
             r#"{"unix_bytes":[120,255]}"#
         );
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn directory_preview_groups_and_orders_non_utf8_names_losslessly() {
-        use crate::{
-            rules::file::Hint,
-            scan::{plan::FileCandidate, projects::ScanScope},
-        };
-        use std::{os::unix::ffi::OsStrExt, time::SystemTime};
-
-        let temp = tempfile::tempdir().unwrap();
-        let metadata = temp.path().metadata().unwrap();
-        // These names have the same lossy spelling. Use synthetic paths so the
-        // test also works on Unix filesystems that reject malformed UTF-8.
-        let candidates = [
-            (b"x\xff/one/output", u64::MAX),
-            (b"x\xfe/one/output", u64::MAX),
-            (b"x\xff/two/output", 1),
-            (b"x\xfe/two/output", 1),
-        ]
-        .into_iter()
-        .map(|(path, bytes)| {
-            Candidate::File(FileCandidate {
-                path: Path::new(OsStr::from_bytes(path))
-                    .to_owned()
-                    .try_into()
-                    .unwrap(),
-                bytes,
-                identity: crate::fs::Identity::from_metadata(&metadata),
-                hint: Hint::CompilerObject,
-            })
-        })
-        .collect();
-        let plan = Plan {
-            scope: ScanScope {
-                root: temp.path().to_owned(),
-                linked_root: None,
-                worktree_cutoff: SystemTime::UNIX_EPOCH,
-            },
-            candidates,
-            compressions: Vec::new(),
-            compression_enabled: false,
-        };
-        let mut output = Vec::new();
-        Reporter::new(&mut output, true)
-            .finish(&plan, View::ByDirectory)
-            .unwrap();
-        let output = String::from_utf8(output).unwrap();
-        let lines: Vec<_> = output.lines().collect();
-        assert_eq!(lines.len(), 3);
-        for (line, byte) in lines[..2].iter().zip([254, 255]) {
-            let row: serde_json::Value = serde_json::from_str(line).unwrap();
-            assert_eq!(row["type"], "directory");
-            assert_eq!(
-                row["bucket"],
-                serde_json::json!({"unix_bytes": [120, byte]})
-            );
-            assert_eq!(row["candidates"], 2);
-            assert!(line.contains("\"bytes\":18446744073709551616"));
-        }
-        assert!(lines[2].contains("\"bytes\":36893488147419103232"));
     }
 
     #[cfg(windows)]

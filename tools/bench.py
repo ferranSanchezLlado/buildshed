@@ -291,9 +291,10 @@ def comparable_tree(tree):
 
 
 def run(binary, command, root, env, worktrees):
-    args = [binary, command, "."]
-    if worktrees:
-        args.extend(["--older-than-days", "0"])
+    # Fixtures are freshly created, so disable the staleness cutoff for outputs
+    # and worktrees alike. The scan lists protected paths for check_scan.
+    args = [binary, command, ".", "--older-than", "0"]
+    args.append("-v" if command == "scan" else "--yes")
     start = perf_counter()
     result = subprocess.run(args, cwd=root, env=env, capture_output=True, timeout=TIMEOUT)
     elapsed = perf_counter() - start
@@ -343,10 +344,10 @@ def check_scan(stdout, outcomes, reviews, label):
 
 
 def deletion_report(stdout):
-    # Older binaries print the full scan before reporting completed deletions.
+    # Clean prints the preview before reporting completed deletions.
     lines = stdout.splitlines(keepends=True)
     for index, line in enumerate(lines):
-        if line.startswith((b"DELETED ", b"Deleted ")):
+        if line.startswith((b"DELETED ", b"Deleted ", b"Nothing to clean.")):
             return b"".join(lines[index:])
     raise RuntimeError("clean did not report completed deletions")
 

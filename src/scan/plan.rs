@@ -88,6 +88,19 @@ impl Candidate {
 }
 
 impl Plan {
+    /// Whether the plan neither deletes nor compresses anything.
+    pub(crate) fn is_empty(&self) -> bool {
+        self.candidates.is_empty() && self.compressions.is_empty()
+    }
+
+    /// Total logical bytes of the removal candidates.
+    pub(super) fn bytes(&self) -> u128 {
+        self.candidates
+            .iter()
+            .map(|item| u128::from(item.bytes()))
+            .sum()
+    }
+
     pub(super) fn order_candidates(&mut self) {
         // Keep discovery order within each kind. Selected previews and deletion
         // process worktrees first, followed by directories, then files.

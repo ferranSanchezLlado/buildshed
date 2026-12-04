@@ -11,7 +11,7 @@ use common::{ok, purgo, scan_json};
 use common::{run, run_ok};
 
 #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
-const COMPRESS: &[&str] = &["--large-mib", "0", "--compress-large=3"];
+const COMPRESS: &[&str] = &["--large", "0", "--compress=3"];
 
 fn seeded(path: &Path) -> Vec<u8> {
     // Deterministic, highly compressible data with enough variation to avoid a
@@ -42,28 +42,30 @@ fn compression_levels_and_large_threshold_are_validated() {
     let tmp = tempdir().unwrap();
     let root = tmp.path();
     seeded(&root.join("payload"));
-    assert!(run("scan", root, &["--compress-large=0"]).status.success());
     #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     for level in 1..=10 {
         assert!(
-            run("scan", root, &[&format!("--compress-large={level}")])
+            run("scan", root, &[&format!("--compress={level}")])
                 .status
                 .success(),
             "level {level}"
         );
     }
-    let bare_flag = run("scan", root, &["--compress-large"]);
+    let bare_flag = run("scan", root, &["--compress"]);
     #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     assert!(bare_flag.status.success());
-    let threshold = run("scan", root, &["--large-mib", "1", "--compress-large=3"]);
+    let threshold = run("scan", root, &["--large", "1MiB", "--compress=3"]);
     #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     assert!(threshold.status.success());
-    for level in ["-1", "11"] {
+    for level in ["-1", "0", "11"] {
         assert!(
-            !run("scan", root, &[&format!("--compress-large={level}")])
+            !run("scan", root, &[&format!("--compress={level}")])
                 .status
                 .success()
         );
+    }
+    for size in ["1", "50", "1.5MiB", "1PiB"] {
+        assert!(!run("scan", root, &["--large", size]).status.success());
     }
 }
 
@@ -109,17 +111,14 @@ fn clean_compresses_only_verified_smaller_files_and_keeps_neighbors_safe() {
 }
 
 #[test]
-fn clean_without_flag_and_level_zero_do_not_change_files() {
+fn clean_without_flag_does_not_change_files() {
     let tmp = tempdir().unwrap();
     let root = tmp.path();
     let plain = root.join("plain");
-    let zero = root.join("zero");
     seeded(&plain);
-    seeded(&zero);
-    run_ok("clean", root, &["--large-mib", "0"]);
+    let report = run_ok("clean", root, &["--large", "0"]);
+    assert!(report.contains("REVIEW") && report.ends_with("Nothing to clean.\n"));
     assert!(plain.exists());
-    run_ok("clean", root, &["--large-mib", "0", "--compress-large=0"]);
-    assert!(plain.exists() && zero.exists());
 }
 
 #[test]

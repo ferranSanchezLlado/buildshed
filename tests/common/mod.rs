@@ -9,14 +9,29 @@ use std::{
 };
 
 /// The purgo binary under test, with no arguments.
+///
+/// The Cargo rule honors `CARGO_TARGET_DIR`, so a developer's setting must not leak in.
 pub fn bin() -> Command {
-    Command::new(env!("CARGO_BIN_EXE_purgo"))
+    let mut command = Command::new(env!("CARGO_BIN_EXE_purgo"));
+    command.env_remove("CARGO_TARGET_DIR");
+    command
 }
 
 /// `purgo <action> <path> <flags...>`, ready for extra `env`/`current_dir` setup.
+///
+/// Fixtures are freshly created, so this passes `--older-than=0` unless `flags`
+/// set their own age. `clean` also gets `--yes`: tests never have a terminal.
 pub fn purgo(action: &str, path: &Path, flags: &[&str]) -> Command {
     let mut command = bin();
     command.arg(action).arg(path).args(flags);
+    if matches!(action, "scan" | "clean")
+        && !flags.iter().any(|flag| flag.starts_with("--older-than"))
+    {
+        command.arg("--older-than=0");
+    }
+    if action == "clean" {
+        command.arg("--yes");
+    }
     command
 }
 

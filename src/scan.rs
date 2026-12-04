@@ -11,7 +11,7 @@ mod walker;
 pub(crate) use self::plan::Plan;
 use self::{
     projects::ScanScope,
-    report::Reporter,
+    report::{Preview, Reporter},
     walker::{Finding, ReviewOptions},
 };
 use crate::{
@@ -21,14 +21,11 @@ use crate::{
 };
 use std::path::{Path, PathBuf};
 
-/// Which records a scan writes. Only [`View::Full`] streams findings as they are found.
+/// Which candidates a scan keeps.
 #[derive(Clone, Copy)]
 pub(crate) enum View<'a> {
-    /// Nothing; `clean` reports deletions instead.
-    Clean,
+    /// Everything: removal and compression candidates plus review-only files.
     Full,
-    Largest(usize),
-    ByDirectory,
     /// Keep only these exact preview paths.
     Selected(&'a [PathBuf]),
 }
@@ -44,7 +41,6 @@ pub(crate) struct Options {
     /// Emit JSON Lines instead of text.
     pub(crate) json: bool,
     /// Also list protected paths in text output.
-    #[allow(dead_code)] // TODO(cli-v2): read by the reporter
     pub(crate) verbose: bool,
     /// Restrict candidates to these tool names; empty selects every tool.
     #[allow(dead_code)] // TODO(cli-v2): read by discovery
@@ -57,10 +53,8 @@ fn display_path<'a>(root: &Path, path: &'a Path) -> &'a Path {
 
 /// Print a preview and collect eligible cleanup candidates.
 pub(crate) fn scan(root: &Path, options: &Options, view: View<'_>) -> Result<Plan> {
-    let streaming = matches!(view, View::Full);
-    let compress_level = options
-        .compress_level
-        .filter(|level| streaming && *level != 0);
+    let full = matches!(view, View::Full);
+    let compress_level = options.compress_level.filter(|level| full && *level != 0);
     if compress_level.is_some()
         && !cfg!(any(
             target_os = "macos",
@@ -94,13 +88,13 @@ pub(crate) fn scan(root: &Path, options: &Options, view: View<'_>) -> Result<Pla
         worktree_cutoff: worktrees::cutoff(options.older_than),
     };
 
-    let mut reporter = Reporter::new(std::io::stdout().lock(), options.json);
-    let review = streaming.then_some(ReviewOptions {
+    let review = full.then_some(ReviewOptions {
         threshold,
         compress_level,
     });
     let mut candidates = Vec::new();
     let mut compressions = Vec::new();
+    let mut preview = Preview::default();
     walker::discover(
         &scope,
         &root_metadata,
@@ -108,13 +102,13 @@ pub(crate) fn scan(root: &Path, options: &Options, view: View<'_>) -> Result<Pla
         allow_cleanup,
         review,
         |finding| {
-            if streaming {
-                reporter.finding(&scope.root, &finding)?;
-            }
             match finding {
                 Finding::Candidate(item) => candidates.push(item),
                 Finding::Compression(item) => compressions.push(item),
-                Finding::Protected { .. } | Finding::Review { .. } => (),
+                Finding::Protected { path, reason } => {
+                    preview.protected.push((path.to_owned(), reason));
+                }
+                Finding::Review { path, bytes } => preview.reviews.push((path.to_owned(), bytes)),
             }
             Ok(())
         },
@@ -128,6 +122,7 @@ pub(crate) fn scan(root: &Path, options: &Options, view: View<'_>) -> Result<Pla
     if let View::Selected(paths) = view {
         plan = plan.select(paths)?;
     }
-    reporter.finish(&plan, view)?;
+    Reporter::new(std::io::stdout().lock(), options.json, options.verbose)
+        .preview(&plan, &preview)?;
     Ok(plan)
 }

@@ -8,7 +8,7 @@ caches, and forgotten Git worktrees on Linux, macOS, and Windows.
 ```sh
 cargo install --locked --path .  # Requires Rust and a C compiler
 purgo                            # Preview this directory; changes nothing
-purgo clean                      # Delete verified outputs and stale worktrees
+purgo clean                      # Preview, confirm, then delete verified outputs and stale worktrees
 ```
 
 Native [CI builds](.github/workflows/native.yml) also produce standalone
@@ -18,17 +18,18 @@ executables.
 |---|---|
 | Preview another directory | `purgo ~/projects` |
 | Clean another directory | `purgo clean ~/projects` |
-| See the full preview while cleaning | `purgo clean --verbose` |
-| Show the largest eligible outputs | `purgo ~/projects --largest 3` |
-| See which top-level directories account for the most cleanup | `purgo ~/projects --by-directory` |
+| Clean without the prompt (required when stdin is not a terminal) | `purgo clean ~/projects --yes` |
+| Also list protected paths | `purgo ~/projects -v` |
+| Include recently modified outputs (default: skip changes within 7 days) | `purgo ~/projects --older-than 0` |
+| Report files of at least 1 GiB for review (default: 50 MiB) | `purgo ~/projects --large 1GiB` |
 | Clean only an exact preview match | `purgo clean ~/projects --candidate cli/target` |
 | Stream a versioned JSONL preview | `purgo ~/projects --json` |
-| Preview large-file compression (default threshold: 50 MiB) | `purgo ~/archives --compress-large=3` |
+| Preview large-file compression (default threshold: 50 MiB) | `purgo ~/archives --compress=3` |
 | Restore an archive beside itself, without overwriting | `purgo unpack example.log.zst` |
+| Print a shell completion script | `purgo completions zsh` |
 
-`purgo clean` rescans before deleting. By default it reports what it removes;
-use `--verbose` to print the full preview as well. Compression is opt-in and
-cannot be combined with `--largest` or `--candidate`.
+`purgo clean` rescans, prints the preview, and asks for confirmation before
+deleting. Compression is opt-in and cannot be combined with `--candidate`.
 
 ## What Purgo finds
 
@@ -59,34 +60,26 @@ Project tree
 |---|---|
 | `CANDIDATE` | Recognized output eligible for deletion; the hint explains the evidence or rebuild path. |
 | `WORKTREE` | Eligible linked checkout; removing it keeps its branch. |
-| `PROTECTED` | Kept; the first reason is shown. |
+| `PROTECTED` | Kept; the first reason is shown. Listed only with `-v`; otherwise counted in the summary. |
 | `REVIEW` | Informational only — it does not authorize removal. |
 | `COMPRESS` | Opt-in archive attempt; the original stays unless the archive is smaller and decodes byte-for-byte. |
 
-Sizes are **logical bytes**, not estimates of disk space reclaimed.
-`--largest N` ranks verified removal candidates by logical size, not all large
-files on disk.
-
-Use `--by-directory` when several small outputs together matter more than any
-single large one. For example, `apps/web/node_modules` and `apps/cli/target`
-both count toward `apps`. A candidate directly inside the scan root counts
-toward `.`, and each external worktree appears under its absolute path. These
-are read-only subtotals of eligible removals; use the ordinary preview to get
-exact paths for `clean --candidate`. Add `--json` for one `directory` record
-per group followed by the overall summary.
+Sizes are **logical bytes**, not estimates of disk space reclaimed. The preview
+lists the largest entries first.
 
 For example, in a workspace with a 1 KiB Cargo output, you can copy the
 candidate path from the preview and remove just that output:
 
 ```console
 $ purgo
-CANDIDATE         1024 B  "cli/target"  [cargo build [--release]]
-1 candidates, 1024 logical bytes
+CANDIDATE   1.0 KiB  "cli/target"  [cargo build [--release]]
+1 candidate, 1.0 KiB
 $ purgo clean --candidate cli/target
-CANDIDATE         1024 B  "cli/target"  [cargo build [--release]]
-1 candidates, 1024 logical bytes
-DELETED           1024 B  "cli/target"
-Deleted 1 output (1024 logical bytes).
+CANDIDATE   1.0 KiB  "cli/target"  [cargo build [--release]]
+1 candidate, 1.0 KiB
+Delete 1 output (1.0 KiB)? [y/N] y
+DELETED     1.0 KiB  "cli/target"
+Deleted 1 output (1.0 KiB).
 ```
 
 ## Safety and caveats
@@ -99,7 +92,7 @@ Deleted 1 output (1024 logical bytes).
 - `scan` and `clean` ask Git where registered worktrees live. External
   checkouts appear in previews with absolute paths. Worktrees are considered
   stale after 7 days by default; change the cutoff with
-  `--older-than-days DAYS` on either command.
+  `--older-than DUR` (e.g. `12h`, `2w`, `0`) on either command.
 - Worktree age uses observable activity. Git does not record when you last
   read a file.
 - Stop active builds before cleaning. Deletion is permanent, and ignored

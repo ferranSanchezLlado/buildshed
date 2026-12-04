@@ -1,8 +1,12 @@
 //! Command-line arguments and dispatch for previews, cleanup, and archive restoration.
 
 use crate::{Result, compression::unpack, scan};
-use clap::{Args, Parser, Subcommand};
-use std::{num::NonZeroUsize, path::PathBuf};
+use clap::{Args, CommandFactory, Parser, Subcommand};
+use std::{
+    io::{IsTerminal, Write},
+    path::PathBuf,
+    time::Duration,
+};
 
 /// Dispatch the requested action, defaulting to a preview.
 pub(crate) fn run() -> Result<()> {
@@ -11,6 +15,14 @@ pub(crate) fn run() -> Result<()> {
         Action::Scan(preview) => preview.run(),
         Action::Clean(clean) => clean.run(),
         Action::Unpack { file } => unpack::unpack(&file),
+        Action::Completions { shell } => {
+            let mut command = Cli::command();
+            let name = command.get_name().to_owned();
+            let mut script = Vec::new();
+            clap_complete::generate(shell, &mut command, name, &mut script);
+            std::io::stdout().write_all(&script)?;
+            Ok(())
+        }
     }
 }
 
@@ -20,7 +32,7 @@ pub(crate) fn run() -> Result<()> {
     about = "Preview rebuildable files. Run `purgo clean` to delete them.",
     args_conflicts_with_subcommands = true,
     subcommand_precedence_over_arg = true,
-    after_help = "Examples:\n  purgo                    Preview this directory\n  purgo ~/projects         Preview another directory\n  purgo clean ~/projects   Delete verified outputs and stale worktrees"
+    after_help = "Examples:\n  purgo                    Preview this directory\n  purgo ~/projects         Preview another directory\n  purgo clean ~/projects   Confirm, then delete verified outputs and stale worktrees"
 )]
 struct Cli {
     #[command(subcommand)]
@@ -31,40 +43,28 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Action {
-    /// Preview generated files, caches, and stale registered Git worktrees.
+    /// Preview generated files, caches, and stale registered Git worktrees (default).
     Scan(Preview),
-    /// Delete verified outputs and stale worktrees; report what was removed.
+    /// Preview, confirm, then delete verified outputs and stale worktrees.
     Clean(Clean),
     /// Decode a `.zst` archive beside itself without replacing an existing path (Linux/macOS/Windows).
     Unpack { file: PathBuf },
+    /// Print a shell completion script.
+    Completions { shell: clap_complete::Shell },
 }
 
 #[derive(Args)]
 struct Preview {
     #[command(flatten)]
     args: ScanArgs,
-    /// Emit one JSON object per line, ending with a summary.
+    /// Emit one JSON object per line (schema v2), ending with a summary.
     #[arg(long)]
     json: bool,
-    /// Show only the N largest verified removal candidates.
-    #[arg(long, value_name = "N", conflicts_with = "compress_large")]
-    largest: Option<NonZeroUsize>,
-    /// Group verified removal candidates by first containing directory below the scan root.
-    ///
-    /// Direct children use `.`, and external worktrees use their absolute checkout paths.
-    /// Directory buckets are totals, not paths to pass to `clean --candidate`.
-    #[arg(long, conflicts_with_all = ["largest", "compress_large"])]
-    by_directory: bool,
 }
 
 impl Preview {
     fn run(&self) -> Result<()> {
-        let view = match self.largest {
-            Some(limit) => scan::View::Largest(limit.get()),
-            None if self.by_directory => scan::View::ByDirectory,
-            None => scan::View::Full,
-        };
-        self.args.scan(view, self.json)?;
+        self.args.scan(scan::View::Full, self.json)?;
         Ok(())
     }
 }
@@ -73,63 +73,210 @@ impl Preview {
 struct Clean {
     #[command(flatten)]
     args: ScanArgs,
+    /// Skip the confirmation prompt.
+    #[arg(short, long)]
+    yes: bool,
     /// Delete only this exact path from the preview (repeatable).
-    #[arg(long, value_name = "PATH", conflicts_with = "compress_large")]
+    #[arg(long, value_name = "PATH", conflicts_with = "compress")]
     candidate: Vec<PathBuf>,
-    /// Also print the full preview, including protected and review-only paths.
-    #[arg(short, long, conflicts_with = "candidate")]
-    verbose: bool,
 }
 
 impl Clean {
     fn run(&self) -> Result<()> {
-        // An explicit size threshold requests large-file review; level zero disables compression.
-        let view = if !self.candidate.is_empty() {
-            scan::View::Selected(&self.candidate)
-        } else if self.verbose
-            || self.args.large_mib.is_some()
-            || self.args.compress_large.is_some_and(|level| level > 0)
-        {
+        let view = if self.candidate.is_empty() {
             scan::View::Full
         } else {
-            scan::View::Clean
+            scan::View::Selected(&self.candidate)
         };
-        self.args.scan(view, false)?.delete()
+        let plan = self.args.scan(view, false)?;
+        if plan.is_empty() {
+            println!("Nothing to clean.");
+            return Ok(());
+        }
+        if !self.yes {
+            let stdin = std::io::stdin();
+            let is_terminal = stdin.is_terminal();
+            if !plan.confirm(stdin.lock(), std::io::stdout().lock(), is_terminal)? {
+                println!("Nothing changed.");
+                return Ok(());
+            }
+        }
+        plan.delete()
     }
 }
-
-const DEFAULT_WORKTREE_AGE_DAYS: u64 = 7;
-const DEFAULT_LARGE_MIB: u64 = 50;
 
 #[derive(Args)]
 struct ScanArgs {
     #[arg(default_value = ".", value_name = "DIR")]
     root: PathBuf,
-    /// Report large files at or above this size (default: 50 MiB).
-    #[arg(long, value_name = "MIB")]
-    large_mib: Option<u64>,
-    /// Keep worktrees newer than this, including registered external checkouts.
-    #[arg(long, value_name = "DAYS", default_value_t = DEFAULT_WORKTREE_AGE_DAYS)]
-    older_than_days: u64,
-    /// Include large-file archiving (preview only unless cleaning; level 1–10, default 3).
-    #[arg(long, value_name = "LEVEL", num_args = 0..=1, require_equals = true, default_missing_value = "3", value_parser = clap::value_parser!(u8).range(0..=10))]
-    compress_large: Option<u8>,
+    /// Only remove outputs and worktrees with no modification within DUR (`12h`, `7d`, `2w`; `0` disables).
+    #[arg(long, value_name = "DUR", default_value = "7d", value_parser = parse_duration)]
+    older_than: Duration,
+    /// Restrict removal candidates to these tools (comma-separated or repeated).
+    // TODO(cli-v2): validate against rules::TOOLS and list the names in --help.
+    #[arg(long, value_name = "TOOL", value_delimiter = ',')]
+    only: Vec<String>,
+    /// Report files at or above SIZE for review; also the compression threshold (e.g. `50MiB`).
+    #[arg(long, value_name = "SIZE", default_value = "50MiB", value_parser = parse_size)]
+    large: u64,
+    /// Archive large files with zstd at LEVEL 1–10 (default 3). Preview only in `scan`.
+    #[arg(long, value_name = "LEVEL", num_args = 0..=1, require_equals = true, default_missing_value = "3", value_parser = clap::value_parser!(u8).range(1..=10))]
+    compress: Option<u8>,
+    /// Also list protected paths.
+    #[arg(short, long)]
+    verbose: bool,
 }
 
 impl ScanArgs {
     fn scan(&self, view: scan::View<'_>, json: bool) -> Result<scan::Plan> {
         let options = scan::Options {
-            large: self
-                .large_mib
-                .unwrap_or(DEFAULT_LARGE_MIB)
-                .checked_mul(1024 * 1024)
-                .ok_or("threshold is too large")?,
-            older_than: std::time::Duration::from_secs(self.older_than_days.saturating_mul(86400)),
-            verbose: false,
-            only: Vec::new(),
-            compress_level: self.compress_large,
+            large: self.large,
+            older_than: self.older_than,
+            verbose: self.verbose,
+            only: self.only.clone(),
+            compress_level: self.compress,
             json,
         };
         scan::scan(&self.root, &options, view)
+    }
+}
+
+/// Parse `0` or an integer followed by `h`, `d`, or `w`.
+fn parse_duration(text: &str) -> std::result::Result<Duration, String> {
+    if text == "0" {
+        return Ok(Duration::ZERO);
+    }
+    let error = || "expected 0 or a number followed by h, d, or w (e.g. 12h, 7d, 2w)".to_owned();
+    let (number, hours) = [('h', 1), ('d', 24), ('w', 24 * 7)]
+        .into_iter()
+        .find_map(|(unit, hours)| Some((text.strip_suffix(unit)?, hours)))
+        .ok_or_else(error)?;
+    number
+        .parse::<u64>()
+        .ok()
+        .filter(|_| number.bytes().all(|byte| byte.is_ascii_digit()))
+        .and_then(|count| count.checked_mul(hours * 3600))
+        .map(Duration::from_secs)
+        .ok_or_else(error)
+}
+
+/// Parse `0` or an integer followed by a case-insensitive byte unit.
+fn parse_size(text: &str) -> std::result::Result<u64, String> {
+    if text == "0" {
+        return Ok(0);
+    }
+    let error = || {
+        "expected 0 or a number followed by B, KiB, MiB, GiB, TiB, KB, MB, GB, or TB (e.g. 50MiB)"
+            .to_owned()
+    };
+    let split = text.find(|c: char| !c.is_ascii_digit()).ok_or_else(error)?;
+    let (number, unit) = text.split_at(split);
+    let multiplier: u64 = match unit.to_ascii_lowercase().as_str() {
+        "b" => 1,
+        "kib" => 1 << 10,
+        "mib" => 1 << 20,
+        "gib" => 1 << 30,
+        "tib" => 1 << 40,
+        "kb" => 1_000,
+        "mb" => 1_000_000,
+        "gb" => 1_000_000_000,
+        "tb" => 1_000_000_000_000,
+        _ => return Err(error()),
+    };
+    number
+        .parse::<u64>()
+        .ok()
+        .and_then(|count| count.checked_mul(multiplier))
+        .ok_or_else(error)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn durations() {
+        let hour = Duration::from_secs(3600);
+        for (text, expected) in [
+            ("0", Duration::ZERO),
+            ("0h", Duration::ZERO),
+            ("12h", hour * 12),
+            ("7d", hour * 24 * 7),
+            ("2w", hour * 24 * 14),
+        ] {
+            assert_eq!(parse_duration(text), Ok(expected), "{text}");
+        }
+        for text in [
+            "",
+            "7",
+            "1",
+            "d",
+            "7D",
+            "7days",
+            "-1d",
+            "+1d",
+            " 7d",
+            "1.5d",
+            "7m",
+            "7é",
+            "é",
+            "7s",
+            "99999999999999999999w",
+            "3000000000000000w",
+        ] {
+            assert!(parse_duration(text).is_err(), "accepted {text:?}");
+        }
+    }
+
+    #[test]
+    fn sizes() {
+        for (text, expected) in [
+            ("0", 0),
+            ("0B", 0),
+            ("512B", 512),
+            ("1KiB", 1024),
+            ("50MiB", 50 << 20),
+            ("50mib", 50 << 20),
+            ("2GIB", 2 << 30),
+            ("1TiB", 1 << 40),
+            ("1KB", 1000),
+            ("3mb", 3_000_000),
+            ("1Gb", 1_000_000_000),
+            ("1TB", 1_000_000_000_000),
+        ] {
+            assert_eq!(parse_size(text), Ok(expected), "{text}");
+        }
+        for text in [
+            "",
+            "1",
+            "50",
+            "MiB",
+            "1.5MiB",
+            "-1MiB",
+            "+1MiB",
+            "1 MiB",
+            "1PiB",
+            "1é",
+            "é",
+            "1k",
+            "1KiBs",
+            "20000000TiB",
+        ] {
+            assert!(parse_size(text).is_err(), "accepted {text:?}");
+        }
+    }
+
+    #[test]
+    fn command_line_is_well_formed() {
+        Cli::command().debug_assert();
+    }
+
+    #[test]
+    fn only_accepts_comma_separated_and_repeated_values() {
+        let cli =
+            Cli::try_parse_from(["purgo", "--only", "cargo,node", "--only", "python"]).unwrap();
+        assert_eq!(cli.preview.args.only, ["cargo", "node", "python"]);
+        assert_eq!(cli.preview.args.older_than, Duration::from_secs(7 * 86400));
+        assert_eq!(cli.preview.args.large, 50 << 20);
     }
 }

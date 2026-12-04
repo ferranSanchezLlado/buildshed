@@ -15,6 +15,7 @@ roxmltree = "0.20"
 rusqlite = { version = "0.43", default-features = false, features = ["bundled"] }
 tempfile = "3.27.0"
 zstd = { version = "0.13", default-features = false }
+clap_complete = "4.6.12"
 
 [target."cfg(unix)".dependencies]
 libc = "0.2.191"

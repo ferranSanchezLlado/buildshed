@@ -7,7 +7,7 @@ mod common;
 use common::{bin, cargo_project as project, clean, git, ok, purgo, run_ok, write};
 
 #[test]
-fn bare_invocation_previews_and_clean_reports_only_deletions() {
+fn bare_invocation_previews_and_clean_previews_confirms_then_deletes() {
     let tmp = tempdir().unwrap();
     let root = tmp.path();
     let target = root.join("app/target");
@@ -20,44 +20,63 @@ fn bare_invocation_previews_and_clean_reports_only_deletions() {
     // Cover the explicit directory and the implicit current directory.
     for explicit_root in [true, false] {
         project(&root.join("app"));
-        let invoke = |command: Option<&str>| {
+        let invoke = |args: &[&str]| {
             let mut cmd = bin();
-            cmd.current_dir(root).args(command);
+            cmd.current_dir(root).args(args);
             if explicit_root {
                 cmd.arg(root);
             }
-            ok(&mut cmd)
+            cmd.arg("--older-than=0");
+            cmd
         };
-        let bare = invoke(None);
-        assert_eq!(bare, invoke(Some("scan")));
-        for label in ["CANDIDATE", "PROTECTED", "REVIEW"] {
+        let bare = ok(&mut invoke(&[]));
+        assert_eq!(bare, ok(&mut invoke(&["scan"])));
+        for label in ["CANDIDATE", "REVIEW", "\n1 protected (use -v to list)\n"] {
             assert!(bare.contains(label), "{bare}");
         }
+        assert!(!bare.contains("PROTECTED"), "{bare}");
+        let verbose = ok(&mut invoke(&["-v"]));
+        assert!(
+            verbose.contains("PROTECTED") && !verbose.contains("use -v"),
+            "{verbose}"
+        );
         assert!(target.is_dir());
-        let clean = invoke(Some("clean"));
-        let lines: Vec<_> = clean.lines().collect();
+
+        // Without a terminal there is nobody to ask, so clean refuses.
+        let refused = invoke(&["clean"]).output().unwrap();
+        assert!(!refused.status.success());
+        assert!(
+            String::from_utf8_lossy(&refused.stderr)
+                .contains("refusing to delete without confirmation; rerun with --yes")
+        );
+        assert_eq!(String::from_utf8(refused.stdout).unwrap(), bare);
+        assert!(target.is_dir());
+
+        let clean = ok(&mut invoke(&["clean", "--yes"]));
+        let deletions = clean.strip_prefix(&bare).expect(&clean);
+        let lines: Vec<_> = deletions.lines().collect();
         assert_eq!(lines.len(), 2, "{clean}");
         assert!(
             lines[0].starts_with("DELETED ")
                 && lines[0].contains(&format!("{:?}", Path::new("app").join("target"))),
             "{clean}"
         );
-        assert!(lines[1].starts_with("Deleted 1 output "), "{clean}");
-        for label in ["CANDIDATE", "PROTECTED", "REVIEW"] {
-            assert!(!clean.contains(label), "{clean}");
-        }
+        assert!(lines[1].starts_with("Deleted 1 output ("), "{clean}");
         assert!(!target.exists());
         assert!(protected.is_file() && review.is_file());
     }
+    let clean = ok(bin().arg("clean").arg(root));
+    assert!(clean.ends_with("\nNothing to clean.\n"), "{clean}");
 }
 
 #[test]
-fn explicit_clean_reporting_options_restore_preview() {
+fn clean_always_previews_before_deleting() {
     for flags in [
-        &["--verbose"][..],
-        &["--large-mib", "50"],
+        &[][..],
+        &["--verbose"],
+        &["--large", "50MiB"],
         #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
-        &["--compress-large=3"],
+        &["--compress=3"],
     ] {
         let tmp = tempdir().unwrap();
         let root = tmp.path();
@@ -198,10 +217,10 @@ fn current_output_is_protected_but_sibling_output_can_be_cleaned() {
         ("scan", current.join("target")),
         ("clean", current.join("target/release")),
     ] {
-        let report = ok(purgo(command, root, &[]).current_dir(cwd));
+        let report = ok(purgo(command, root, &["-v"]).current_dir(cwd));
         if command == "scan" {
             assert!(
-                report.contains("PROTECTED") && report.contains("1 candidates"),
+                report.contains("PROTECTED") && report.contains("1 candidate,"),
                 "{report}"
             );
         } else {
@@ -220,13 +239,13 @@ fn nested_project_scan_clean_is_permanent_and_repeatable() {
     project(&app);
     fs::create_dir(app.join("release")).unwrap();
     fs::write(app.join("release/custom"), "irreplaceable").unwrap();
-    let report = run_ok("scan", &root, &["--large-mib", "0"]);
+    let report = run_ok("scan", &root, &["--large", "0"]);
     let custom_report_path = Path::new("nested")
         .join("app")
         .join("release")
         .join("custom");
     assert!(
-        report.contains("1 candidates") && report.contains(&format!("{custom_report_path:?}")),
+        report.contains("1 candidate,") && report.contains(&format!("{custom_report_path:?}")),
         "{report}"
     );
     assert!(app.join("target/release/app").exists());
@@ -243,10 +262,10 @@ fn git_requires_ignored_and_untracked_with_no_nested_checkout() {
     let root = tmp.path();
     project(root);
     git(root, &["init"]);
-    let scan = || run_ok("scan", root, &[]);
+    let scan = || run_ok("scan", root, &["-v"]);
     assert!(scan().contains("[not ignored by Git]"));
     fs::write(root.join(".gitignore"), "/target/\n").unwrap();
-    assert!(scan().contains("1 candidates"));
+    assert!(scan().contains("1 candidate,"));
     fs::create_dir(root.join("target/release/.git")).unwrap();
     assert!(scan().contains("[contains version control metadata]"));
     fs::remove_dir(root.join("target/release/.git")).unwrap();
@@ -288,7 +307,7 @@ fn project_keep_marker_applies_even_when_started_inside_its_subtree() {
     for start in [root.to_owned(), root.join("subproject")] {
         let report = run_ok("clean", &start, &["--verbose"]);
         assert!(
-            report.contains("\".\"  [keep marker]") && report.contains("Deleted 0 outputs"),
+            report.contains("\".\"  [keep marker]") && report.contains("Nothing to clean."),
             "{report}"
         );
         assert!(root.join("subproject/target/release/app").is_file());
@@ -304,12 +323,12 @@ fn large_file_threshold_is_inclusive_and_review_only() {
     fs::write(&exact, vec![b'x'; 1024 * 1024]).unwrap();
     fs::write(&below, vec![b'x'; 1024 * 1024 - 1]).unwrap();
 
-    let report = run_ok("scan", root, &["--large-mib", "1"]);
+    let report = run_ok("scan", root, &["--large", "1MiB"]);
     assert!(report.contains("REVIEW") && report.contains("exact.bin"));
     assert!(!report.contains("below.bin"));
     assert!(report.contains("0 candidates"));
     assert!(exact.exists() && below.exists());
-    run_ok("clean", root, &["--large-mib", "1"]);
+    run_ok("clean", root, &["--large", "1MiB"]);
     assert!(exact.exists() && below.exists());
 }
 
@@ -369,7 +388,7 @@ fn small_cache_markers_and_project_reports_are_review_only() {
         );
         assert!(root.join(path).exists());
     }
-    assert!(report.contains("Deleted 0 outputs"));
+    assert!(report.contains("Nothing to clean."));
 }
 
 #[test]
@@ -380,11 +399,11 @@ fn pester_report_is_review_only_even_below_threshold() {
     fs::write(&report_path, "<tests/>").unwrap();
     fs::write(root.join("Example.Tests.ps1"), "Describe 'example' {}").unwrap();
 
-    let report = run_ok("scan", root, &["--large-mib", "50"]);
+    let report = run_ok("scan", root, &["--large", "50MiB"]);
     assert!(report.contains("REVIEW") && report.contains("TestResults.xml"));
     assert!(report.contains("0 candidates"));
 
-    run_ok("clean", root, &["--large-mib", "0"]);
+    run_ok("clean", root, &["--large", "0"]);
     assert!(report_path.exists());
     assert!(root.join("Example.Tests.ps1").exists());
 }
@@ -406,7 +425,7 @@ fn symlinked_output_is_not_traversed_or_cleaned() {
     symlink(&outside, root.join("target/linked")).unwrap();
 
     let scan = run_ok("scan", &root, &[]);
-    assert!(scan.contains("1 candidates"));
+    assert!(scan.contains("1 candidate,"));
 
     clean(&root);
     assert!(!root.join("target").exists());
@@ -422,7 +441,7 @@ fn colocated_jujutsu_workspace_protects_ignored_outputs_and_metadata() {
     git(root, &["init", "-q"]);
     fs::write(root.join(".gitignore"), "/target/\n").unwrap();
     let report = run_ok("clean", root, &["--verbose"]);
-    assert!(report.contains("PROTECTED") && report.contains("Deleted 0 outputs"));
+    assert!(report.contains("PROTECTED") && report.contains("Nothing to clean."));
     assert!(root.join("target/release/app").exists());
     assert!(root.join(".jj/target/release/app").exists());
 }

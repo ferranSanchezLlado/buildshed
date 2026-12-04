@@ -4,7 +4,7 @@ use super::{
     Plan,
     plan::{Candidate, CompressionCandidate, DirectoryCandidate, FileCandidate},
     projects::RouteTarget,
-    report::{Event, Reporter},
+    report::{Event, Reporter, Size},
 };
 use crate::{
     Result, compression,
@@ -14,8 +14,50 @@ use crate::{
     vcs::{self, VerifiedWorktrees},
     worktrees::Measured,
 };
+use std::io::{BufRead, Write};
+
+/// Ask `question` and read one answer line. Only `y` or `yes` (any case) agrees.
+///
+/// # Errors
+/// Refuses to ask when the input is not a terminal, so piped or scripted runs
+/// must opt in with `--yes`.
+fn confirm(
+    question: &str,
+    mut input: impl BufRead,
+    mut output: impl Write,
+    is_terminal: bool,
+) -> Result<bool> {
+    if !is_terminal {
+        return Err("refusing to delete without confirmation; rerun with --yes".into());
+    }
+    write!(output, "{question} [y/N] ")?;
+    output.flush()?;
+    let mut answer = String::new();
+    input.read_line(&mut answer)?;
+    let answer = answer.trim();
+    Ok(answer.eq_ignore_ascii_case("y") || answer.eq_ignore_ascii_case("yes"))
+}
 
 impl Plan {
+    /// Ask whether to apply this plan, describing what it deletes and compresses.
+    pub(crate) fn confirm(
+        &self,
+        input: impl BufRead,
+        output: impl Write,
+        is_terminal: bool,
+    ) -> Result<bool> {
+        let count = self.candidates.len();
+        let noun = if count == 1 { "output" } else { "outputs" };
+        let mut question = format!("Delete {count} {noun} ({})", Size(self.bytes()));
+        if !self.compressions.is_empty() {
+            let files = self.compressions.len();
+            let noun = if files == 1 { "file" } else { "files" };
+            question.push_str(&format!(" and compress {files} {noun}"));
+        }
+        question.push('?');
+        confirm(&question, input, output, is_terminal)
+    }
+
     /// Consume this scan's candidates, revalidating each immediately before removal.
     ///
     /// # Errors
@@ -23,7 +65,7 @@ impl Plan {
     /// a failed directory removal may itself be partial.
     pub(crate) fn delete(mut self) -> Result<()> {
         self.order_candidates();
-        let mut report = Reporter::new(std::io::stdout().lock(), false);
+        let mut report = Reporter::new(std::io::stdout().lock(), false, false);
         let mut bytes = 0_u128;
         for (deleted, item) in self.candidates.iter().enumerate() {
             let path = item.path(&self.scope.root);
@@ -151,5 +193,38 @@ impl Plan {
         };
         compression::archive(&path, item.level, &item.stamp, validate)
             .map_err(|error| format!("compressing {path:?}: {error}").into())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::confirm;
+
+    fn ask(answer: &str, is_terminal: bool) -> (Result<bool, String>, String) {
+        let mut output = Vec::new();
+        let result = confirm("Delete?", answer.as_bytes(), &mut output, is_terminal)
+            .map_err(|error| error.to_string());
+        (result, String::from_utf8(output).unwrap())
+    }
+
+    #[test]
+    fn only_yes_proceeds() {
+        for answer in ["y\n", "Y\n", "yes\n", "YES\r\n", "  yes  \n", "y"] {
+            assert_eq!(ask(answer, true), (Ok(true), "Delete? [y/N] ".into()));
+        }
+        for answer in ["", "\n", "n\n", "no\n", "yess\n", "ye\n", "y y\n"] {
+            assert_eq!(ask(answer, true).0, Ok(false), "{answer:?}");
+        }
+    }
+
+    #[test]
+    fn refuses_without_a_terminal() {
+        assert_eq!(
+            ask("y\n", false),
+            (
+                Err("refusing to delete without confirmation; rerun with --yes".into()),
+                String::new()
+            )
+        );
     }
 }

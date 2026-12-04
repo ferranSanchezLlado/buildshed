@@ -4,10 +4,13 @@ use std::{fs, path::Path};
 use tempfile::tempdir;
 
 mod common;
-use common::{clean, git, jsonl, linked, ok, purgo, repo, run_ok, write};
+use common::{git, jsonl, linked, ok, purgo, repo, run_ok, write};
 
 /// Includes checkouts regardless of their last activity.
-const ANY_AGE: &[&str] = &["--older-than-days", "0"];
+const ANY_AGE: &[&str] = &["--older-than", "0"];
+
+/// The default cutoff, spelled out because the test helper otherwise disables it.
+const DEFAULT_AGE: &[&str] = &["--older-than=7d"];
 
 /// Runs a successful `purgo <action> <root> <flags...>` from `cwd`.
 fn run_in(cwd: &Path, action: &str, root: &Path, flags: &[&str]) -> String {
@@ -58,7 +61,7 @@ fn default_cutoff_keeps_recent_checkout_and_clean_keeps_branch() {
     assert!(report.contains("WORKTREE"), "{report}");
     assert!(checkout.join(".git").exists());
 
-    clean(&root);
+    run_ok("clean", &root, DEFAULT_AGE);
     assert!(checkout.exists());
 
     run_ok("clean", &root, ANY_AGE);
@@ -207,7 +210,7 @@ fn default_scan_then_clean_linked_trees_from_a_nested_project() {
     linked(&owner, &inside, "other-topic");
     age_tree(&owner, &external, "topic");
     age_tree(&owner, &inside, "other-topic");
-    let output = run_in(&owner, "scan", &root, &[]);
+    let output = run_in(&owner, "scan", &root, DEFAULT_AGE);
     let worktrees: Vec<_> = output
         .lines()
         .filter(|line| line.starts_with("WORKTREE"))
@@ -230,12 +233,17 @@ fn default_scan_then_clean_linked_trees_from_a_nested_project() {
         output.contains("2 candidates") && inside.exists() && external.exists(),
         "{output}"
     );
-    let rows = jsonl(&run_in(&owner, "scan", &root, &["--json"]));
+    let rows = jsonl(&run_in(
+        &owner,
+        "scan",
+        &root,
+        &["--json", "--older-than=7d"],
+    ));
     assert!(rows.iter().any(|row| row["type"] == "worktree"
         && row["branch"] == "topic"
         && row["path"]["text"] == external_canonical.to_str().unwrap()));
     assert_eq!(rows.last().unwrap()["candidates"], 2);
-    let output = run_in(&owner, "clean", &root, &[]);
+    let output = run_in(&owner, "clean", &root, DEFAULT_AGE);
     assert!(output.contains("Deleted 2 outputs"), "{output}");
     assert!(!external.exists() && !inside.exists());
     git(&owner, &["show-ref", "--verify", "refs/heads/topic"]);
@@ -277,7 +285,7 @@ fn protects_current_cwd_locked_dirty_ignored_nested_marker_and_admin() {
     for (p, branch) in checkouts {
         age_tree(&owner, p, branch);
     }
-    let output = run_in(&current, "clean", &owner, &["--verbose"]);
+    let output = run_in(&current, "clean", &owner, &["--verbose", "--older-than=7d"]);
     let expected = format!("{:?}  [keep marker]", marker.canonicalize().unwrap());
     assert!(
         output
@@ -297,7 +305,7 @@ fn recent_index_activity_exceeds_age_threshold_and_main_is_never_removed() {
     let checkout = temp.path().join("recent");
     repo(&owner);
     linked(&owner, &checkout, "topic");
-    run_in(&owner, "clean", &owner, &[]);
+    run_in(&owner, "clean", &owner, DEFAULT_AGE);
     assert!(checkout.exists() && owner.exists());
     run_in(&owner, "clean", &owner, ANY_AGE);
     assert!(!checkout.exists() && owner.exists());
@@ -359,17 +367,17 @@ fn explicitly_invoked_linked_root_discovers_siblings_without_deleting_itself() {
     age_tree(&owner, &requested, "current");
     age_tree(&owner, &sibling, "topic");
     age_tree(&unrelated, &unrelated_sibling, "topic");
-    let output = run_in(temp.path(), "clean", &root, &[]);
+    let output = run_in(temp.path(), "clean", &root, DEFAULT_AGE);
     assert!(sibling.exists(), "{output}");
 
     // A copied pointer to a known worktree does not establish ownership.
     let fake = root.join("fake");
     fs::create_dir(&fake).unwrap();
     fs::copy(requested.join(".git"), fake.join(".git")).unwrap();
-    let output = run_in(temp.path(), "clean", &fake, &[]);
+    let output = run_in(temp.path(), "clean", &fake, DEFAULT_AGE);
     assert!(sibling.exists(), "{output}");
 
-    let output = run_in(&requested, "clean", &requested, &[]);
+    let output = run_in(&requested, "clean", &requested, DEFAULT_AGE);
     assert!(!sibling.exists(), "{output}");
     assert!(requested.join("tracked").exists());
     assert!(unrelated_sibling.exists() && owner.exists());
@@ -385,7 +393,7 @@ fn protected_projects_do_not_extend_discovery_beyond_the_scan_root() {
     linked(&owner, &checkout, "topic");
     age_tree(&owner, &checkout, "topic");
     fs::write(root.join("kept/.purgokeep"), "").unwrap();
-    let output = run_in(temp.path(), "clean", &root, &[]);
+    let output = run_in(temp.path(), "clean", &root, DEFAULT_AGE);
     assert!(checkout.exists(), "{output}");
     assert!(!output.contains("WORKTREE"), "{output}");
 }

@@ -18,7 +18,7 @@ fn empty_scan_emits_versioned_summary_only() {
     assert!(output.status.success());
     let rows = jsonl(&String::from_utf8(output.stdout).unwrap());
     assert_eq!(rows.len(), 1);
-    assert_eq!(rows[0]["v"], 1);
+    assert_eq!(rows[0]["v"], 2);
     assert_eq!(rows[0]["type"], "summary");
     assert_eq!(rows[0]["candidates"], 0);
     assert_eq!(rows[0]["bytes"], 0);
@@ -43,7 +43,7 @@ fn reports_candidate_review_and_protected_entries_losslessly_without_mutation() 
     let rows = scan_json(root, &[]);
     let protected_path = Path::new("web").join("node_modules");
     assert!(rows.iter().any(|r| {
-        r["v"] == 1
+        r["v"] == 2
             && r["type"] == "candidate"
             && r["path"]["text"] == "target"
             && r["bytes"].is_number()
@@ -57,8 +57,15 @@ fn reports_candidate_review_and_protected_entries_losslessly_without_mutation() 
     assert!(rows.iter().any(|r| {
         r["type"] == "review" && r["path"]["text"] == "TestResults.xml" && r["bytes"].is_number()
     }));
-    assert_eq!(rows.last().unwrap()["type"], "summary");
-    assert_eq!(rows.last().unwrap()["candidates"], 1);
+    // Protected records come first whatever the verbosity, then sized ones, then totals.
+    assert_eq!(rows[0]["type"], "protected");
+    assert!(rows[1..].iter().all(|r| r["type"] != "protected"));
+    let summary = rows.last().unwrap();
+    assert_eq!(summary["type"], "summary");
+    assert_eq!(summary["candidates"], 1);
+    assert_eq!(summary["protected"], 1);
+    assert!(summary.get("omitted").is_none() && summary.get("compression_candidates").is_none());
+    assert_eq!(scan_json(root, &["-v"]), rows);
     assert!(root.join("target/release/app").is_file());
 }
 
@@ -68,7 +75,7 @@ fn newline_filename_is_preserved_in_json_string() {
     let tmp = tempdir().unwrap();
     let root = tmp.path();
     fs::write(root.join("line\nname"), vec![b'x'; 8]).unwrap();
-    let rows = scan_json(root, &["--large-mib", "0"]);
+    let rows = scan_json(root, &["--large", "0"]);
     assert!(
         rows.iter()
             .any(|r| { r["type"] == "review" && r["path"]["text"] == "line\nname" })
@@ -84,7 +91,7 @@ fn invalid_utf8_filename_uses_unix_byte_path() {
     let root = tmp.path();
     let name = OsStr::from_bytes(b"bad-\xff-name");
     fs::write(root.join(name), vec![b'x'; 8]).unwrap();
-    let rows = scan_json(root, &["--large-mib", "0"]);
+    let rows = scan_json(root, &["--large", "0"]);
     assert!(rows.iter().any(|r| {
         r["type"] == "review" && r["path"]["unix_bytes"] == serde_json::json!(b"bad-\xff-name")
     }));
@@ -118,7 +125,7 @@ fn malformed_git_pointer_preserves_subtree_and_allows_scan_to_finish() {
     write(&project.join("target/.rustc_info.json"), "{}");
     fs::write(project.join(".git"), "invalid pointer").unwrap();
     let rows = scan_json(tmp.path(), &[]);
-    assert_eq!(rows[0]["type"], "review");
+    assert!(rows.iter().any(|r| r["type"] == "review"));
     assert_eq!(rows.last().unwrap()["type"], "summary");
     assert_eq!(rows.last().unwrap()["candidates"], 0);
     assert!(project.join("target/.rustc_info.json").is_file());
@@ -133,9 +140,9 @@ fn worktree_records_include_path_and_branch() {
     repo(&main);
     linked(&main, &linked_path, "json-topic");
 
-    let rows = scan_json(&root, &["--older-than-days", "0"]);
+    let rows = scan_json(&root, &["--older-than", "0"]);
     assert!(rows.iter().any(|r| {
-        r["v"] == 1
+        r["v"] == 2
             && r["type"] == "worktree"
             && r["path"]["text"] == "linked"
             && r["branch"] == "json-topic"
@@ -144,7 +151,7 @@ fn worktree_records_include_path_and_branch() {
     assert_eq!(rows.last().unwrap()["type"], "summary");
     assert!(linked_path.join("tracked").is_file());
 
-    let rows = scan_json(&main, &["--older-than-days", "0"]);
+    let rows = scan_json(&main, &["--older-than", "0"]);
     let external = linked_path.canonicalize().unwrap();
     assert!(rows.iter().any(|r| r["type"] == "worktree"
         && r["branch"] == "json-topic"
