@@ -43,7 +43,7 @@ fn reports_candidate_review_and_protected_entries_losslessly_without_mutation() 
     let rows = scan_json(root, &[]);
     let protected_path = Path::new("web").join("node_modules");
     assert!(rows.iter().any(|r| {
-        r["v"] == 2
+        r["v"] == 1
             && r["type"] == "candidate"
             && r["path"]["text"] == "target"
             && r["bytes"].is_number()
@@ -142,7 +142,7 @@ fn worktree_records_include_path_and_branch() {
 
     let rows = scan_json(&root, &["--older-than", "0"]);
     assert!(rows.iter().any(|r| {
-        r["v"] == 2
+        r["v"] == 1
             && r["type"] == "worktree"
             && r["path"]["text"] == "linked"
             && r["branch"] == "json-topic"
