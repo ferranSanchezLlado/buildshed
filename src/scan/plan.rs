@@ -90,16 +90,14 @@ impl Plan {
 
     /// Keep only exact preview paths. All requests must match before the plan can be applied.
     pub(super) fn select(mut self, paths: &[PathBuf]) -> Result<Self> {
-        let mut unmatched = HashSet::with_capacity(paths.len());
-        for path in paths {
-            if path.as_os_str().is_empty()
+        if let Some(path) = paths.iter().find(|path| {
+            path.as_os_str().is_empty()
                 || path.components().any(|part| part == Component::ParentDir)
-            {
-                return Err(format!("invalid candidate path: {path:?}").into());
-            }
-            // Path equality normalizes some spellings; match native units instead.
-            unmatched.insert(path.as_os_str());
+        }) {
+            return Err(format!("invalid candidate path: {path:?}").into());
         }
+        // Path equality normalizes some spellings; match native units instead.
+        let mut unmatched: HashSet<_> = paths.iter().map(|path| path.as_os_str()).collect();
         self.order_candidates();
         self.candidates
             .retain(|item| unmatched.remove(item.path(&self.scope.root).as_os_str()));
