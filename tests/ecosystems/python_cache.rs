@@ -1,4 +1,4 @@
-use crate::common::{clean, run_ok};
+use crate::common::{clean, ok, purgo, run_ok};
 use std::{fs, path::Path};
 use tempfile::tempdir;
 
@@ -25,6 +25,9 @@ fn cli_scans_and_removes_only_real_pip_cache_entry() {
     fs::write(&wheel, original).unwrap();
 
     assert!(run_ok("scan", root, &[]).contains("pip can redownload"));
+    // A project that is the user's home does not own a pip cache found there.
+    let as_home = ok(purgo("scan", root, &[]).env("HOME", root));
+    assert!(!as_home.contains("pip can redownload"), "{as_home}");
     clean(root);
     assert!(!entry.exists());
     assert!(root.join("pyproject.toml").exists());

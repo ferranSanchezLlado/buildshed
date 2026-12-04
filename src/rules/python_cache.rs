@@ -29,6 +29,15 @@ struct ArchiveInfo {
     hashes: std::collections::BTreeMap<String, String>,
 }
 
+/// Whether `project` is the user's home. Scan paths are canonical, so `$HOME`
+/// is resolved too; a home reached through a symlink must still match.
+fn is_home(project: &Path) -> bool {
+    std::env::var_os("HOME").is_some_and(|home| {
+        let home = Path::new(&home);
+        project == home || home.canonicalize().is_ok_and(|home| project == home)
+    })
+}
+
 /// Matches one cache entry built from a public PyPI archive, holding only wheels.
 pub(super) fn recognize(ctx: &Context<'_>) -> crate::Result<Option<Match>> {
     let Some(project) = pip_layout(ctx.output) else {
@@ -36,10 +45,7 @@ pub(super) fn recognize(ctx: &Context<'_>) -> crate::Result<Option<Match>> {
     };
     // The cache must be owned by this project itself, not merely found below
     // an unrelated ancestor, the scan root, or the user's home.
-    if !project.starts_with(ctx.scope)
-        || std::env::var_os("HOME").is_some_and(|home| project == Path::new(&home))
-        || !any(project, PROJECT_MARKERS)
-    {
+    if !project.starts_with(ctx.scope) || is_home(project) || !any(project, PROJECT_MARKERS) {
         return Ok(None);
     }
     let Some(data) = read_bounded_nofollow(&ctx.output.join("origin.json"), ORIGIN_LIMIT)? else {

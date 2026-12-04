@@ -142,6 +142,12 @@ mod tests {
         fs::write(debug.join(".cargo-lock"), "").unwrap();
         fs::remove_dir_all(debug.join("deps")).unwrap();
         assert!(context().unwrap().is_none());
+
+        // A complete profile is still not evidence without the manifest.
+        fs::create_dir_all(debug.join("deps")).unwrap();
+        assert!(context().unwrap().is_some());
+        fs::remove_file(root.path().join("Cargo.toml")).unwrap();
+        assert!(context().unwrap().is_none());
     }
 
     #[cfg(unix)]
