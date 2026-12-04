@@ -1,33 +1,8 @@
 //! CLI coverage for project-local native build state and its boundaries.
 
-use serde_json::Value;
-use std::{fs, path::Path, process::Command};
+use crate::common::{candidates, clean, run_ok, write};
+use std::{fs, path::Path};
 use tempfile::tempdir;
-
-fn purgo(root: &Path, command: &str, flags: &[&str]) -> String {
-    let output = Command::new(env!("CARGO_BIN_EXE_purgo"))
-        .arg(command)
-        .arg(root)
-        .args(flags)
-        .output()
-        .unwrap();
-    assert!(output.status.success(), "{output:?}");
-    String::from_utf8(output.stdout).unwrap()
-}
-
-fn candidates(root: &Path) -> Vec<String> {
-    purgo(root, "scan", &["--json"])
-        .lines()
-        .map(|line| serde_json::from_str::<Value>(line).unwrap())
-        .filter(|row| row["type"] == "candidate")
-        .map(|row| row["path"]["text"].as_str().unwrap().to_owned())
-        .collect()
-}
-
-fn write(path: &Path, contents: impl AsRef<[u8]>) {
-    fs::create_dir_all(path.parent().unwrap()).unwrap();
-    fs::write(path, contents).unwrap();
-}
 
 fn zig_layout(cache: &Path) {
     write(&cache.join("h/904f96a49acd736b7c1bf2ae3d641816.txt"), b"");
@@ -47,8 +22,11 @@ fn zig_cleans_only_project_local_build_caches() {
     zig_layout(&root.join("shared/zig-cache"));
     write(&root.join("zig-out/bin/sample"), b"installed binary");
 
-    assert_eq!(candidates(root), [".zig-cache", "zig-cache"]);
-    purgo(root, "clean", &[]);
+    assert_eq!(
+        candidates(root),
+        [Path::new(".zig-cache"), Path::new("zig-cache")]
+    );
+    clean(root);
     assert!(!root.join(".zig-cache").exists());
     assert!(!root.join("zig-cache").exists());
     assert!(root.join("shared/zig-cache").is_dir());
@@ -77,7 +55,7 @@ fn zig_requires_tool_markers_and_protects_mixed_caches_and_nested_projects() {
     fs::remove_file(runtime).unwrap();
     write(&cache.join("backup/build.zig.zon"), b".{}");
     assert!(candidates(workspace).is_empty());
-    assert!(purgo(workspace, "scan", &["--json"]).contains("\"reason\":\"project_manifest\""));
+    assert!(run_ok("scan", workspace, &["--json"]).contains("\"reason\":\"project_manifest\""));
 }
 
 fn bazel_layout(base: &Path, workspace: &Path) {
@@ -104,12 +82,8 @@ fn bazel_cleans_local_outputs_without_touching_the_output_base() {
     bazel_layout(&base, &root);
     let expected = Path::new(".bazel-output").join("execroot/_main/bazel-out");
 
-    let paths = candidates(&root);
-    assert_eq!(
-        paths.iter().map(Path::new).collect::<Vec<_>>(),
-        [expected.as_path()]
-    );
-    purgo(&root, "clean", &[]);
+    assert_eq!(candidates(&root), [expected.as_path()]);
+    clean(&root);
     assert!(!root.join(expected).exists());
     assert!(base.join("DO_NOT_BUILD_HERE").is_file());
     assert!(base.join("external/shared.txt").is_file());
@@ -167,7 +141,7 @@ fn native_rules_do_not_follow_output_or_evidence_links() {
     fs::remove_file(cache.join(manifest)).unwrap();
     symlink(external_cache.join(manifest), cache.join(manifest)).unwrap();
 
-    purgo(&workspace, "clean", &[]);
+    clean(&workspace);
     assert!(local.join("execroot/_main/bazel-out").is_dir());
     assert!(external.join("execroot/_main/bazel-out").is_dir());
     assert!(cache.is_dir());

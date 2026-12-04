@@ -1,20 +1,8 @@
 //! Python manager evidence reviewed alongside tool-specific recognition.
 //! The CLI integration verifies the externally visible candidate behavior.
-use std::{fs, process::Command};
+use crate::common::clean;
+use std::fs;
 use tempfile::tempdir;
-
-fn clean(project: &std::path::Path) {
-    let output = Command::new(env!("CARGO_BIN_EXE_purgo"))
-        .arg("clean")
-        .arg(project)
-        .output()
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-}
 
 fn tox_info(path: &std::path::Path, value: &str) {
     fs::write(path.join(".tox-info.json"), value).unwrap();

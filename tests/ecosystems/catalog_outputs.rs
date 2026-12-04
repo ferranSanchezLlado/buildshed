@@ -1,13 +1,5 @@
-use std::{fs, process::Command};
-
-fn clean(root: &std::path::Path) {
-    let output = Command::new(env!("CARGO_BIN_EXE_purgo"))
-        .arg("clean")
-        .arg(root)
-        .output()
-        .unwrap();
-    assert!(output.status.success(), "{output:?}");
-}
+use crate::common::clean;
+use std::fs;
 
 #[test]
 fn mix_builds_are_app_scoped_not_shared_build_root_candidates() {

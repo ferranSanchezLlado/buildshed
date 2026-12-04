@@ -1,27 +1,10 @@
 //! End-to-end preview and cleanup behavior, including protected and review-only paths.
 
-use std::{fs, path::Path, process::Command};
+use std::{fs, path::Path};
 use tempfile::tempdir;
 
-fn run(args: &[&Path], success: bool) -> String {
-    let output = Command::new(env!("CARGO_BIN_EXE_purgo"))
-        .args(args)
-        .output()
-        .unwrap();
-    assert_eq!(output.status.success(), success, "{output:?}");
-    String::from_utf8(output.stdout).unwrap()
-}
-
-fn project(root: &Path) {
-    fs::create_dir_all(root.join("target/release")).unwrap();
-    for name in [
-        "Cargo.toml",
-        "target/.rustc_info.json",
-        "target/release/app",
-    ] {
-        fs::write(root.join(name), name).unwrap();
-    }
-}
+mod common;
+use common::{bin, cargo_project as project, clean, git, ok, purgo, run_ok, write};
 
 #[test]
 fn bare_invocation_previews_and_clean_reports_only_deletions() {
@@ -38,14 +21,12 @@ fn bare_invocation_previews_and_clean_reports_only_deletions() {
     for explicit_root in [true, false] {
         project(&root.join("app"));
         let invoke = |command: Option<&str>| {
-            let mut cmd = Command::new(env!("CARGO_BIN_EXE_purgo"));
+            let mut cmd = bin();
             cmd.current_dir(root).args(command);
             if explicit_root {
                 cmd.arg(root);
             }
-            let output = cmd.output().unwrap();
-            assert!(output.status.success(), "{output:?}");
-            String::from_utf8(output.stdout).unwrap()
+            ok(&mut cmd)
         };
         let bare = invoke(None);
         assert_eq!(bare, invoke(Some("scan")));
@@ -82,9 +63,7 @@ fn explicit_clean_reporting_options_restore_preview() {
         let root = tmp.path();
         project(root);
         fs::write(root.join(".DS_Store"), "metadata").unwrap();
-        let mut args = vec![Path::new("clean"), root];
-        args.extend(flags.iter().map(Path::new));
-        let report = run(&args, true);
+        let report = run_ok("clean", root, flags);
         assert!(
             report.contains("CANDIDATE") && report.contains("REVIEW"),
             "{flags:?}: {report}"
@@ -103,14 +82,7 @@ fn configured_and_environment_cargo_target_dirs_clean_only_the_selected_output()
     fs::create_dir_all(&project).unwrap();
     fs::create_dir_all(&root).unwrap();
     fs::create_dir_all(&outside).unwrap();
-    assert!(
-        Command::new("git")
-            .current_dir(&root)
-            .args(["init", "-q"])
-            .status()
-            .unwrap()
-            .success()
-    );
+    git(&root, &["init", "-q"]);
     fs::write(
         project.join("Cargo.toml"),
         "[package]\nname='fixture'\nversion='0.1.0'\n",
@@ -131,13 +103,16 @@ fn configured_and_environment_cargo_target_dirs_clean_only_the_selected_output()
         fs::write(output.join(".rustc_info.json"), "{}").unwrap();
     }
 
-    let configured_run = Command::new(env!("CARGO_BIN_EXE_purgo"))
-        .current_dir(&outside)
-        .env_remove("CARGO_TARGET_DIR")
-        .args(["clean", root.to_str().unwrap()])
-        .output()
-        .unwrap();
-    assert!(configured_run.status.success(), "{configured_run:?}");
+    let clean_with_target_dir = |cwd: &Path, target_dir: Option<&Path>| {
+        let mut command = purgo("clean", &root, &[]);
+        command.current_dir(cwd);
+        match target_dir {
+            Some(dir) => command.env("CARGO_TARGET_DIR", dir),
+            None => command.env_remove("CARGO_TARGET_DIR"),
+        };
+        ok(&mut command);
+    };
+    clean_with_target_dir(&outside, None);
     assert!(
         !configured.exists(),
         "static config output should be cleaned"
@@ -150,13 +125,7 @@ fn configured_and_environment_cargo_target_dirs_clean_only_the_selected_output()
     let env_output = project.join("env-out");
     fs::create_dir_all(&env_output).unwrap();
     fs::write(env_output.join(".rustc_info.json"), "{}").unwrap();
-    let absolute_run = Command::new(env!("CARGO_BIN_EXE_purgo"))
-        .current_dir(&outside)
-        .env("CARGO_TARGET_DIR", &env_output)
-        .args(["clean", root.to_str().unwrap()])
-        .output()
-        .unwrap();
-    assert!(absolute_run.status.success(), "{absolute_run:?}");
+    clean_with_target_dir(&outside, Some(&env_output));
     assert!(
         !env_output.exists(),
         "absolute env path works when cwd is outside project"
@@ -166,27 +135,12 @@ fn configured_and_environment_cargo_target_dirs_clean_only_the_selected_output()
     let relative_output = project.join("relative-out");
     fs::create_dir_all(&relative_output).unwrap();
     fs::write(relative_output.join(".rustc_info.json"), "{}").unwrap();
-    let out_of_scope_relative = Command::new(env!("CARGO_BIN_EXE_purgo"))
-        .current_dir(&outside)
-        .env("CARGO_TARGET_DIR", "relative-out")
-        .args(["clean", root.to_str().unwrap()])
-        .output()
-        .unwrap();
-    assert!(
-        out_of_scope_relative.status.success(),
-        "{out_of_scope_relative:?}"
-    );
+    clean_with_target_dir(&outside, Some(Path::new("relative-out")));
     assert!(
         relative_output.exists(),
         "relative environment path outside owning project is rejected"
     );
-    let relative_run = Command::new(env!("CARGO_BIN_EXE_purgo"))
-        .current_dir(&project)
-        .env("CARGO_TARGET_DIR", "relative-out")
-        .args(["clean", root.to_str().unwrap()])
-        .output()
-        .unwrap();
-    assert!(relative_run.status.success(), "{relative_run:?}");
+    clean_with_target_dir(&project, Some(Path::new("relative-out")));
     assert!(
         !relative_output.exists(),
         "relative env path resolves from child cwd"
@@ -206,20 +160,18 @@ fn composer_vendor_environment_is_resolved_for_each_nearest_project() {
     fs::create_dir_all(&outside).unwrap();
     for package in ["one", "nested/two"] {
         let project = root.join(package);
-        fs::create_dir_all(project.join("deps/composer")).unwrap();
-        fs::write(project.join("composer.json"), "{}").unwrap();
-        fs::write(project.join("composer.lock"), "{}").unwrap();
-        fs::write(project.join("deps/composer/installed.json"), "{}").unwrap();
-        fs::create_dir_all(project.join("vendor/composer")).unwrap();
-        fs::write(project.join("vendor/composer/installed.json"), "{}").unwrap();
+        for file in [
+            "composer.json",
+            "composer.lock",
+            "deps/composer/installed.json",
+            "vendor/composer/installed.json",
+        ] {
+            write(&project.join(file), "{}");
+        }
     }
-    let output = Command::new(env!("CARGO_BIN_EXE_purgo"))
+    ok(purgo("clean", &root, &[])
         .current_dir(outside)
-        .env("COMPOSER_VENDOR_DIR", "deps")
-        .args(["clean", root.to_str().unwrap()])
-        .output()
-        .unwrap();
-    assert!(output.status.success(), "{output:?}");
+        .env("COMPOSER_VENDOR_DIR", "deps"));
     for package in ["one", "nested/two"] {
         let project = root.join(package);
         assert!(
@@ -246,14 +198,7 @@ fn current_output_is_protected_but_sibling_output_can_be_cleaned() {
         ("scan", current.join("target")),
         ("clean", current.join("target/release")),
     ] {
-        let output = Command::new(env!("CARGO_BIN_EXE_purgo"))
-            .current_dir(cwd)
-            .arg(command)
-            .arg(root)
-            .output()
-            .unwrap();
-        assert!(output.status.success(), "{output:?}");
-        let report = String::from_utf8(output.stdout).unwrap();
+        let report = ok(purgo(command, root, &[]).current_dir(cwd));
         if command == "scan" {
             assert!(
                 report.contains("PROTECTED") && report.contains("1 candidates"),
@@ -275,10 +220,7 @@ fn nested_project_scan_clean_is_permanent_and_repeatable() {
     project(&app);
     fs::create_dir(app.join("release")).unwrap();
     fs::write(app.join("release/custom"), "irreplaceable").unwrap();
-    let report = run(
-        &["scan".as_ref(), &root, "--large-mib".as_ref(), "0".as_ref()],
-        true,
-    );
+    let report = run_ok("scan", &root, &["--large-mib", "0"]);
     let custom_report_path = Path::new("nested")
         .join("app")
         .join("release")
@@ -288,10 +230,10 @@ fn nested_project_scan_clean_is_permanent_and_repeatable() {
         "{report}"
     );
     assert!(app.join("target/release/app").exists());
-    run(&["clean".as_ref(), &root], true);
+    clean(&root);
     assert!(!app.join("target").exists());
     assert!(app.join("release/custom").exists());
-    run(&["clean".as_ref(), &root], true);
+    clean(&root);
     assert!(!app.join("target").exists());
 }
 
@@ -300,26 +242,15 @@ fn git_requires_ignored_and_untracked_with_no_nested_checkout() {
     let tmp = tempdir().unwrap();
     let root = tmp.path();
     project(root);
-    let git = |args: &[&str]| {
-        assert!(
-            Command::new("git")
-                .current_dir(root)
-                .args(args)
-                .output()
-                .unwrap()
-                .status
-                .success()
-        )
-    };
-    git(&["init"]);
-    let scan = || run(&["scan".as_ref(), root], true);
+    git(root, &["init"]);
+    let scan = || run_ok("scan", root, &[]);
     assert!(scan().contains("[not ignored by Git]"));
     fs::write(root.join(".gitignore"), "/target/\n").unwrap();
     assert!(scan().contains("1 candidates"));
     fs::create_dir(root.join("target/release/.git")).unwrap();
     assert!(scan().contains("[contains version control metadata]"));
     fs::remove_dir(root.join("target/release/.git")).unwrap();
-    git(&["add", "-f", "target/release/app"]);
+    git(root, &["add", "-f", "target/release/app"]);
     assert!(scan().contains("[contains tracked files]"));
 }
 
@@ -329,18 +260,17 @@ fn keep_marker_protects_the_whole_candidate_but_not_siblings() {
     let root = temp.path();
     for package in ["patched", "unmodified"] {
         let project = root.join(package);
-        fs::create_dir_all(project.join("node_modules/lib")).unwrap();
         for file in [
             "package.json",
             "package-lock.json",
             "node_modules/.package-lock.json",
             "node_modules/lib/edited.js",
         ] {
-            fs::write(project.join(file), "content").unwrap();
+            write(&project.join(file), "content");
         }
     }
     fs::write(root.join("patched/node_modules/lib/.purgokeep"), "").unwrap();
-    let report = run(&["clean".as_ref(), root, "--verbose".as_ref()], true);
+    let report = run_ok("clean", root, &["--verbose"]);
     assert!(
         report.contains("[keep marker]") && report.contains("Deleted 1 output"),
         "{report}"
@@ -356,7 +286,7 @@ fn project_keep_marker_applies_even_when_started_inside_its_subtree() {
     project(&root.join("subproject"));
     fs::write(root.join(".purgokeep"), "").unwrap();
     for start in [root.to_owned(), root.join("subproject")] {
-        let report = run(&["clean".as_ref(), &start, "--verbose".as_ref()], true);
+        let report = run_ok("clean", &start, &["--verbose"]);
         assert!(
             report.contains("\".\"  [keep marker]") && report.contains("Deleted 0 outputs"),
             "{report}"
@@ -374,18 +304,12 @@ fn large_file_threshold_is_inclusive_and_review_only() {
     fs::write(&exact, vec![b'x'; 1024 * 1024]).unwrap();
     fs::write(&below, vec![b'x'; 1024 * 1024 - 1]).unwrap();
 
-    let report = run(
-        &["scan".as_ref(), root, "--large-mib".as_ref(), "1".as_ref()],
-        true,
-    );
+    let report = run_ok("scan", root, &["--large-mib", "1"]);
     assert!(report.contains("REVIEW") && report.contains("exact.bin"));
     assert!(!report.contains("below.bin"));
     assert!(report.contains("0 candidates"));
     assert!(exact.exists() && below.exists());
-    run(
-        &["clean".as_ref(), root, "--large-mib".as_ref(), "1".as_ref()],
-        true,
-    );
+    run_ok("clean", root, &["--large-mib", "1"]);
     assert!(exact.exists() && below.exists());
 }
 
@@ -417,16 +341,14 @@ fn small_cache_markers_and_project_reports_are_review_only() {
         "web/tsconfig.json",
         "php/composer.json",
     ]) {
-        let file = root.join(path);
-        fs::create_dir_all(file.parent().unwrap()).unwrap();
-        fs::write(file, "preserve").unwrap();
+        write(&root.join(path), "preserve");
     }
     fs::write(
         root.join("other/CACHEDIR.TAG"),
         "Signature: 8a477f597d28d172789f06886806bc55\n",
     )
     .unwrap();
-    let report = run(&["clean".as_ref(), root, "--verbose".as_ref()], true);
+    let report = run_ok("clean", root, &["--verbose"]);
     for path in reports {
         assert!(
             report.contains(&format!(
@@ -458,17 +380,11 @@ fn pester_report_is_review_only_even_below_threshold() {
     fs::write(&report_path, "<tests/>").unwrap();
     fs::write(root.join("Example.Tests.ps1"), "Describe 'example' {}").unwrap();
 
-    let report = run(
-        &["scan".as_ref(), root, "--large-mib".as_ref(), "50".as_ref()],
-        true,
-    );
+    let report = run_ok("scan", root, &["--large-mib", "50"]);
     assert!(report.contains("REVIEW") && report.contains("TestResults.xml"));
     assert!(report.contains("0 candidates"));
 
-    run(
-        &["clean".as_ref(), root, "--large-mib".as_ref(), "0".as_ref()],
-        true,
-    );
+    run_ok("clean", root, &["--large-mib", "0"]);
     assert!(report_path.exists());
     assert!(root.join("Example.Tests.ps1").exists());
 }
@@ -489,10 +405,10 @@ fn symlinked_output_is_not_traversed_or_cleaned() {
     fs::write(outside.join("release/app"), "keep").unwrap();
     symlink(&outside, root.join("target/linked")).unwrap();
 
-    let scan = run(&["scan".as_ref(), &root], true);
+    let scan = run_ok("scan", &root, &[]);
     assert!(scan.contains("1 candidates"));
 
-    run(&["clean".as_ref(), &root], true);
+    clean(&root);
     assert!(!root.join("target").exists());
     assert!(outside.join("release/app").exists());
 }
@@ -503,16 +419,9 @@ fn colocated_jujutsu_workspace_protects_ignored_outputs_and_metadata() {
     let root = temp.path();
     project(root);
     project(&root.join(".jj"));
-    assert!(
-        Command::new("git")
-            .current_dir(root)
-            .args(["init", "-q"])
-            .status()
-            .unwrap()
-            .success()
-    );
+    git(root, &["init", "-q"]);
     fs::write(root.join(".gitignore"), "/target/\n").unwrap();
-    let report = run(&["clean".as_ref(), root, "--verbose".as_ref()], true);
+    let report = run_ok("clean", root, &["--verbose"]);
     assert!(report.contains("PROTECTED") && report.contains("Deleted 0 outputs"));
     assert!(root.join("target/release/app").exists());
     assert!(root.join(".jj/target/release/app").exists());
@@ -531,7 +440,7 @@ fn clean_removes_recognized_venv_but_preserves_similarly_named_directory() {
         fs::write(dir.join("bin/python"), "python").unwrap();
     }
 
-    run(&["clean".as_ref(), root], true);
+    clean(root);
 
     assert!(!venv.exists());
     assert!(similarly_named.join("bin/python").exists());
@@ -545,7 +454,7 @@ fn clean_preserves_nested_project_inside_cargo_target() {
     let nested = root.join("target/generated-crate");
     project(&nested);
 
-    run(&["clean".as_ref(), &root], true);
+    clean(&root);
 
     assert!(nested.join("Cargo.toml").exists());
     assert!(nested.join("target/release/app").exists());

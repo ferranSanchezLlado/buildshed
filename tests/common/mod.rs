@@ -1,6 +1,95 @@
-use std::{fs, path::Path, process::Command};
+//! Helpers shared by the integration test binaries; each binary uses a subset.
+#![allow(dead_code)]
 
-pub fn git(cwd: &Path, args: &[&str]) {
+use serde_json::Value;
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    process::{Command, Output},
+};
+
+/// The purgo binary under test, with no arguments.
+pub fn bin() -> Command {
+    Command::new(env!("CARGO_BIN_EXE_purgo"))
+}
+
+/// `purgo <action> <path> <flags...>`, ready for extra `env`/`current_dir` setup.
+pub fn purgo(action: &str, path: &Path, flags: &[&str]) -> Command {
+    let mut command = bin();
+    command.arg(action).arg(path).args(flags);
+    command
+}
+
+/// Runs `purgo <action> <path> <flags...>` without checking the exit status.
+pub fn run(action: &str, path: &Path, flags: &[&str]) -> Output {
+    purgo(action, path, flags).output().unwrap()
+}
+
+/// Runs `command`, asserts that it succeeded and returns its stdout.
+pub fn ok(command: &mut Command) -> String {
+    let output = command.output().unwrap();
+    assert!(
+        output.status.success(),
+        "{command:?} failed\nstderr: {}\nstdout: {}",
+        String::from_utf8_lossy(&output.stderr),
+        String::from_utf8_lossy(&output.stdout)
+    );
+    String::from_utf8(output.stdout).unwrap()
+}
+
+/// Runs `purgo <action> <path> <flags...>`, asserts success and returns stdout.
+pub fn run_ok(action: &str, path: &Path, flags: &[&str]) -> String {
+    ok(&mut purgo(action, path, flags))
+}
+
+/// Runs a successful `purgo clean <path>` and returns its report.
+pub fn clean(path: &Path) -> String {
+    run_ok("clean", path, &[])
+}
+
+/// Parses `scan --json` output, one JSON value per line.
+pub fn jsonl(stdout: &str) -> Vec<Value> {
+    stdout
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap_or_else(|e| panic!("{line}: {e}")))
+        .collect()
+}
+
+/// Rows of a successful `purgo scan <path> --json <flags...>`.
+pub fn scan_json(path: &Path, flags: &[&str]) -> Vec<Value> {
+    let mut args = vec!["--json"];
+    args.extend(flags);
+    jsonl(&run_ok("scan", path, &args))
+}
+
+/// Reported paths of every candidate row in `scan --json`.
+pub fn candidates(path: &Path) -> Vec<PathBuf> {
+    scan_json(path, &[])
+        .iter()
+        .filter(|row| row["type"] == "candidate")
+        .map(|row| PathBuf::from(row["path"]["text"].as_str().unwrap()))
+        .collect()
+}
+
+/// Writes `contents` to `path`, creating parent directories first.
+pub fn write(path: &Path, contents: impl AsRef<[u8]>) {
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(path, contents).unwrap();
+}
+
+/// A Cargo project at `root` with a recognizable `target/` holding `release/app`.
+pub fn cargo_project(root: &Path) {
+    for name in [
+        "Cargo.toml",
+        "target/.rustc_info.json",
+        "target/release/app",
+    ] {
+        write(&root.join(name), name);
+    }
+}
+
+/// Runs `git <args>` in `cwd`, asserts success and returns stdout.
+pub fn git(cwd: &Path, args: &[&str]) -> String {
     let output = Command::new("git")
         .current_dir(cwd)
         .args(args)
@@ -11,8 +100,10 @@ pub fn git(cwd: &Path, args: &[&str]) {
         "git {args:?}: {}",
         String::from_utf8_lossy(&output.stderr)
     );
+    String::from_utf8(output.stdout).unwrap()
 }
 
+/// A repository on `main` with one commit containing `tracked` ("base").
 pub fn repo(path: &Path) {
     fs::create_dir_all(path).unwrap();
     git(path, &["init", "-b", "main"]);
@@ -23,6 +114,7 @@ pub fn repo(path: &Path) {
     git(path, &["commit", "-m", "initial"]);
 }
 
+/// Adds a linked worktree at `path` on a new `branch` of `owner`.
 pub fn linked(owner: &Path, path: &Path, branch: &str) {
     git(
         owner,

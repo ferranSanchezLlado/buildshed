@@ -1,9 +1,10 @@
+use crate::common::{clean, run_ok};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use sha2::{Digest, Sha512};
-use std::{fs, process::Command};
+use std::{fs, path::Path, process::Command};
 use tempfile::tempdir;
 
-fn npm(root: &std::path::Path, args: &[&str]) {
+fn npm(root: &Path, args: &[&str]) {
     let status = Command::new("npm")
         .args(args)
         .current_dir(root)
@@ -39,16 +40,19 @@ fn npm_generated_cache_scans_and_cleans_only_verified_project_local_blob_offline
         .unwrap();
     assert!(packed.status.success(), "npm pack failed");
     let tarball = tmp.path().join("fixture-package-1.0.0.tgz");
-    npm(
-        &project,
-        &[
-            "cache",
-            "add",
-            tarball.to_str().unwrap(),
-            "--cache",
-            project.join("cache").to_str().unwrap(),
-        ],
-    );
+    let cache_add = || {
+        npm(
+            &project,
+            &[
+                "cache",
+                "add",
+                tarball.to_str().unwrap(),
+                "--cache",
+                project.join("cache").to_str().unwrap(),
+            ],
+        )
+    };
+    cache_add();
 
     // Let npm create lockfile structure offline, then supply the registry URL
     // and SRI metadata for the exact bytes just cached.
@@ -91,45 +95,15 @@ fn npm_generated_cache_scans_and_cleans_only_verified_project_local_blob_offline
         &digest[4..]
     ));
     assert!(blob.is_file(), "npm did not write expected cacache blob");
-    let bin = env!("CARGO_BIN_EXE_purgo");
-    let scan = Command::new(bin)
-        .args(["scan", project.to_str().unwrap()])
-        .output()
-        .unwrap();
-    assert!(scan.status.success());
-    assert!(
-        String::from_utf8_lossy(&scan.stdout).contains("npm install"),
-        "{}",
-        String::from_utf8_lossy(&scan.stdout)
-    );
+    let scan = run_ok("scan", &project, &[]);
+    assert!(scan.contains("npm install"), "{scan}");
 
-    let clean = Command::new(bin)
-        .args(["clean", project.to_str().unwrap()])
-        .output()
-        .unwrap();
-    assert!(
-        clean.status.success(),
-        "{}",
-        String::from_utf8_lossy(&clean.stderr)
-    );
+    clean(&project);
     assert!(!blob.exists(), "verified cache blob should be removed");
 
     // With no lockfile authority, the same cache is not eligible.
-    npm(
-        &project,
-        &[
-            "cache",
-            "add",
-            tarball.to_str().unwrap(),
-            "--cache",
-            project.join("cache").to_str().unwrap(),
-        ],
-    );
+    cache_add();
     fs::remove_file(lock_path).unwrap();
-    let scan = Command::new(bin)
-        .args(["scan", project.to_str().unwrap()])
-        .output()
-        .unwrap();
-    assert!(!String::from_utf8_lossy(&scan.stdout).contains("npm install"));
+    assert!(!run_ok("scan", &project, &[]).contains("npm install"));
     assert!(blob.exists());
 }
