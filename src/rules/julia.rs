@@ -86,13 +86,8 @@ fn project_layout(output: &Path) -> Option<(&Path, &str, &str)> {
     if !valid_version_dir(version) {
         return None;
     }
-    let compiled = output.parent()?.parent()?;
-    let depot = compiled.parent()?;
-    let project = depot.parent()?;
-    if compiled.file_name()? != "compiled" || depot.file_name()? != ".julia" {
-        return None;
-    }
-    for path in [output, output.parent()?, compiled, depot, project] {
+    let project = super::layout(output, &[".julia", "compiled", "*", "*"])?;
+    for path in super::ancestors_in_scope(output, project) {
         let metadata = path.symlink_metadata().ok()?;
         if metadata.file_type().is_symlink() || !metadata.is_dir() {
             return None;

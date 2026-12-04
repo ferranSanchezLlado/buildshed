@@ -1,5 +1,5 @@
 //! Recognizes generated Ruby ecosystem outputs.
-use super::{Context, Match, directory, file, lower_hex};
+use super::{Context, Match, directory, file, layout, lower_hex};
 use std::{fs, path::Path};
 
 /// Matches known Jekyll, Bootsnap, and installed Bundler outputs.
@@ -15,11 +15,9 @@ pub(super) fn recognize(ctx: &Context<'_>) -> crate::Result<Option<super::Match>
             return Ok(Some(Match::build("bundle exec jekyll build")));
         }
         "compile-cache-iseq"
-            if parent.ends_with("tmp/cache/bootsnap")
-                && parent.ancestors().nth(3).is_some_and(|project| {
-                    file(project, "Gemfile.lock") && file(project, "config/boot.rb")
-                })
-                && file(parent, "load-path-cache")
+            if layout(parent, &["tmp", "cache", "bootsnap"]).is_some_and(|project| {
+                file(project, "Gemfile.lock") && file(project, "config/boot.rb")
+            }) && file(parent, "load-path-cache")
                 && bootsnap_shard(output) =>
         {
             return Ok(Some(Match::build(
@@ -31,12 +29,8 @@ pub(super) fn recognize(ctx: &Context<'_>) -> crate::Result<Option<super::Match>
 
     let hint = match ctx.name {
         "bundle"
-            if ctx.parent.file_name().and_then(|name| name.to_str()) == Some("vendor")
-                && ctx
-                    .parent
-                    .parent()
-                    .is_some_and(|parent| file(parent, "Gemfile.lock"))
-                && directory(ctx.output, "ruby") =>
+            if layout(parent, &["vendor"]).is_some_and(|project| file(project, "Gemfile.lock"))
+                && directory(output, "ruby") =>
         {
             Some("bundle install with the project's bundle path")
         }
@@ -87,7 +81,7 @@ mod tests {
             Some(Match::build("bundle exec jekyll build"))
         );
         assert_eq!(
-            super::super::recognize(parent, &parent.join("_site")).unwrap(),
+            super::super::recognize(&parent.join("_site"), parent).unwrap(),
             None
         );
     }
@@ -103,14 +97,14 @@ mod tests {
         fs::create_dir(root.join("config")).unwrap();
         fs::write(root.join("Gemfile.lock"), "").unwrap();
         fs::write(root.join("config/boot.rb"), "").unwrap();
-        assert_eq!(super::super::recognize(&parent, &output).unwrap(), None);
+        assert_eq!(super::super::recognize(&output, &parent).unwrap(), None);
         fs::write(parent.join("load-path-cache"), "").unwrap();
         fs::write(output.join("af/arbitrary.txt"), "").unwrap();
         fs::create_dir(output.join("af/0123456789abcd")).unwrap();
-        assert_eq!(super::super::recognize(&parent, &output).unwrap(), None);
+        assert_eq!(super::super::recognize(&output, &parent).unwrap(), None);
         fs::write(output.join("af/0123456789abce"), "").unwrap();
         assert_eq!(
-            super::super::recognize(&parent, &output).unwrap(),
+            super::super::recognize(&output, &parent).unwrap(),
             Some(Match::build(
                 "restart the application to rebuild the Bootsnap cache"
             ))
@@ -119,15 +113,15 @@ mod tests {
         fs::rename(&output, &old_output).unwrap();
         fs::write(application_cache.join("load-path-cache"), "").unwrap();
         assert_eq!(
-            super::super::recognize(&application_cache, &old_output).unwrap(),
+            super::super::recognize(&old_output, &application_cache).unwrap(),
             None
         );
         assert_eq!(
-            super::super::recognize(&application_cache, &parent).unwrap(),
+            super::super::recognize(&parent, &application_cache).unwrap(),
             None
         );
         assert_eq!(
-            super::super::recognize(&root.join("tmp"), &application_cache).unwrap(),
+            super::super::recognize(&application_cache, &root.join("tmp")).unwrap(),
             None
         );
     }

@@ -1,5 +1,5 @@
 //! Recognizes build output from Maven and Gradle projects.
-use super::{Context, directory, file, owner};
+use super::{Context, any, directory, file, layout, owner};
 use std::path::{Component, Path, PathBuf};
 
 /// Matches a Gradle build directory with generated compiler markers.
@@ -16,6 +16,17 @@ pub(super) fn gradle(ctx: &Context<'_>) -> crate::Result<Option<super::Match>> {
                     "tmp/compileKotlin/previous-compilation-data.bin",
                 ))))
     .then(|| super::Match::build("use the project's Gradle build task")))
+}
+
+/// Matches Gradle's `.gradle/buildOutputCleanup` cache in a settings-file project.
+pub(super) fn gradle_cleanup(ctx: &Context<'_>) -> crate::Result<Option<super::Match>> {
+    Ok((ctx.name == "buildOutputCleanup"
+        && file(ctx.output, "cache.properties")
+        && layout(ctx.parent, &[".gradle"]).is_some_and(|project| {
+            project.starts_with(ctx.scope)
+                && any(project, &["settings.gradle", "settings.gradle.kts"])
+        }))
+    .then(|| super::Match::build("rerun the Gradle build")))
 }
 
 /// Find the nearest Maven project in scope and recognize its configured output.

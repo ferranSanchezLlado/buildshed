@@ -145,7 +145,7 @@ fn owning_project<'a>(candidate: &'a Path, scope: &Path) -> Option<(&'a Path, La
         None
     };
 
-    for project in parent.ancestors().take_while(|dir| dir.starts_with(scope)) {
+    for project in crate::rules::ancestors_in_scope(parent, scope) {
         // A present config shadows all more distant ones even if it cannot claim this output.
         match config_claim(&project.join("tsconfig.json"), candidate)? {
             Claim::Absent => continue,

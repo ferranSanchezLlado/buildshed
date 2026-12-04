@@ -7,6 +7,7 @@
 use std::{ffi::OsStr, path::Path};
 
 mod bazel_zig;
+mod beam;
 mod bundler;
 mod cargo;
 mod catalog;
@@ -32,6 +33,7 @@ mod tests;
 
 /// Candidate paths and the active scan root passed to an output recognizer.
 struct Context<'a> {
+    /// `output.parent()`, kept for brevity.
     parent: &'a Path,
     output: &'a Path,
     name: &'a str,
@@ -41,7 +43,7 @@ struct Context<'a> {
 /// Yields `start` and its ancestors while they remain within `scope`, inclusive.
 pub(crate) fn ancestors_in_scope<'a>(
     start: &'a Path,
-    scope: &'a Path,
+    scope: &Path,
 ) -> impl Iterator<Item = &'a Path> {
     start
         .ancestors()
@@ -140,7 +142,9 @@ const RULES: &[Rule] = &[
     Rule::Check(pre_commit::recognize),
     Rule::Check(bazel_zig::recognize),
     Rule::Check(ide::recognize),
-    Rule::Check(catalog::recognize),
+    Rule::Check(beam::mix),
+    Rule::Check(beam::rebar),
+    Rule::Check(jvm::gradle_cleanup),
     Rule::build(
         "build",
         &["meson.build"],
@@ -202,12 +206,8 @@ const RULES: &[Rule] = &[
 
 /// Returns the first tool-specific match for an output path, if any.
 /// Recognize using only project/config ancestry at or below the active scan root.
-pub(crate) fn recognize_in_scope(
-    parent: &Path,
-    output: &Path,
-    scope: &Path,
-) -> crate::Result<Option<Match>> {
-    let Some(name) = output.file_name() else {
+pub(crate) fn recognize(output: &Path, scope: &Path) -> crate::Result<Option<Match>> {
+    let (Some(parent), Some(name)) = (output.parent(), output.file_name()) else {
         return Ok(None);
     };
     let name = name.to_string_lossy();
@@ -229,11 +229,6 @@ pub(crate) fn recognize_in_scope(
         }
     }
     Ok(None)
-}
-
-#[cfg(test)]
-pub(crate) fn recognize(parent: &Path, output: &Path) -> crate::Result<Option<Match>> {
-    recognize_in_scope(parent, output, parent)
 }
 
 /// Exact filenames that mark a project; a nested one protects build output.
@@ -320,10 +315,19 @@ fn lower_hex(name: &[u8], len: usize) -> bool {
 
 /// Returns the nearest of `start` and its ancestors within `scope` holding any of `manifests`.
 fn owner<'a>(start: &'a Path, scope: &Path, manifests: &[&str]) -> Option<&'a Path> {
-    start
-        .ancestors()
-        .take_while(|path| path.starts_with(scope))
-        .find(|path| any(path, manifests))
+    ancestors_in_scope(start, scope).find(|path| any(path, manifests))
+}
+
+/// Returns the directory holding `path`'s trailing components when their
+/// names equal `names`, outermost first; `"*"` matches any name.
+fn layout<'a>(mut path: &'a Path, names: &[&str]) -> Option<&'a Path> {
+    for name in names.iter().rev() {
+        if *name != "*" && path.file_name()? != *name {
+            return None;
+        }
+        path = path.parent()?;
+    }
+    Some(path)
 }
 
 // The scanner already reached `dir` without following links. Inspect only

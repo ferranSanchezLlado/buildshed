@@ -127,9 +127,9 @@ mod tests {
         fs::create_dir_all(profile.join(".fingerprint")).unwrap();
         fs::create_dir_all(profile.join("deps")).unwrap();
         fs::write(profile.join(".cargo-lock"), "").unwrap();
-        assert!(recognize(root.path(), &target).unwrap().is_none());
+        assert!(recognize(&target, root.path()).unwrap().is_none());
         fs::write(root.path().join("Cargo.toml"), "").unwrap();
-        assert!(recognize(root.path(), &target).unwrap().is_some());
+        assert!(recognize(&target, root.path()).unwrap().is_some());
     }
 
     #[test]
@@ -141,7 +141,7 @@ mod tests {
         fs::create_dir_all(debug.join(".fingerprint")).unwrap();
         fs::create_dir_all(debug.join("deps")).unwrap();
         fs::write(debug.join(".cargo-lock"), "").unwrap();
-        let context = || recognize(root.path(), &target);
+        let context = || recognize(&target, root.path());
         assert!(context().unwrap().is_some());
 
         fs::remove_file(debug.join(".cargo-lock")).unwrap();
@@ -177,7 +177,7 @@ mod tests {
         let output = project.join("artifacts");
         fs::create_dir(&output).unwrap();
         fs::write(output.join(".rustc_info.json"), "{}").unwrap();
-        assert!(recognize(project, &output).unwrap().is_none());
+        assert!(recognize(&output, project).unwrap().is_none());
 
         let project2 = tempdir().unwrap();
         let outside2 = tempdir().unwrap();
@@ -191,10 +191,10 @@ mod tests {
         let output2 = project2.path().join("artifacts");
         fs::create_dir(&output2).unwrap();
         fs::write(output2.join(".rustc_info.json"), "{}").unwrap();
-        assert!(recognize(project2.path(), &output2).unwrap().is_none());
+        assert!(recognize(&output2, project2.path()).unwrap().is_none());
         let default = project2.path().join("target");
         fs::create_dir(&default).unwrap();
         fs::write(default.join(".rustc_info.json"), "{}").unwrap();
-        assert!(recognize(project2.path(), &default).unwrap().is_none());
+        assert!(recognize(&default, project2.path()).unwrap().is_none());
     }
 }

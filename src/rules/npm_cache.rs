@@ -27,11 +27,8 @@ fn shard(ctx: &super::Context<'_>) -> Option<Match> {
     if !hex(first.as_bytes(), 2) || !hex(second.as_bytes(), 2) {
         return None;
     }
-    let content = parent.parent()?;
-    if content.file_name()? != "sha512" || content.parent()?.file_name()? != "content-v2" {
-        return None;
-    }
-    let project = project_for_cache(content.parent()?.parent()?, scope)?;
+    let cacache = super::layout(output, &["content-v2", "sha512", "*", "*"])?;
+    let project = project_for_cache(cacache, scope)?;
     let expected = lock_hashes(&project)?;
     let dir_meta = output.symlink_metadata().ok()?;
     if !dir_meta.is_dir() {
@@ -175,7 +172,7 @@ fn verify_blob(path: &Path, expected: &[u8; 64]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::rules::recognize_in_scope;
+    use crate::rules::recognize;
     use std::{fs, path::Path};
     use tempfile::tempdir;
 
@@ -213,8 +210,7 @@ mod tests {
             "https://registry.npmjs.org/p/-/p-1.0.0.tgz",
         );
         let shard = blob.parent().unwrap();
-        let first = shard.parent().unwrap();
-        let recognize_shard = || recognize_in_scope(first, shard, root).unwrap();
+        let recognize_shard = || recognize(shard, root).unwrap();
         assert!(recognize_shard().is_some());
 
         fs::write(&blob, b"tampered").unwrap();
@@ -247,8 +243,7 @@ mod tests {
         fs::rename(project.join("cache"), nested.join("cache")).unwrap();
         let moved = nested.join(blob.strip_prefix(project).unwrap());
         let shard = moved.parent().unwrap();
-        let recognize_shard =
-            |scope| recognize_in_scope(shard.parent().unwrap(), shard, scope).unwrap();
+        let recognize_shard = |scope| recognize(shard, scope).unwrap();
         assert!(recognize_shard(project).is_some());
         assert!(recognize_shard(&nested).is_none());
     }

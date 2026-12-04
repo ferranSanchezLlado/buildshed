@@ -17,32 +17,14 @@ pub(super) fn recognize(ctx: &Context<'_>) -> crate::Result<Option<Match>> {
     if !valid_platform(ctx.name) {
         return Ok(None);
     }
-    let version_dir = ctx.parent;
-    let Some(provider_dir) = version_dir.parent() else {
-        return Ok(None);
-    };
-    let Some(namespace_dir) = provider_dir.parent() else {
-        return Ok(None);
-    };
-    let Some(host_dir) = namespace_dir.parent() else {
-        return Ok(None);
-    };
-    let Some(providers) = host_dir
-        .parent()
-        .filter(|p| p.ends_with(".terraform/providers"))
+    let Some(root) = super::layout(ctx.parent, &[".terraform", "providers", "*", "*", "*", "*"])
+        .filter(|root| root.starts_with(ctx.scope))
     else {
         return Ok(None);
     };
-    let Some(root) = providers
-        .parent()
-        .and_then(Path::parent)
-        .filter(|p| p.starts_with(ctx.scope))
-    else {
-        return Ok(None);
-    };
-    let [Some(host), Some(namespace), Some(provider), Some(version)] =
-        [host_dir, namespace_dir, provider_dir, version_dir]
-            .map(|p| p.file_name().and_then(|n| n.to_str()))
+    let mut names = ctx.parent.ancestors().map(|dir| dir.file_name()?.to_str());
+    let [Some(version), Some(provider), Some(namespace), Some(host)] =
+        std::array::from_fn(|_| names.next().flatten())
     else {
         return Ok(None);
     };

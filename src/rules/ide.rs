@@ -1,5 +1,5 @@
 //! Narrow project-local signatures for Xcode and native MSBuild intermediates.
-use super::{Context, Match, file, owner};
+use super::{Context, Match, file, layout, owner};
 use std::path::Path;
 
 /// Recognize only generated intermediate data tied to project evidence inside the scan scope.
@@ -19,10 +19,7 @@ pub(super) fn recognize(ctx: &Context<'_>) -> crate::Result<Option<Match>> {
 fn xcode(ctx: &Context<'_>) -> bool {
     // XCBuildData contains the build database and per-target .xcbuilddata
     // manifests. Do not rely on info.plist, which is not a stable marker.
-    if !ctx.parent.ends_with("Build/Intermediates.noindex") {
-        return false;
-    }
-    let Some(derived) = ctx.parent.parent().and_then(Path::parent) else {
+    let Some(derived) = layout(ctx.parent, &["Build", "Intermediates.noindex"]) else {
         return false;
     };
     !derived

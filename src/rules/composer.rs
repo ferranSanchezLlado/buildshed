@@ -112,16 +112,16 @@ mod tests {
         )
         .unwrap();
         fs::write(parent.join("composer.lock"), "{}").unwrap();
-        assert_eq!(recognize(&parent, &output).unwrap(), None);
+        assert_eq!(recognize(&output, &parent).unwrap(), None);
         fs::write(output.join("composer/installed.json"), "{}").unwrap();
         assert_eq!(
-            recognize(&parent, &output).unwrap(),
+            recognize(&output, &parent).unwrap(),
             Some(Match::cache("composer install"))
         );
 
         let cargo_marker = output.join(".rustc_info.json");
         fs::write(&cargo_marker, "{}").unwrap();
-        assert_eq!(recognize(&parent, &output).unwrap(), None);
+        assert_eq!(recognize(&output, &parent).unwrap(), None);
         fs::remove_file(cargo_marker).unwrap();
 
         fs::write(
@@ -129,6 +129,6 @@ mod tests {
             r#"{"config":{"vendor-dir":"../outside"}}"#,
         )
         .unwrap();
-        assert_eq!(recognize(&parent, &output).unwrap(), None);
+        assert_eq!(recognize(&output, &parent).unwrap(), None);
     }
 }
