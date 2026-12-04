@@ -122,18 +122,15 @@ fn valid_relocatable_header(bytes: &[u8]) -> bool {
         return kind == 1; // ET_REL, not executable, shared object, or core.
     }
     if bytes.len() >= 16 {
-        let magic = &bytes[..4];
-        let endian = match magic {
-            b"\xfe\xed\xfa\xce" | b"\xfe\xed\xfa\xcf" => false,
-            b"\xce\xfa\xed\xfe" | b"\xcf\xfa\xed\xfe" => true,
-            _ => false,
-        };
-        if endian {
-            let kind = u32::from_le_bytes(bytes[12..16].try_into().unwrap());
-            return kind == 1; // MH_OBJECT
-        } else if matches!(magic, b"\xfe\xed\xfa\xce" | b"\xfe\xed\xfa\xcf") {
-            let kind = u32::from_be_bytes(bytes[12..16].try_into().unwrap());
-            return kind == 1;
+        // MH_OBJECT is 1, encoded in the byte order identified by the magic.
+        match &bytes[..4] {
+            b"\xfe\xed\xfa\xce" | b"\xfe\xed\xfa\xcf" => {
+                return bytes[12..16] == 1u32.to_be_bytes();
+            }
+            b"\xce\xfa\xed\xfe" | b"\xcf\xfa\xed\xfe" => {
+                return bytes[12..16] == 1u32.to_le_bytes();
+            }
+            _ => {}
         }
     }
     valid_coff(bytes)
