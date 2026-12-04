@@ -27,7 +27,14 @@ pub(crate) fn git(root: &Path, args: &[&str], path: Option<&OsStr>) -> io::Resul
 pub(super) fn spawn(cmd: &mut Command) -> io::Result<Child> {
     static SPAWN: Mutex<()> = Mutex::new(());
     let _guard = SPAWN.lock().unwrap_or_else(PoisonError::into_inner);
-    cmd.spawn()
+    cmd.spawn().map_err(|error| match error.kind() {
+        // Purgo cannot verify Git state without Git; say so instead of a bare ENOENT.
+        io::ErrorKind::NotFound => io::Error::new(
+            io::ErrorKind::NotFound,
+            "git was not found on PATH; purgo needs it to check Git repositories",
+        ),
+        _ => error,
+    })
 }
 
 /// Run Git with stdin and stderr closed, keeping at most `limit` bytes of stdout.
