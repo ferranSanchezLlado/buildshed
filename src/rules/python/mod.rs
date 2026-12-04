@@ -1,4 +1,11 @@
-//! Python virtual environments, bytecode, and tool caches.
+//! Python virtual environments, bytecode, and tool caches; pip wheel caches
+//! are in [`cache`], tool environments in [`tools`], and pre-commit in
+//! [`pre_commit`].
+
+pub(super) mod cache;
+pub(super) mod pre_commit;
+pub(super) mod tools;
+
 use super::{Context, Match, any, digits, file};
 use std::{ffi::OsStr, fs, io::Read, path::Path};
 

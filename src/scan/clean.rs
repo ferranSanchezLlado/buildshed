@@ -25,8 +25,7 @@ use crate::{
     fs::Identity,
     protection::{self, Protection},
     rules,
-    vcs::{self, VerifiedWorktrees},
-    worktrees::Measured,
+    vcs::{self, VerifiedWorktrees, worktrees::Measured},
 };
 use std::io::{BufRead, Write};
 

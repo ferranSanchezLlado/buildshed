@@ -1,10 +1,11 @@
 //! Conservative recognition of individual generated files, such as compiler
-//! objects and build-tool databases. Directory outputs are in [`super`].
+//! objects and build-tool databases. Ninja, SCons and Java class checks live
+//! here; compiler objects are in [`super::native::object`] and TypeScript build
+//! info in [`super::javascript::typescript`]. Directory outputs are in [`super`].
 
 use std::{fs, io::Read, path::Path};
 
-pub(crate) mod object;
-mod typescript;
+use super::{javascript::typescript, native::object};
 
 /// The kind of generated file a [`recognize`] match found.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -93,7 +94,7 @@ pub(crate) fn recognize(path: &Path, scope: &Path) -> Option<Hint> {
 }
 
 /// Tests whether `path` itself, not a link to it, is a regular file.
-fn regular(path: &Path) -> bool {
+pub(super) fn regular(path: &Path) -> bool {
     fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_file())
 }
 
@@ -116,7 +117,7 @@ fn ninja_deps(path: &Path) -> bool {
 }
 
 /// Reads up to `max` leading bytes of a regular file.
-fn read_prefix(path: &Path, max: usize) -> Option<Vec<u8>> {
+pub(super) fn read_prefix(path: &Path, max: usize) -> Option<Vec<u8>> {
     let mut bytes = Vec::new();
     crate::fs::open_regular(path)
         .ok()?

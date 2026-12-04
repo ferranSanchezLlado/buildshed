@@ -34,12 +34,12 @@ Surveyed for the CLI redesign: [kondo](https://github.com/tbillington/kondo), [n
 
 ## Filesystem cost and safe experiments
 
-Five-project copy: **9 candidates / 1,439,353,734 logical bytes**. Instrumented disposable macOS arm64 build: **36,465** `EntryMetadata::read`, **2,868** `administrative_reason`, **6,375** `present` calls (overlapping function-entry counts, not syscalls or timings). See [`tree::entry_sizes`](../src/tree.rs), [`EntryMetadata`](../src/fs.rs).
+Five-project copy: **9 candidates / 1,439,353,734 logical bytes**. Instrumented disposable macOS arm64 build: **36,465** `EntryMetadata::read`, **2,868** `administrative_reason`, **6,375** `present` calls (overlapping function-entry counts, not syscalls or timings). See [`tree::entry_sizes`](../src/fs/tree.rs), [`EntryMetadata`](../src/fs/mod.rs).
 
 | OS | Candidate experiment | Invariants / measurement |
 |---|---|---|
 | Windows | [`DirEntry::metadata`](https://doc.rust-lang.org/std/fs/struct.DirEntry.html#method.metadata) during discovery; compare path-based metadata, count queries with ETW/NTFS. Rust says entry metadata needs no extra Windows syscall. | Check directory and reparse bits; outside junction protects candidate. Fresh pre-removal checks; test dangling links/mounts. |
-| Linux | Compare current fused [`statx`](../src/fs.rs) with [rustix relative statx](https://github.com/bytecodealliance/rustix/blob/main/src/fs/statx.rs); count allocations, `strace -c`, elapsed time and directory-FD cost. | Preserve no-follow, returned-mask checks, mount ID on files and directories; device number/`d_type` cannot exclude same-device bind mounts. |
+| Linux | Compare current fused [`statx`](../src/fs/mod.rs) with [rustix relative statx](https://github.com/bytecodealliance/rustix/blob/main/src/fs/statx.rs); count allocations, `strace -c`, elapsed time and directory-FD cost. | Preserve no-follow, returned-mask checks, mount ID on files and directories; device number/`d_type` cannot exclude same-device bind mounts. |
 | macOS | Measurement-only [getattrlistbulk](https://github.com/apple-oss-distributions/xnu/blob/main/bsd/man/man2/getattrlistbulk.2) vs APFS `read_dir` + metadata; test another volume. | Validate bounds/masks, use logical length, fallback without lost/duplicate entries; don't mix bulk/readdir on one descriptor. |
 
 [`walkdir` max-open](https://docs.rs/walkdir/latest/walkdir/struct.WalkDir.html#method.max_open) can limit open dirs but doesn't replace per-edge mount checks; retain [`remove_dir_all`](https://doc.rust-lang.org/std/fs/fn.remove_dir_all.html) rather than invent a recursive deleter.

@@ -1,7 +1,7 @@
 //! Completed hook environments in an explicitly selected, project-local pre-commit store.
 
-use super::{Context, Match, file, owner};
 use crate::fs::read_regular;
+use crate::rules::{Context, Match, file, owner};
 use rusqlite::{Connection, OpenFlags};
 use std::{env, path::Path};
 
@@ -29,7 +29,7 @@ const ENVIRONMENT_PREFIXES: &[&str] = &[
 
 /// Matches `STORE/repoXXXX/LANG-VERSION` when the store is the configured one,
 /// lies inside the scan scope, and registers this project's config.
-pub(super) fn recognize(ctx: &Context<'_>) -> Option<Match> {
+pub(crate) fn recognize(ctx: &Context<'_>) -> Option<Match> {
     let (language_dir, version) = ctx.name.split_once('-')?;
     if version.is_empty()
         || !ENVIRONMENT_PREFIXES.contains(&language_dir)

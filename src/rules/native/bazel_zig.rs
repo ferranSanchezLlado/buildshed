@@ -1,12 +1,12 @@
 //! Project-local Bazel build output and Zig build caches.
 
-use super::{Context, Match, any, directory, file, hex, layout, owner};
+use crate::rules::{Context, Match, any, directory, file, hex, layout, owner};
 use std::{fs, io, io::Read, path::Path};
 
 const BAZEL_MANIFESTS: &[&str] = &["MODULE.bazel", "REPO.bazel", "WORKSPACE.bazel", "WORKSPACE"];
 
 /// Matches a project's local Zig cache, never the global one.
-pub(super) fn zig(ctx: &Context<'_>) -> crate::Result<Option<Match>> {
+pub(crate) fn zig(ctx: &Context<'_>) -> crate::Result<Option<Match>> {
     let named = matches!(ctx.name, ".zig-cache" | "zig-cache");
     Ok(
         (named && ctx.parent.starts_with(ctx.scope) && zig_cache(ctx)?)
@@ -15,7 +15,7 @@ pub(super) fn zig(ctx: &Context<'_>) -> crate::Result<Option<Match>> {
 }
 
 /// Matches `bazel-out` inside an output base that names this workspace.
-pub(super) fn bazel(ctx: &Context<'_>) -> crate::Result<Option<Match>> {
+pub(crate) fn bazel(ctx: &Context<'_>) -> crate::Result<Option<Match>> {
     Ok((ctx.name == "bazel-out" && bazel_output(ctx)?)
         .then(|| Match::build("rerun the project's Bazel build")))
 }

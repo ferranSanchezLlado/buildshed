@@ -1,12 +1,12 @@
 //! Project-local Xcode build data and native MSBuild tracking logs.
-use super::{Context, Match, file, layout, owner};
+use crate::rules::{Context, Match, file, layout, owner};
 use std::path::Path;
 
 /// Matches `XCBuildData` under a project-local `Build/Intermediates.noindex`.
 ///
 /// It holds the build database and per-target `.xcbuilddata` manifests;
 /// `info.plist` is not a stable marker.
-pub(super) fn xcode(ctx: &Context<'_>) -> Option<Match> {
+pub(crate) fn xcode(ctx: &Context<'_>) -> Option<Match> {
     if !ctx.parent.starts_with(ctx.scope) || ctx.name != "XCBuildData" {
         return None;
     }
@@ -23,7 +23,7 @@ pub(super) fn xcode(ctx: &Context<'_>) -> Option<Match> {
 }
 
 /// Matches a `NAME.tlog` directory of Visual C++ logs owned by `NAME.vcxproj` in scope.
-pub(super) fn msbuild(ctx: &Context<'_>) -> Option<Match> {
+pub(crate) fn msbuild(ctx: &Context<'_>) -> Option<Match> {
     if !ctx.parent.starts_with(ctx.scope) {
         return None;
     }

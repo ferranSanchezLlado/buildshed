@@ -1,13 +1,12 @@
 //! The candidates a scan found, and exact selection of preview paths.
 
-use super::{display_path, scope::Scope};
+use super::{display_path, removal::Removal, scope::Scope};
 use crate::{
     Result,
     compression::eligible::Stamp,
     fs::{Identity, RelativePath},
-    removal::Removal,
     rules,
-    worktrees::Measured,
+    vcs::worktrees::Measured,
 };
 use std::{
     collections::HashSet,

@@ -5,24 +5,25 @@
 //! candidate again immediately before changing it:
 //!
 //! ```text
-//!  walk ──▶ recognize ──▶ protect ──▶ preview ──▶ confirm ──▶ revalidate ──▶ apply
-//!  scan     rules         protection  scan::report cli        scan::clean    removal
-//!           worktrees     vcs, tree                                          worktrees
-//!                                                                            compression
+//!  walk ─▶ recognize ──────▶ protect ───────▶ preview ──────▶ confirm ─▶ revalidate ──▶ apply
+//!  scan    rules             protection       scan::report    cli        scan::clean    scan::removal
+//!          vcs::worktrees    vcs, fs::tree                                              vcs::worktrees
+//!                                                                                       compression
 //! ```
 //!
-//! | Module          | Role                                                       |
-//! |-----------------|------------------------------------------------------------|
-//! | [`cli`]         | Arguments and dispatch                                     |
-//! | [`scan`]        | Discovery, the [`scan::Plan`], reporting, and cleanup      |
-//! | [`rules`]       | Recognizers for tool outputs; [`rules::file`] for files    |
-//! | [`removal`]     | Eligibility of a recognized directory and its removal      |
-//! | [`protection`]  | Reasons to keep a path and the checks that find them       |
-//! | [`worktrees`]   | Stale linked Git checkouts                                 |
-//! | [`vcs`]         | Git index and ignore queries                               |
-//! | [`tree`]        | Tree sizing that stops at protected entries                |
-//! | [`fs`]          | Link-safe filesystem primitives                            |
-//! | [`compression`] | Optional zstd archiving of large files                     |
+//! | Module                | Role                                                  |
+//! |-----------------------|-------------------------------------------------------|
+//! | [`cli`]               | Arguments and dispatch                                |
+//! | [`scan`]              | Discovery, the [`scan::Plan`], reporting, and cleanup |
+//! | [`scan::removal`]     | Eligibility of a recognized directory and its removal |
+//! | [`rules`]             | Recognizers for tool outputs, grouped by ecosystem    |
+//! | [`rules::file`]       | Recognizers for individual generated files            |
+//! | [`protection`]        | Reasons to keep a path and the checks that find them  |
+//! | [`vcs`]               | Git index and ignore queries                          |
+//! | [`vcs::worktrees`]    | Stale linked Git checkouts                            |
+//! | [`fs`]                | Link-safe filesystem primitives                       |
+//! | [`fs::tree`]          | Tree sizing that stops at protected entries           |
+//! | [`compression`]       | Optional zstd archiving of large files                |
 //!
 //! To support a new tool, register a recognizer in [`rules`] (or
 //! [`rules::file`] for single files); review-only hints go in
@@ -32,12 +33,9 @@ mod cli;
 mod compression;
 mod fs;
 mod protection;
-mod removal;
 mod rules;
 mod scan;
-mod tree;
 mod vcs;
-mod worktrees;
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 

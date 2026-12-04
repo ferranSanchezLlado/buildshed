@@ -28,9 +28,11 @@ mod tests;
 
 use crate::{
     Result,
-    fs::{Identity, check_root_boundary, contains_working_directory, is_canonical},
+    fs::{
+        Identity, check_root_boundary, contains_working_directory, is_canonical,
+        tree::{self, Measurement, TreeKind},
+    },
     protection::{Cutoff, Protection, check_scan_root, kept_by_ancestor},
-    tree::{self, Measurement, TreeKind},
     vcs::{git, git_marker, opaque_checkout},
 };
 use std::{

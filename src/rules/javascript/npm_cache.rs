@@ -1,6 +1,6 @@
 //! npm's project-owned cacache content blobs.
-use super::{Context, Match, hex, layout, owner};
 use crate::fs::read_regular;
+use crate::rules::{Context, Match, hex, layout, owner};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use sha2::{Digest, Sha512};
 use std::{
@@ -17,7 +17,7 @@ const BLOB_LIMIT: u64 = 512 * 1024 * 1024;
 ///
 /// Each file in the shard must hash to its own name and to a public-registry
 /// lockfile entry before the shard can be removed.
-pub(super) fn recognize(ctx: &Context<'_>) -> Option<Match> {
+pub(crate) fn recognize(ctx: &Context<'_>) -> Option<Match> {
     let second = ctx.output.file_name()?.to_str()?;
     let first = ctx.parent.file_name()?.to_str()?;
     if !hex(first.as_bytes(), 2) || !hex(second.as_bytes(), 2) {

@@ -1,5 +1,5 @@
 //! Tool-specific output signatures. A match only nominates a candidate;
-//! [`crate::removal`] still applies every protection check.
+//! [`crate::scan::removal`] still applies every protection check.
 //!
 //! [`recognize`] walks [`RULES`] in order and stops at the first answer:
 //!
@@ -16,32 +16,30 @@
 //! in [`PROJECT_MANIFESTS`]. Use [`Match::build`] when a nested project must
 //! survive, or [`Match::cache`] when manifests are expected contents (such as
 //! installed dependencies).
+//!
+//! Recognizers are grouped by ecosystem in [`javascript`], [`python`],
+//! [`native`] and [`platform`]; single-ecosystem modules stay at this level,
+//! and [`table`] holds the declarative [`Rule::Entry`] signatures.
 
 use std::{
     ffi::OsStr,
     path::{Component, Path},
 };
 
-mod bazel_zig;
 mod beam;
 mod bundler;
 mod cargo;
-mod catalog;
-mod cmake;
 mod composer;
 mod dart;
-mod dotnet;
 pub(crate) mod file;
-mod ide;
+mod javascript;
 mod julia;
 mod jvm;
-mod node;
-mod npm_cache;
-mod pre_commit;
+pub(crate) mod native;
+mod platform;
 mod python;
-mod python_cache;
-mod python_tools;
 pub(crate) mod review;
+mod table;
 mod terraform;
 
 #[cfg(test)]
@@ -165,7 +163,7 @@ enum Rule {
     /// Once the marker test claims a candidate, even a no-match ends dispatch.
     Terminal(fn(&Path) -> bool, Recognizer),
     /// A fixed signature; a match ends dispatch.
-    Entry(catalog::Entry),
+    Entry(table::Entry),
 }
 
 impl Rule {
@@ -175,7 +173,7 @@ impl Rule {
         markers: &'static [&'static str],
         hint: &'static str,
     ) -> Self {
-        Self::Entry(catalog::Entry {
+        Self::Entry(table::Entry {
             output,
             manifests,
             markers,
@@ -190,7 +188,7 @@ impl Rule {
         markers: &'static [&'static str],
         hint: &'static str,
     ) -> Self {
-        Self::Entry(catalog::Entry {
+        Self::Entry(table::Entry {
             output,
             manifests,
             markers,
@@ -211,16 +209,16 @@ const RULES: &[(&str, Rule)] = &[
         Rule::Terminal(composer::has_output_markers, composer::vendor),
     ),
     ("php", Rule::Check(composer::phpunit)),
-    ("node", Rule::Check(node::tool_cache)),
-    ("node", Rule::Check(npm_cache::recognize)),
-    ("cmake", Rule::Check(cmake::configured)),
+    ("node", Rule::Check(javascript::node::tool_cache)),
+    ("node", Rule::Check(javascript::npm_cache::recognize)),
+    ("cmake", Rule::Check(native::cmake::configured)),
     ("julia", Rule::Fallible(julia::recognize)),
     ("terraform", Rule::Check(terraform::recognize)),
-    ("pre-commit", Rule::Check(pre_commit::recognize)),
-    ("zig", Rule::Fallible(bazel_zig::zig)),
-    ("bazel", Rule::Fallible(bazel_zig::bazel)),
-    ("xcode", Rule::Check(ide::xcode)),
-    ("msbuild", Rule::Check(ide::msbuild)),
+    ("pre-commit", Rule::Check(python::pre_commit::recognize)),
+    ("zig", Rule::Fallible(native::bazel_zig::zig)),
+    ("bazel", Rule::Fallible(native::bazel_zig::bazel)),
+    ("xcode", Rule::Check(platform::ide::xcode)),
+    ("msbuild", Rule::Check(platform::ide::msbuild)),
     ("mix", Rule::Check(beam::mix)),
     ("rebar3", Rule::Check(beam::rebar)),
     ("gradle", Rule::Check(jvm::gradle_cleanup)),
@@ -251,9 +249,9 @@ const RULES: &[(&str, Rule)] = &[
             "cabal build",
         ),
     ),
-    ("python", Rule::Fallible(python_cache::recognize)),
+    ("python", Rule::Fallible(python::cache::recognize)),
     ("maven", Rule::Check(jvm::maven)),
-    ("python", Rule::Check(python_tools::recognize)),
+    ("python", Rule::Check(python::tools::recognize)),
     (
         "sbt",
         Rule::build("target", &["build.sbt"], &["streams/"], "sbt compile"),
@@ -265,15 +263,20 @@ const RULES: &[(&str, Rule)] = &[
             "build",
             &["CMakeLists.txt"],
             &["CMakeCache.txt"],
-            cmake::HINT,
+            native::cmake::HINT,
         ),
     ),
     (
         "cmake",
-        Rule::build("out", &["CMakeLists.txt"], &["CMakeCache.txt"], cmake::HINT),
+        Rule::build(
+            "out",
+            &["CMakeLists.txt"],
+            &["CMakeCache.txt"],
+            native::cmake::HINT,
+        ),
     ),
-    ("cmake", Rule::Check(cmake::installed)),
-    ("dotnet", Rule::Fallible(dotnet::recognize)),
+    ("cmake", Rule::Check(native::cmake::installed)),
+    ("dotnet", Rule::Fallible(platform::dotnet::recognize)),
     // SwiftPM: a build database marks a cache, before the build-output check.
     (
         "swift",
@@ -297,7 +300,7 @@ const RULES: &[(&str, Rule)] = &[
             "autoreconf with the project's options",
         ),
     ),
-    ("node", Rule::Fallible(node::recognize)),
+    ("node", Rule::Fallible(javascript::node::recognize)),
     ("python", Rule::Fallible(python::recognize)),
     (
         "go",

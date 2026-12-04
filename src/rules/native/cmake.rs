@@ -1,12 +1,12 @@
 //! CMake build directories, by name or by what their cache records.
-use super::{Context, Match, file, owner};
+use crate::rules::{Context, Match, file, owner};
 use std::path::Path;
 
-pub(super) const HINT: &str = "configure and build with the project's CMake options";
+pub(crate) const HINT: &str = "configure and build with the project's CMake options";
 
 /// Matches a conventional build directory holding generated install metadata.
 /// Catalog entries match those holding a `CMakeCache.txt`.
-pub(super) fn installed(ctx: &Context<'_>) -> Option<Match> {
+pub(crate) fn installed(ctx: &Context<'_>) -> Option<Match> {
     (matches!(ctx.name, "build" | "out")
         && file(ctx.parent, "CMakeLists.txt")
         && file(ctx.output, "cmake_install.cmake")
@@ -19,7 +19,7 @@ pub(super) fn installed(ctx: &Context<'_>) -> Option<Match> {
 ///
 /// CMake records both sides of `cmake -S SOURCE -B OUTPUT` in its cache. Compare
 /// them with directories the scanner already reached; never follow a cached path.
-pub(super) fn configured(ctx: &Context<'_>) -> Option<Match> {
+pub(crate) fn configured(ctx: &Context<'_>) -> Option<Match> {
     if !file(ctx.output, "CMakeCache.txt") || !file(ctx.output, "CMakeFiles/cmake.check_cache") {
         return None;
     }

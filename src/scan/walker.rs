@@ -4,6 +4,7 @@
 use super::{
     display_path,
     plan::{Candidate, CompressionCandidate, DirectoryCandidate, FileCandidate},
+    removal::{self, Decision},
     scope::Scope,
 };
 use crate::{
@@ -11,12 +12,13 @@ use crate::{
     compression::{self, eligible::Stamp},
     fs::{EntryKind, EntryMetadata, Identity, RelativePath, present},
     protection::{self, KEEP_MARKER, Protection},
-    removal::{self, Decision},
     rules::file as file_rules,
     rules::review::{self, ReviewFiles},
     rules::{ToolFilter, WORKTREE},
-    vcs::VerifiedWorktrees,
-    worktrees::{self, Inspection},
+    vcs::{
+        VerifiedWorktrees,
+        worktrees::{self, Inspection},
+    },
 };
 use std::{
     collections::HashSet,

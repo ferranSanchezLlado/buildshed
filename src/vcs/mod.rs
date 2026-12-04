@@ -19,6 +19,7 @@
 mod git;
 mod ignore;
 mod index;
+pub(crate) mod worktrees;
 
 use crate::protection::Protection;
 use crate::{Result, fs::present};
@@ -348,7 +349,11 @@ mod tests {
 
         // A stream failure is an error, which discovery treats as protection.
         assert_eq!(
-            crate::removal::protection_during_scan(&mut discovery, &root, &root.join("ignored")),
+            crate::scan::removal::protection_during_scan(
+                &mut discovery,
+                &root,
+                &root.join("ignored")
+            ),
             Some(Protection::VersionControlMetadata)
         );
         assert!(discovery.ignore.is_none());

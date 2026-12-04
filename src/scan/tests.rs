@@ -396,11 +396,11 @@ fn out_of_source_object_requires_a_literal_scoped_make_rule() {
         "# obj/unit.obj: src/unit.cpp\nobj/unit.obj: $(SOURCE)\n",
     )
     .unwrap();
-    assert!(!crate::rules::file::object::generated_object(
+    assert!(!crate::rules::native::object::generated_object(
         &object, project
     ));
     fs::write(&makefile, "obj/unit.obj: src/unit.cpp\n").unwrap();
-    assert!(!crate::rules::file::object::generated_object(
+    assert!(!crate::rules::native::object::generated_object(
         &object, &objects
     ));
     preview(project, 0, 0, None).unwrap().delete().unwrap();
@@ -414,13 +414,13 @@ fn source_or_build_evidence_is_required() {
     let root = temp.path();
     fs::write(root.join("unit.c"), "int unit;\n").unwrap();
     fs::write(root.join("unit.o"), b"\x7fELF\x02\x01\x01\x00obj").unwrap();
-    assert!(!crate::rules::file::object::generated_object(
+    assert!(!crate::rules::native::object::generated_object(
         &root.join("unit.o"),
         root
     ));
     fs::write(root.join("Makefile"), "").unwrap();
     fs::remove_file(root.join("unit.c")).unwrap();
-    assert!(!crate::rules::file::object::generated_object(
+    assert!(!crate::rules::native::object::generated_object(
         &root.join("unit.o"),
         root
     ));
@@ -442,11 +442,13 @@ fn executable_renamed_to_object_is_not_deleted_and_dotted_stem_matches() {
     let coff = coff_header();
     fs::write(&dotted, coff).unwrap();
 
-    assert!(!crate::rules::file::object::generated_object(
+    assert!(!crate::rules::native::object::generated_object(
         &executable,
         root
     ));
-    assert!(crate::rules::file::object::generated_object(&dotted, root));
+    assert!(crate::rules::native::object::generated_object(
+        &dotted, root
+    ));
     let plan = preview(root, 0, 0, None).unwrap();
     assert_eq!(file_count(&plan), 1);
     plan.delete().unwrap();

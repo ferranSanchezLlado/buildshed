@@ -5,8 +5,11 @@ use crate::{
     Result,
     fs::{self, EntryKind, EntryMetadata, RelativePath},
     protection::{self, Cutoff, Protection},
-    rules, vcs,
-    worktrees::{self, LinkedRoot},
+    rules,
+    vcs::{
+        self,
+        worktrees::{self, LinkedRoot},
+    },
 };
 use std::path::{Path, PathBuf};
 

@@ -13,6 +13,7 @@
 
 mod clean;
 mod plan;
+pub(crate) mod removal;
 mod report;
 mod scope;
 #[cfg(test)]
@@ -29,7 +30,8 @@ use crate::{
     Result,
     fs::{EntryKind, EntryMetadata},
     protection::{self, Protection},
-    rules, worktrees,
+    rules,
+    vcs::worktrees,
 };
 use std::path::{Path, PathBuf};
 

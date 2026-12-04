@@ -1,9 +1,9 @@
 //! .NET restore output.
-use super::{Context, Match, file};
+use crate::rules::{Context, Match, file};
 use std::{ffi::OsStr, fs};
 
 /// Matches an `obj` directory holding restore assets beside a project file.
-pub(super) fn recognize(ctx: &Context<'_>) -> crate::Result<Option<Match>> {
+pub(crate) fn recognize(ctx: &Context<'_>) -> crate::Result<Option<Match>> {
     if ctx.name != "obj" || !file(ctx.output, "project.assets.json") {
         return Ok(None);
     }

@@ -230,7 +230,7 @@ fn local_source(project: &Path, info_dir: &Path, source: &str) -> Option<PathBuf
 
 /// Matches build info its owning config claims, recorded consistently by TypeScript 5,
 /// whose first readable local root source still has the recorded hash.
-pub(super) fn matches(path: &Path, scope: &Path) -> bool {
+pub(crate) fn matches(path: &Path, scope: &Path) -> bool {
     let Some((project, layout)) = owning_project(path, scope) else {
         return false;
     };

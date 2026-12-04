@@ -6,7 +6,7 @@
 
 use std::path::Path;
 
-use super::{read_prefix, regular};
+use crate::rules::file::{read_prefix, regular};
 
 const HEADER_BYTES: usize = 56;
 const SOURCE_EXTENSIONS: &[&str] = &["c", "cc", "cpp", "cxx", "m", "mm"];

@@ -1,9 +1,9 @@
 //! Individual tox environments; a container or generic virtualenv is insufficient.
-use super::{Context, Match, file, layout};
 use crate::fs::read_regular;
+use crate::rules::{Context, Match, file, layout};
 
 /// Matches `.tox/NAME` when tox's own metadata names this environment.
-pub(super) fn recognize(ctx: &Context<'_>) -> Option<Match> {
+pub(crate) fn recognize(ctx: &Context<'_>) -> Option<Match> {
     let project = layout(ctx.parent, &[".tox"])?;
     if !project.starts_with(ctx.scope)
         || !file(project, "tox.ini")

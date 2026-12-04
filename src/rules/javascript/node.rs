@@ -1,5 +1,5 @@
 //! Node.js dependency installs and selected bundler caches.
-use super::{Context, Match, any, directory, file, layout};
+use crate::rules::{Context, Match, any, directory, file, layout};
 use std::{fs, io, path::Path};
 
 // These packages use the conventional `find-cache-dir` location
@@ -15,7 +15,7 @@ const TOOL_CACHES: &[(&str, &[&str])] = &[
 ];
 
 /// Matches Node dependency installs and Parcel/Next.js generated caches.
-pub(super) fn recognize(ctx: &Context<'_>) -> crate::Result<Option<Match>> {
+pub(crate) fn recognize(ctx: &Context<'_>) -> crate::Result<Option<Match>> {
     let (parent, output) = (ctx.parent, ctx.output);
     match ctx.name {
         ".parcel-cache"
@@ -100,7 +100,7 @@ fn bun_install(output: &Path) -> io::Result<bool> {
 ///
 /// The candidate must sit directly inside the cache directory, and the manifest
 /// immediately above that `node_modules` must declare the tool.
-pub(super) fn tool_cache(ctx: &Context<'_>) -> Option<Match> {
+pub(crate) fn tool_cache(ctx: &Context<'_>) -> Option<Match> {
     let (parent, output, scope) = (ctx.parent, ctx.output, ctx.scope);
     let name = output.file_name()?.to_str()?;
     if let Some(project) =
@@ -158,7 +158,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(
-            super::super::recognize(&cache, root)
+            crate::rules::recognize(&cache, root)
                 .unwrap()
                 .map(|found| found.rule),
             Some(Match::cache("rerun the Node.js build or tool"))
@@ -176,11 +176,11 @@ mod tests {
             r#"{"dependencies":{"webpack":"^5"}}"#,
         )
         .unwrap();
-        assert!(super::super::recognize(&nested, root).unwrap().is_some());
+        assert!(crate::rules::recognize(&nested, root).unwrap().is_some());
 
         let counterfeit = root.join("node_modules/.cache/user-data");
         fs::create_dir(&counterfeit).unwrap();
-        assert_eq!(super::super::recognize(&counterfeit, root).unwrap(), None);
+        assert_eq!(crate::rules::recognize(&counterfeit, root).unwrap(), None);
     }
 
     #[test]
@@ -195,7 +195,7 @@ mod tests {
             r#"{"devDependencies":{"vite":"^5"}}"#,
         )
         .unwrap();
-        let recognize_deps = || super::super::recognize(&deps, root).unwrap();
+        let recognize_deps = || crate::rules::recognize(&deps, root).unwrap();
         assert!(recognize_deps().is_some());
         fs::write(root.join("package.json"), "{}").unwrap();
         assert!(recognize_deps().is_none());
@@ -236,20 +236,20 @@ mod tests {
         fs::write(root.join("package.json"), "{}").unwrap();
         fs::write(root.join("next.config.ts"), "").unwrap();
         fs::write(output.join("client-production/index.pack"), "").unwrap();
-        assert_eq!(super::super::recognize(&output, &parent).unwrap(), None);
+        assert_eq!(crate::rules::recognize(&output, &parent).unwrap(), None);
         fs::write(root.join(".next/BUILD_ID"), "example").unwrap();
         assert_eq!(
-            super::super::recognize(&output, &parent)
+            crate::rules::recognize(&output, &parent)
                 .unwrap()
                 .map(|found| found.rule),
             Some(Match::build("rerun the Next.js webpack build"))
         );
         assert_eq!(
-            super::super::recognize(&root.join(".next"), root).unwrap(),
+            crate::rules::recognize(&root.join(".next"), root).unwrap(),
             None
         );
         assert_eq!(
-            super::super::recognize(&parent, &root.join(".next")).unwrap(),
+            crate::rules::recognize(&parent, &root.join(".next")).unwrap(),
             None
         );
     }

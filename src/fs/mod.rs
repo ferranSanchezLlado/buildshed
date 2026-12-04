@@ -15,6 +15,8 @@
 //!
 //! These path-based checks require a quiescent tree from validation through deletion.
 
+pub(crate) mod tree;
+
 #[cfg(unix)]
 use std::os::unix::fs::MetadataExt;
 use std::{

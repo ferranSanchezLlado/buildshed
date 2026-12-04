@@ -7,9 +7,11 @@
 use crate::protection::{self, Cutoff, Protection};
 use crate::{
     Result,
-    fs::contains_working_directory,
+    fs::{
+        contains_working_directory,
+        tree::{Measurement, TreeKind, tree_size},
+    },
     rules::{self, ToolFilter},
-    tree::{Measurement, TreeKind, tree_size},
     vcs,
 };
 use std::{fs, path::Path};

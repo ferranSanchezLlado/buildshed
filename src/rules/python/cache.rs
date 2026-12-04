@@ -1,5 +1,5 @@
 //! Entries of pip's persistent wheel cache, when a project keeps it locally.
-use super::{Context, Match, ancestors_in_scope, any, hex};
+use crate::rules::{Context, Match, ancestors_in_scope, any, hex};
 use serde::Deserialize;
 use std::{
     fs,
@@ -39,7 +39,7 @@ fn is_home(project: &Path) -> bool {
 }
 
 /// Matches one cache entry built from a public PyPI archive, holding only wheels.
-pub(super) fn recognize(ctx: &Context<'_>) -> crate::Result<Option<Match>> {
+pub(crate) fn recognize(ctx: &Context<'_>) -> crate::Result<Option<Match>> {
     let Some(project) = pip_layout(ctx.output) else {
         return Ok(None);
     };
