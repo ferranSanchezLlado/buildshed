@@ -18,6 +18,7 @@
 | Dune / Cabal | `dune`, `cabal` | `_build/`, `dist-newstyle/` | Dune's `.db` and `.digest-db`, or Cabal's build plan and compiler cache |
 | Maven / sbt / Gradle | `maven`, `sbt`, `gradle` | `target/`, `build/` | Project manifest and tool-specific compiler or build metadata |
 | Gradle | `gradle` | `.gradle/buildOutputCleanup/` | Settings file plus `cache.properties`; the rest of `.gradle` stays |
+| SwiftPM | `swift` | `.build/` | `Package.swift` plus the native build system's `build.db`, or its `workspace-state.json` and `debug.yaml`; or, for Swift 6's default Swift Build system, `workspace-state.json`, `manifest.pif` and `out/Intermediates.noindex/XCBuildData/build.db` |
 
 ### Tool names
 
@@ -55,4 +56,4 @@
 
 A setting selects **where to look**, not what to delete. Purgo still requires generated contents within the scoped project. It never runs project build scripts. Bazel output symlinks are boundaries; a shared external output base stays untouched.
 
-**Checked with real builds:** Make, SCons, CMake (Unix Makefiles) and Meson (Ninja) produced five eligible outputs in a disposable macOS fixture. Cleaning removed all five and kept every source file. Separate runs verified Make's `obj/unit.o`, a custom CMake `-B owned/debug` directory and Cargo's configured `cache/rust/` target. A real tox environment qualified; an ordinary virtualenv under `.nox` did not.
+**Checked with real builds:** Make, SCons, CMake (Unix Makefiles) and Meson (Ninja) produced five eligible outputs in a disposable macOS fixture. Cleaning removed all five and kept every source file. Separate runs verified Make's `obj/unit.o`, a custom CMake `-B owned/debug` directory and Cargo's configured `cache/rust/` target. A real tox environment qualified; an ordinary virtualenv under `.nox` did not. With Swift 6.4.2, `swift build` and `swift build -c release` produced `.build/` directories that qualified; after cleaning, both rebuilt and ran. A virtualenv holding anything a creator or installer doesn't put at its top level, such as `notes.txt`, is kept as protected, contents included.

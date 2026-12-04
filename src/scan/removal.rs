@@ -49,6 +49,9 @@ pub(crate) fn inspect(
     if !tools.selects(rule.tool) {
         return Ok(Decision::Unselected);
     }
+    if let Some(reason) = rule.rule.protection {
+        return Ok(Decision::Protected(reason));
+    }
     if contains_working_directory(path)? {
         return Ok(Decision::Protected(Protection::WorkingDirectory));
     }

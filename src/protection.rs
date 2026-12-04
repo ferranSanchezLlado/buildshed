@@ -98,6 +98,7 @@ pub(crate) enum Protection {
     FilesystemBoundary,
     InvalidWorktreePointer,
     SpecialEntry,
+    UnexpectedEntry,
     RecentlyModified,
 }
 
@@ -117,6 +118,7 @@ impl fmt::Display for Protection {
             Self::FilesystemBoundary => "crosses a mount or filesystem boundary",
             Self::InvalidWorktreePointer => "worktree .git is not a regular file",
             Self::SpecialEntry => "contains a special filesystem entry",
+            Self::UnexpectedEntry => "contains an entry its tool does not create",
             Self::RecentlyModified => "modified within --older-than",
         })
     }
