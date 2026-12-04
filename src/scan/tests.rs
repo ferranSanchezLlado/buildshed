@@ -224,11 +224,7 @@ fn file_count(plan: &scan::Plan) -> usize {
 }
 
 fn git(root: &Path, args: &[&str]) {
-    let output = std::process::Command::new("git")
-        .args(args)
-        .current_dir(root)
-        .output()
-        .unwrap();
+    let output = crate::vcs::git(root, args, None).unwrap();
     assert!(output.status.success(), "{output:?}");
 }
 
