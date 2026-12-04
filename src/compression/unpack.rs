@@ -16,13 +16,12 @@ pub(crate) fn unpack(archive: &Path) -> crate::Result<()> {
 
     let temp = NamedTempFile::with_prefix_in(super::TEMP_PREFIX, super::parent_dir(archive))?;
     // Do not expose the decoded bytes through a more permissive inherited descriptor.
-    #[cfg(windows)]
-    if !super::windows::security_matches(&source, temp.as_file())? {
+    if !super::sys::security_matches(&source, temp.as_file())? {
         return Err("unpacked file would inherit different security settings".into());
     }
     zstd::stream::copy_decode(source, temp.as_file())?;
     temp.as_file().sync_all()?;
-    super::publish(temp, &dest)?;
+    super::sys::publish(temp, &dest)?;
     Ok(())
 }
 

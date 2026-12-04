@@ -1,7 +1,11 @@
-//! Handle-based Windows eligibility checks.
+//! Windows implementations of the compression platform functions.
+//!
+//! Eligibility checks use the opened handle and conservatively reject metadata
+//! that cannot round-trip.
 
+use super::eligible::Stamp;
 use std::{
-    fs::File,
+    fs::{self, File},
     io,
     os::windows::{fs::OpenOptionsExt, io::AsRawHandle},
     path::Path,
@@ -25,6 +29,27 @@ mod security;
 
 pub(super) use publish::publish;
 pub(super) use security::security_matches;
+
+/// File identity: `(volume serial number, 128-bit file ID)`.
+pub(super) type FileId = (u64, [u8; 16]);
+/// A change time in 100-nanosecond intervals.
+pub(super) type Time = i64;
+
+pub(super) fn eligible_stamp(path: &Path) -> io::Result<Option<Stamp>> {
+    // Filesystem/API/sharing failures make only this file ineligible; during
+    // revalidation, None differs from the original stamp and prevents removal.
+    Ok(read_stamp(path).unwrap_or(None))
+}
+
+/// Windows has no provenance policy here.
+pub(super) fn provenance_matches(_source: &Path, _archive: &Path) -> io::Result<bool> {
+    Ok(true)
+}
+
+/// No portable directory sync on Windows; publication relies on write-through.
+pub(super) fn sync_parent_dir(_: &Path) -> io::Result<()> {
+    Ok(())
+}
 
 fn info<T>(handle: HANDLE, class: FILE_INFO_BY_HANDLE_CLASS) -> io::Result<T> {
     let mut value = std::mem::MaybeUninit::<T>::uninit();
@@ -92,7 +117,7 @@ fn has_extended_attributes(handle: HANDLE) -> io::Result<bool> {
     Ok(result.EaSize != 0)
 }
 
-pub(super) fn read_stamp(path: &Path) -> io::Result<Option<super::eligible::Stamp>> {
+fn read_stamp(path: &Path) -> io::Result<Option<super::eligible::Stamp>> {
     let file = crate::fs::open_reparse_point(path)?;
     let handle = file.as_raw_handle().cast();
     let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
@@ -120,7 +145,11 @@ pub(super) fn read_stamp(path: &Path) -> io::Result<Option<super::eligible::Stam
     Ok(Some(stamp(handle, standard, basic)?))
 }
 
-pub(super) fn matches_stamp(file: &File, stamp: &super::eligible::Stamp) -> io::Result<bool> {
+pub(super) fn matches_stamp(
+    file: &File,
+    _opened: &fs::Metadata,
+    stamp: &super::eligible::Stamp,
+) -> io::Result<bool> {
     let handle = file.as_raw_handle().cast();
     Ok(&self::stamp(
         handle,
@@ -143,7 +172,7 @@ fn stamp(
     })
 }
 
-pub(super) fn allocated(file: &File) -> io::Result<u64> {
+pub(super) fn allocated(file: &File, _metadata: &fs::Metadata) -> io::Result<u64> {
     let standard: FILE_STANDARD_INFO = info(file.as_raw_handle().cast(), FileStandardInfo)?;
     Ok(standard.AllocationSize.max(0) as u64)
 }
@@ -158,4 +187,40 @@ pub(super) fn same_file(file: &File, path: &Path) -> io::Result<bool> {
     let id_b: FILE_ID_INFO = info(other.as_raw_handle().cast(), FileIdInfo)?;
     Ok(id_a.VolumeSerialNumber == id_b.VolumeSerialNumber
         && id_a.FileId.Identifier == id_b.FileId.Identifier)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Stamp;
+    use std::fs;
+
+    #[test]
+    fn ordinary_file_has_stable_handle_stamp_and_is_allocated() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("ordinary.bin");
+        fs::write(&path, b"ordinary payload").unwrap();
+        let stamp = Stamp::read(&path).unwrap().expect("ordinary NTFS file");
+        let file = crate::fs::open_regular(&path).unwrap();
+        assert!(super::matches_stamp(&file, &file.metadata().unwrap(), &stamp).unwrap());
+        assert!(super::allocated(&file, &file.metadata().unwrap()).unwrap() > 0);
+    }
+
+    #[test]
+    fn rejects_executable_extensions() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("payload.EXE");
+        fs::write(&path, b"not actually executable").unwrap();
+        assert!(Stamp::read(&path).unwrap().is_none());
+    }
+
+    #[test]
+    fn rejects_named_streams() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("payload.bin");
+        fs::write(&path, b"ordinary payload").unwrap();
+        let zone = dir.path().join("payload.bin:Zone.Identifier");
+        if fs::write(&zone, b"[ZoneTransfer]\nZoneId=3\n").is_ok() {
+            assert!(Stamp::read(&path).unwrap().is_none());
+        }
+    }
 }
