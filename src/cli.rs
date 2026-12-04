@@ -96,7 +96,7 @@ impl Clean {
         if !self.yes {
             let stdin = std::io::stdin();
             let is_terminal = stdin.is_terminal();
-            if !plan.confirm(stdin.lock(), std::io::stdout().lock(), is_terminal)? {
+            if !plan.confirm(stdin.lock(), std::io::stderr().lock(), is_terminal)? {
                 println!("Nothing changed.");
                 return Ok(());
             }

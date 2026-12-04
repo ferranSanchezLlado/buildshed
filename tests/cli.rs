@@ -415,3 +415,16 @@ fn completions_print_scripts_for_zsh_and_bash() {
         assert!(!out.trim().is_empty(), "completions {shell}");
     }
 }
+
+#[test]
+fn active_and_unselected_outputs_are_not_reviewed_inside() {
+    let tmp = tempdir().unwrap();
+    cargo_output(tmp.path(), 4096);
+    for flags in [
+        &["--large", "1KiB"][..],
+        &["--large", "1KiB", "--only", "node", "--older-than", "0"],
+    ] {
+        let out = stdout_ok(&mut at("scan", tmp.path(), flags));
+        assert!(!out.contains("REVIEW"), "{flags:?}:\n{out}");
+    }
+}

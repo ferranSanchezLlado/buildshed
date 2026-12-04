@@ -24,6 +24,16 @@ use std::{
     path::{Path, PathBuf},
 };
 
+/// What discovery makes of a file named like a generated build file.
+enum FileDecision {
+    Eligible(FileCandidate),
+    Protected(Protection),
+    /// Recognized, but its tool is not selected with `--only`.
+    Unselected,
+    /// Unrecognized, or kept by version control; treated as an ordinary file.
+    Other,
+}
+
 pub(super) enum Finding<'a> {
     Candidate(Candidate),
     Compression(CompressionCandidate),
@@ -149,12 +159,16 @@ impl Walker<'_> {
                     };
                     return (self.emit)(Finding::Candidate(Candidate::Directory(item)));
                 }
+                // An active or unselected output is still an output: its
+                // contents are neither candidates nor worth reviewing.
+                Decision::Protected(reason @ Protection::RecentlyModified) => {
+                    return self.protected(path, reason);
+                }
+                Decision::Unselected => return Ok(()),
                 Decision::Protected(reason) => {
                     self.protected(path, reason)?;
                     allow_cleanup = false;
                 }
-                // Not reported; only review may look inside.
-                Decision::Unselected => allow_cleanup = false,
                 Decision::Unrecognized => (),
             }
         }
@@ -172,11 +186,16 @@ impl Walker<'_> {
     ) -> Result<()> {
         let build_path =
             (allow_cleanup && file_rules::possible_name(Path::new(name))).then(|| entry.path());
+        let mut compressible = allow_cleanup;
         if let Some(path) = &build_path {
-            match self.build_file_candidate(dir, path, entry, parent_metadata)? {
-                Some(Ok(item)) => return (self.emit)(Finding::Candidate(Candidate::File(item))),
-                Some(Err(reason)) => return self.protected(path, reason),
-                None => (),
+            match self.generated_file(dir, path, entry, parent_metadata)? {
+                FileDecision::Eligible(item) => {
+                    return (self.emit)(Finding::Candidate(Candidate::File(item)));
+                }
+                FileDecision::Protected(reason) => return self.protected(path, reason),
+                // A generated file of another tool is not the user's data to archive.
+                FileDecision::Unselected => compressible = false,
+                FileDecision::Other => (),
             }
         }
         let Some((options, review)) = review else {
@@ -188,7 +207,7 @@ impl Walker<'_> {
             return Ok(());
         }
         let path = build_path.unwrap_or_else(|| entry.path());
-        if allow_cleanup
+        if compressible
             && large
             && bytes != 0
             && let Some(level) = options.compress_level
@@ -202,35 +221,36 @@ impl Walker<'_> {
         })
     }
 
-    /// A selected generated file, or the reason a recognized one stays.
-    fn build_file_candidate(
+    /// Classify a file whose name suggests a generated build file.
+    fn generated_file(
         &mut self,
         dir: &Path,
         path: &Path,
         entry: &DirEntry,
         parent_metadata: &EntryMetadata,
-    ) -> Result<Option<std::result::Result<FileCandidate, Protection>>> {
+    ) -> Result<FileDecision> {
         if EntryMetadata::read_child(path, parent_metadata, |_| true)?.is_none() {
-            return Ok(None);
+            return Ok(FileDecision::Other);
         }
         let Some(hint) = file_rules::recognize(path, &self.scope.root) else {
-            return Ok(None);
+            return Ok(FileDecision::Other);
         };
-        if !self.tools.selects(hint.tool())
-            || removal::protection_during_scan(&mut self.verified, dir, path).is_some()
-        {
-            return Ok(None);
+        if !self.tools.selects(hint.tool()) {
+            return Ok(FileDecision::Unselected);
+        }
+        if removal::protection_during_scan(&mut self.verified, dir, path).is_some() {
+            return Ok(FileDecision::Other);
         }
         let metadata = entry.metadata()?;
         if let Some(reason) = protection::staleness(metadata.modified()?, self.scope.cutoff) {
-            return Ok(Some(Err(reason)));
+            return Ok(FileDecision::Protected(reason));
         }
-        Ok(Some(Ok(FileCandidate {
+        Ok(FileDecision::Eligible(FileCandidate {
             path: self.relative(path)?,
             bytes: metadata.len(),
             identity: Identity::from_metadata(&metadata),
             hint,
-        })))
+        }))
     }
 
     /// Require both the source and destination names to be eligible in every enclosing repository.

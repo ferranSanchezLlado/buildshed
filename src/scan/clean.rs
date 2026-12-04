@@ -33,7 +33,9 @@ fn confirm(
     write!(output, "{question} [y/N] ")?;
     output.flush()?;
     let mut answer = String::new();
-    input.read_line(&mut answer)?;
+    if input.read_line(&mut answer)? == 0 {
+        writeln!(output)?; // End of input: finish the prompt line.
+    }
     let answer = answer.trim();
     Ok(answer.eq_ignore_ascii_case("y") || answer.eq_ignore_ascii_case("yes"))
 }
