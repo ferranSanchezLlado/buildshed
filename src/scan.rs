@@ -23,29 +23,40 @@ use crate::{
 };
 use std::path::{Path, PathBuf};
 
-pub(crate) enum Output<'a> {
+/// Which records a scan writes. Only [`View::Full`] streams findings as they are found.
+#[derive(Clone, Copy)]
+pub(crate) enum View<'a> {
+    /// Nothing; `clean` reports deletions instead.
     Clean,
-    Full { json: bool },
-    Largest { json: bool, limit: usize },
-    ByDirectory { json: bool },
+    Full,
+    Largest(usize),
+    ByDirectory,
+    /// Keep only these exact preview paths.
     Selected(&'a [PathBuf]),
+}
+
+/// Scan settings shared by previews and cleanup.
+pub(crate) struct Options {
+    /// Report files at or above this size; also the compression threshold.
+    pub(crate) large_mib: u64,
+    /// Keep linked worktrees active within this many days.
+    pub(crate) older_than_days: u64,
+    /// Opt-in compression level; `None` or zero disables compression.
+    pub(crate) compress_level: Option<u8>,
+    /// Emit JSON Lines instead of text.
+    pub(crate) json: bool,
 }
 
 fn display_path<'a>(root: &Path, path: &'a Path) -> &'a Path {
     path.strip_prefix(root).unwrap_or(path)
 }
 
-/// Print a preview and collect eligible cleanup candidates. `large_mib` affects file
-/// review and optional compression eligibility; `older_than_days` controls linked-checkout age.
-pub(crate) fn scan(
-    root: &Path,
-    large_mib: u64,
-    older_than_days: u64,
-    output: Output<'_>,
-    compress_level: Option<u8>,
-) -> Result<Plan> {
-    let streaming = matches!(output, Output::Full { .. });
-    let compress_level = compress_level.filter(|level| streaming && *level != 0);
+/// Print a preview and collect eligible cleanup candidates.
+pub(crate) fn scan(root: &Path, options: &Options, view: View<'_>) -> Result<Plan> {
+    let streaming = matches!(view, View::Full);
+    let compress_level = options
+        .compress_level
+        .filter(|level| streaming && *level != 0);
     if compress_level.is_some()
         && !cfg!(any(
             target_os = "macos",
@@ -58,7 +69,8 @@ pub(crate) fn scan(
 
     let root = root.canonicalize()?;
     tree::check_scan_root(&root)?;
-    let threshold = large_mib
+    let threshold = options
+        .large_mib
         .checked_mul(1024 * 1024)
         .ok_or("threshold is too large")?;
     let root_metadata = EntryMetadata::read(&root)?;
@@ -78,15 +90,10 @@ pub(crate) fn scan(
             None
         },
         root,
-        worktree_cutoff: worktrees::cutoff(older_than_days),
+        worktree_cutoff: worktrees::cutoff(options.older_than_days),
     };
 
-    let json = match output {
-        Output::Full { json } | Output::Largest { json, .. } | Output::ByDirectory { json } => json,
-        Output::Clean | Output::Selected(_) => false,
-    };
-    let stdout = std::io::stdout();
-    let mut reporter = Reporter::new(stdout.lock(), json);
+    let mut reporter = Reporter::new(std::io::stdout().lock(), options.json);
     let review = streaming.then_some(ReviewOptions {
         threshold,
         compress_level,
@@ -117,9 +124,9 @@ pub(crate) fn scan(
         compressions,
         compression_enabled: compress_level.is_some(),
     };
-    if let Output::Selected(paths) = output {
+    if let View::Selected(paths) = view {
         plan = plan.select(paths)?;
     }
-    reporter.finish(&plan, output)?;
+    reporter.finish(&plan, view)?;
     Ok(plan)
 }

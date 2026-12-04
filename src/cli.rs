@@ -59,15 +59,12 @@ struct Preview {
 
 impl Preview {
     fn run(&self) -> Result<()> {
-        let output = match self.largest {
-            Some(limit) => scan::Output::Largest {
-                json: self.json,
-                limit: limit.get(),
-            },
-            None if self.by_directory => scan::Output::ByDirectory { json: self.json },
-            None => scan::Output::Full { json: self.json },
+        let view = match self.largest {
+            Some(limit) => scan::View::Largest(limit.get()),
+            None if self.by_directory => scan::View::ByDirectory,
+            None => scan::View::Full,
         };
-        self.args.scan(output)?;
+        self.args.scan(view, self.json)?;
         Ok(())
     }
 }
@@ -87,17 +84,17 @@ struct Clean {
 impl Clean {
     fn run(&self) -> Result<()> {
         // An explicit size threshold requests large-file review; level zero disables compression.
-        let output = if !self.candidate.is_empty() {
-            scan::Output::Selected(&self.candidate)
+        let view = if !self.candidate.is_empty() {
+            scan::View::Selected(&self.candidate)
         } else if self.verbose
             || self.args.large_mib.is_some()
             || self.args.compress_large.is_some_and(|level| level > 0)
         {
-            scan::Output::Full { json: false }
+            scan::View::Full
         } else {
-            scan::Output::Clean
+            scan::View::Clean
         };
-        self.args.scan(output)?.delete()
+        self.args.scan(view, false)?.delete()
     }
 }
 
@@ -120,13 +117,13 @@ struct ScanArgs {
 }
 
 impl ScanArgs {
-    fn scan(&self, output: scan::Output<'_>) -> Result<scan::Plan> {
-        scan::scan(
-            &self.root,
-            self.large_mib.unwrap_or(DEFAULT_LARGE_MIB),
-            self.older_than_days,
-            output,
-            self.compress_large,
-        )
+    fn scan(&self, view: scan::View<'_>, json: bool) -> Result<scan::Plan> {
+        let options = scan::Options {
+            large_mib: self.large_mib.unwrap_or(DEFAULT_LARGE_MIB),
+            older_than_days: self.older_than_days,
+            compress_level: self.compress_large,
+            json,
+        };
+        scan::scan(&self.root, &options, view)
     }
 }

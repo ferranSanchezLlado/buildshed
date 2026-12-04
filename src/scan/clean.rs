@@ -4,6 +4,7 @@ use super::{
     Plan, build_files,
     plan::{Candidate, CompressionCandidate, DirectoryCandidate, FileCandidate},
     projects::RouteTarget,
+    report::{Event, Reporter},
 };
 use crate::{
     Result, compression,
@@ -21,6 +22,7 @@ impl Plan {
     /// a failed directory removal may itself be partial.
     pub(crate) fn delete(mut self) -> Result<()> {
         self.order_candidates();
+        let mut report = Reporter::new(std::io::stdout().lock(), false);
         let mut bytes = 0_u128;
         for (deleted, item) in self.candidates.iter().enumerate() {
             let path = item.path(&self.scope.root);
@@ -32,34 +34,36 @@ impl Plan {
             .map_err(|err| {
                 format!("stopped at {path:?}: {err}; {deleted} prior candidates deleted")
             })?;
-            let size = item.bytes();
-            bytes += u128::from(size);
-            match item {
-                Candidate::File(item) => {
-                    println!("DELETED   {size:>12} B  {path:?}  [{}]", item.hint.label());
-                }
-                _ => println!("DELETED   {size:>12} B  {path:?}"),
-            }
+            bytes += u128::from(item.bytes());
+            report.emit(Event::Deleted {
+                path,
+                bytes: item.bytes(),
+                hint: match item {
+                    Candidate::File(item) => Some(item.hint.label()),
+                    _ => None,
+                },
+            })?;
         }
         let mut compressed = 0usize;
         let mut reduced = 0_u128;
         for item in &self.compressions {
-            if let Some(archive_bytes) = self.compress(item)? {
+            let saved = self
+                .compress(item)?
+                .map(|archive_bytes| item.stamp.bytes.saturating_sub(archive_bytes));
+            if let Some(saved) = saved {
                 compressed += 1;
-                let saved = item.stamp.bytes.saturating_sub(archive_bytes);
                 reduced += u128::from(saved);
-                println!("COMPRESSED {:>12} B saved  {:?}", saved, item.path);
-            } else {
-                println!("NOT COMPRESSED             {:?}", item.path);
             }
+            report.emit(Event::Compressed {
+                path: item.path.as_path(),
+                saved,
+            })?;
         }
-        let deleted = self.candidates.len();
-        let noun = if deleted == 1 { "output" } else { "outputs" };
-        println!("Deleted {deleted} {noun} ({bytes} logical bytes).");
-        if self.compression_enabled {
-            println!("Compressed {compressed} files ({reduced} logical bytes saved).");
-        }
-        Ok(())
+        report.emit(Event::CleanSummary {
+            deleted: self.candidates.len(),
+            bytes,
+            compressed: self.compression_enabled.then_some((compressed, reduced)),
+        })
     }
 
     fn remove_worktree(&self, item: &Measured) -> Result<()> {
