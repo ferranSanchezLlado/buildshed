@@ -58,9 +58,9 @@ pub(crate) enum Inspection {
 
 pub(crate) use registration::{Registration, checkouts, linked_root};
 
-pub(crate) fn cutoff(days: u64) -> SystemTime {
+pub(crate) fn cutoff(age: Duration) -> SystemTime {
     SystemTime::now()
-        .checked_sub(Duration::from_secs(days.saturating_mul(86400)))
+        .checked_sub(age)
         .unwrap_or(SystemTime::UNIX_EPOCH)
 }
 

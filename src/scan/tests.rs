@@ -8,8 +8,10 @@ fn preview(
     compress_level: Option<u8>,
 ) -> crate::Result<scan::Plan> {
     let options = scan::Options {
-        large_mib,
-        older_than_days,
+        large: large_mib * 1024 * 1024,
+        older_than: std::time::Duration::from_secs(older_than_days * 86400),
+        verbose: false,
+        only: Vec::new(),
         compress_level,
         json: false,
     };

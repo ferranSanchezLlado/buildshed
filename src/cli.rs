@@ -119,8 +119,14 @@ struct ScanArgs {
 impl ScanArgs {
     fn scan(&self, view: scan::View<'_>, json: bool) -> Result<scan::Plan> {
         let options = scan::Options {
-            large_mib: self.large_mib.unwrap_or(DEFAULT_LARGE_MIB),
-            older_than_days: self.older_than_days,
+            large: self
+                .large_mib
+                .unwrap_or(DEFAULT_LARGE_MIB)
+                .checked_mul(1024 * 1024)
+                .ok_or("threshold is too large")?,
+            older_than: std::time::Duration::from_secs(self.older_than_days.saturating_mul(86400)),
+            verbose: false,
+            only: Vec::new(),
             compress_level: self.compress_large,
             json,
         };

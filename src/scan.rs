@@ -35,14 +35,20 @@ pub(crate) enum View<'a> {
 
 /// Scan settings shared by previews and cleanup.
 pub(crate) struct Options {
-    /// Report files at or above this size; also the compression threshold.
-    pub(crate) large_mib: u64,
-    /// Keep linked worktrees active within this many days.
-    pub(crate) older_than_days: u64,
+    /// Report files of at least this many bytes; also the compression threshold.
+    pub(crate) large: u64,
+    /// Keep candidates modified within this long.
+    pub(crate) older_than: std::time::Duration,
     /// Opt-in compression level; `None` or zero disables compression.
     pub(crate) compress_level: Option<u8>,
     /// Emit JSON Lines instead of text.
     pub(crate) json: bool,
+    /// Also list protected paths in text output.
+    #[allow(dead_code)] // TODO(cli-v2): read by the reporter
+    pub(crate) verbose: bool,
+    /// Restrict candidates to these tool names; empty selects every tool.
+    #[allow(dead_code)] // TODO(cli-v2): read by discovery
+    pub(crate) only: Vec<String>,
 }
 
 fn display_path<'a>(root: &Path, path: &'a Path) -> &'a Path {
@@ -67,10 +73,7 @@ pub(crate) fn scan(root: &Path, options: &Options, view: View<'_>) -> Result<Pla
 
     let root = root.canonicalize()?;
     protection::check_scan_root(&root)?;
-    let threshold = options
-        .large_mib
-        .checked_mul(1024 * 1024)
-        .ok_or("threshold is too large")?;
+    let threshold = options.large;
     let root_metadata = EntryMetadata::read(&root)?;
     if !matches!(root_metadata.kind, EntryKind::Directory) {
         return Err(format!("scan root is not a directory: {root:?}").into());
@@ -88,7 +91,7 @@ pub(crate) fn scan(root: &Path, options: &Options, view: View<'_>) -> Result<Pla
             None
         },
         root,
-        worktree_cutoff: worktrees::cutoff(options.older_than_days),
+        worktree_cutoff: worktrees::cutoff(options.older_than),
     };
 
     let mut reporter = Reporter::new(std::io::stdout().lock(), options.json);
