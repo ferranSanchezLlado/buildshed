@@ -49,7 +49,7 @@ def protected_files(project, cache):
 
 
 def clean(binary, project, cache, blobs, protected, env):
-    subprocess.run([binary, "clean", project], env=env, check=True, stdout=subprocess.DEVNULL)
+    subprocess.run([binary, "clean", "--yes", "--older-than", "0", project], env=env, check=True, stdout=subprocess.DEVNULL)
     if protected_files(project, cache) != protected:
         raise SystemExit(f"{binary} changed a protected project or cache index file")
     return {blob: names for blob, names in blobs.items() if not (project / blob).exists()}
