@@ -76,3 +76,22 @@ pairs had identical scan output, deletion reports and surviving trees.
 These mixed workloads show no consistent overall speedup. The narrower
 results above identify where the changes help. Linux and Windows performance
 were not measured in this round.
+
+## Git process cost (2026-12-04)
+
+Profiling a real 280k-entry tree on macOS put 63% of scan time in linked
+worktree inspection and showed the directory walk at about 4%. Each Git
+start cost ~13 ms through the `/usr/bin/git` xcrun shim versus ~6 ms for the
+real binary.
+
+| Trial | Decision | Evidence (bench `--seed 17 --seed 41 --rounds 3 --worktrees`; real tree: 3 warm scans) |
+|---|---|---|
+| Serialize Git spawns behind one lock | Keep | Correctness: without `pipe2`, a concurrent spawn can inherit another command's pipe end, hanging a reader. Prototype hung 40% of test runs without it, 0/15 with it. No timing cost. |
+| Run the real Git binary on macOS (`git --exec-path`) | Keep | Bench scan 0.63×, clean 0.70×. Real tree 6.8 → 4.8 s. |
+| Reject dirty linked checkouts before sizing them | Keep | Real tree 4.7 → 3.9 s (30 of 31 checkouts were dirty). Every check still runs before eligibility. |
+| Inspect worktrees in parallel | Not yet | Real tree −31%, but bench only 0.97× (two worktrees). Adds threading and ordering logic to discovery. |
+| Windows sizing from directory records | Drop | `DirEntry::metadata` is free on Windows, but NTFS may update a record's size and time lazily while a file is open, and that time feeds `--older-than`. Unmeasured. |
+| Read the Git index with gix | Drop | ~61 crates to replace a few `ls-files` calls. |
+| Parallel outer walk | Drop | The walk is ~0.2 s of a 5 s scan. |
+
+Combined: bench scan 0.59×, clean 0.67×; real tree 7.2 → 4.1 s.
