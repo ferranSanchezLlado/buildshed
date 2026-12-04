@@ -1,11 +1,12 @@
-//! Tree sizing that stops at the first protected entry.
+//! Tree sizing that stops at the first protected entry. Sizing also records the
+//! newest modification time, from the metadata it already reads.
 
 use crate::{
     fs::{EntryKind, EntryMetadata},
     protection::{KEEP_MARKER, Protection, administrative_dir, metadata_name},
     rules,
 };
-use std::{fs, io, path::Path};
+use std::{fs, io, path::Path, time::SystemTime};
 
 /// Selects how a tree is interpreted during sizing and protection checks.
 #[derive(Clone, Copy, PartialEq)]
@@ -18,10 +19,31 @@ pub(crate) enum TreeKind {
     LinkedCheckoutRoot,
 }
 
+/// Logical bytes in a tree and its newest modification time.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Size {
+    pub(crate) bytes: u64,
+    /// The newest mtime of the tree root and every entry measured inside it.
+    pub(crate) newest: SystemTime,
+}
+
+impl Size {
+    /// Combines two measurements, reporting byte overflow as an I/O error.
+    fn add(self, other: Self) -> io::Result<Self> {
+        Ok(Self {
+            bytes: self
+                .bytes
+                .checked_add(other.bytes)
+                .ok_or_else(|| io::Error::other("output size exceeds u64"))?,
+            newest: self.newest.max(other.newest),
+        })
+    }
+}
+
 #[derive(Debug, PartialEq)]
 /// Result of measuring a tree, or the reason measurement is refused.
 pub(crate) enum Measurement {
-    Bytes(u64),
+    Bytes(Size),
     Protected(Protection),
 }
 
@@ -55,7 +77,10 @@ fn directory_size(
     const BATCH: usize = 512;
     const PARALLEL_THRESHOLD: usize = 48;
     let mut batch = Vec::new();
-    let mut total = 0u64;
+    let mut total = Size {
+        bytes: 0,
+        newest: metadata.modified,
+    };
     loop {
         for entry in entries.by_ref().take(BATCH) {
             batch.push(entry?);
@@ -65,10 +90,10 @@ fn directory_size(
         } else {
             parallel_sizes(&batch, metadata, kind)?
         };
-        let Bytes(bytes) = result else {
+        let Bytes(size) = result else {
             return Ok(result);
         };
-        total = add_bytes(total, bytes)?;
+        total = total.add(size)?;
         if batch.len() < BATCH {
             return Ok(Bytes(total));
         }
@@ -101,19 +126,13 @@ fn parallel_sizes(
             let result = handle
                 .join()
                 .map_err(|_| io::Error::other("size worker panicked"))??;
-            let Bytes(bytes) = result else {
+            let Bytes(size) = result else {
                 return Ok(result);
             };
-            sum = add_bytes(sum, bytes)?;
+            sum = sum.add(size)?;
         }
         Ok(Bytes(sum))
     })
-}
-
-/// Adds byte counts, reporting overflow as an I/O error.
-fn add_bytes(a: u64, b: u64) -> io::Result<u64> {
-    a.checked_add(b)
-        .ok_or_else(|| io::Error::other("output size exceeds u64"))
 }
 
 /// CMake writes its own Makefiles into the build tree. They do not mark a nested source project.
@@ -140,7 +159,10 @@ fn entry_sizes<E: std::borrow::Borrow<fs::DirEntry>>(
     } else {
         kind
     };
-    let mut size = 0_u64;
+    let mut size = Size {
+        bytes: 0,
+        newest: parent.modified,
+    };
     for entry in entries {
         let entry = entry?;
         let entry = entry.borrow();
@@ -162,20 +184,26 @@ fn entry_sizes<E: std::borrow::Borrow<fs::DirEntry>>(
         let Some(metadata) = EntryMetadata::read_child(&path, parent, |_| true)? else {
             return Ok(Protected(Protection::FilesystemBoundary));
         };
-        let bytes = match metadata.kind {
-            EntryKind::File(bytes) => bytes,
+        let entry_size = match metadata.kind {
+            EntryKind::File(bytes) => Size {
+                bytes,
+                newest: metadata.modified,
+            },
             EntryKind::Directory if !worktree_pointer => {
                 let result = directory_size(&path, &metadata, nested_kind, may_split)?;
-                let Bytes(bytes) = result else {
+                let Bytes(size) = result else {
                     return Ok(result);
                 };
-                bytes
+                size
             }
-            EntryKind::Symlink if !worktree_pointer => 0,
+            EntryKind::Symlink if !worktree_pointer => Size {
+                bytes: 0,
+                newest: metadata.modified,
+            },
             _ if worktree_pointer => return Ok(Protected(Protection::InvalidWorktreePointer)),
             _ => return Ok(Protected(Protection::SpecialEntry)),
         };
-        size = add_bytes(size, bytes)?;
+        size = size.add(entry_size)?;
     }
     Ok(Bytes(size))
 }
@@ -193,9 +221,17 @@ mod tests {
         for i in 0..530 {
             fs::write(wide.join(i.to_string()), [1]).unwrap();
         }
+        // The newest time in a later, parallel batch reaches the total.
+        let newest = SystemTime::now() + std::time::Duration::from_secs(3600);
+        fs::File::options()
+            .write(true)
+            .open(wide.join("529"))
+            .unwrap()
+            .set_modified(newest)
+            .unwrap();
         assert_eq!(
             tree_size(temp.path(), TreeKind::Contents).unwrap(),
-            Bytes(530)
+            Bytes(Size { bytes: 530, newest })
         );
         let nested = wide.join("nested");
         fs::create_dir_all(nested.join(".git")).unwrap();
@@ -205,16 +241,46 @@ mod tests {
         );
     }
 
+    // Opening a directory to set its time needs extra flags on Windows.
+    #[cfg(unix)]
+    #[test]
+    fn newest_includes_the_root_and_nested_directories() {
+        use std::time::Duration;
+        let temp = tempfile::tempdir().unwrap();
+        let sub = temp.path().join("sub");
+        fs::create_dir(&sub).unwrap();
+        fs::write(sub.join("file"), [1]).unwrap();
+        let now = SystemTime::now();
+        let set = |path: &Path, age: u64| {
+            fs::File::open(path)
+                .unwrap()
+                .set_modified(now - Duration::from_secs(age))
+                .unwrap();
+        };
+        let newest = |path: &Path| match tree_size(path, TreeKind::Contents).unwrap() {
+            Bytes(size) => now.duration_since(size.newest).unwrap().as_secs(),
+            Protected(reason) => panic!("{reason}"),
+        };
+        set(&sub.join("file"), 300);
+        set(&sub, 200);
+        set(temp.path(), 100);
+        assert_eq!(newest(temp.path()), 100);
+        set(temp.path(), 400);
+        assert_eq!(newest(temp.path()), 200);
+        set(&sub, 500);
+        assert_eq!(newest(temp.path()), 300);
+    }
+
     #[test]
     fn nested_keep_marker_matches_exact_name_for_all_tree_kinds() {
         let temp = tempfile::tempdir().unwrap();
         let nested = temp.path().join("nested");
         fs::create_dir(&nested).unwrap();
         fs::write(nested.join(".PURGOKEEP"), [1]).unwrap();
-        assert_eq!(
+        assert!(matches!(
             tree_size(temp.path(), TreeKind::Contents).unwrap(),
-            Bytes(1)
-        );
+            Bytes(Size { bytes: 1, .. })
+        ));
         fs::remove_file(nested.join(".PURGOKEEP")).unwrap();
         fs::create_dir(nested.join(KEEP_MARKER)).unwrap();
         for kind in [

@@ -423,7 +423,7 @@ mod tests {
             scope: ScanScope {
                 root: temp.path().to_owned(),
                 linked_root: None,
-                worktree_cutoff: SystemTime::UNIX_EPOCH,
+                cutoff: SystemTime::UNIX_EPOCH,
             },
             candidates,
             compressions: Vec::new(),
@@ -491,7 +491,7 @@ mod tests {
             scope: ScanScope {
                 root: temp.path().to_owned(),
                 linked_root: None,
-                worktree_cutoff: SystemTime::UNIX_EPOCH,
+                cutoff: SystemTime::UNIX_EPOCH,
             },
             candidates,
             compressions: Vec::new(),

@@ -24,7 +24,9 @@ pub(super) fn inside_opaque_checkout(path: Option<&Path>) -> Result<bool> {
 pub(super) struct ScanScope {
     pub(super) root: PathBuf,
     pub(super) linked_root: Option<LinkedRoot>,
-    pub(super) worktree_cutoff: SystemTime,
+    /// Now minus `--older-than`, computed once: outputs and worktrees modified
+    /// since then stay, during discovery and revalidation alike.
+    pub(super) cutoff: SystemTime,
 }
 
 #[derive(Clone, Copy)]

@@ -2,10 +2,15 @@
 //! and the policy checks that find them.
 
 use crate::{Result, fs::present, vcs::OTHER_VCS};
-use std::{ffi::OsStr, fmt, io, path::Path};
+use std::{ffi::OsStr, fmt, io, path::Path, time::SystemTime};
 
 /// Marker name that protects a directory and its descendants from cleanup.
 pub(crate) const KEEP_MARKER: &str = ".purgokeep";
+
+/// An output whose newest modification is at or after `cutoff` (now − `--older-than`) stays.
+pub(crate) fn staleness(newest: SystemTime, cutoff: SystemTime) -> Option<Protection> {
+    (newest >= cutoff).then_some(Protection::RecentlyModified)
+}
 
 /// Reports whether `path` or any ancestor contains the keep marker.
 pub(crate) fn kept_by_ancestor(path: &Path) -> io::Result<bool> {
@@ -63,6 +68,7 @@ pub(crate) enum Protection {
     FilesystemBoundary,
     InvalidWorktreePointer,
     SpecialEntry,
+    RecentlyModified,
 }
 
 impl fmt::Display for Protection {
@@ -81,6 +87,7 @@ impl fmt::Display for Protection {
             Self::FilesystemBoundary => "crosses a mount or filesystem boundary",
             Self::InvalidWorktreePointer => "worktree .git is not a regular file",
             Self::SpecialEntry => "contains a special filesystem entry",
+            Self::RecentlyModified => "modified within --older-than",
         })
     }
 }

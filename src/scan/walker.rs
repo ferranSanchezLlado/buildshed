@@ -13,6 +13,7 @@ use crate::{
     removal::{self, Decision},
     rules::file as file_rules,
     rules::review::{self, ReviewFiles},
+    rules::{ToolFilter, WORKTREE},
     vcs::VerifiedWorktrees,
     worktrees::{self, Inspection},
 };
@@ -38,6 +39,7 @@ pub(super) struct ReviewOptions {
 
 pub(super) fn discover(
     scope: &ScanScope,
+    tools: &ToolFilter,
     root_metadata: &EntryMetadata,
     inherited_keep: bool,
     allow_cleanup: bool,
@@ -46,6 +48,7 @@ pub(super) fn discover(
 ) -> Result<()> {
     let mut walker = Walker {
         scope,
+        tools,
         review,
         verified: VerifiedWorktrees::default(),
         seen_checkouts: HashSet::new(),
@@ -64,6 +67,7 @@ pub(super) fn discover(
 
 struct Walker<'a> {
     scope: &'a ScanScope,
+    tools: &'a ToolFilter,
     review: Option<ReviewOptions>,
     verified: VerifiedWorktrees,
     seen_checkouts: HashSet<PathBuf>,
@@ -129,7 +133,14 @@ impl Walker<'_> {
             return Ok(());
         };
         if allow_cleanup {
-            match removal::inspect(&self.scope.root, path, &mut self.verified)? {
+            let decision = removal::inspect(
+                &self.scope.root,
+                path,
+                &mut self.verified,
+                self.tools,
+                self.scope.cutoff,
+            )?;
+            match decision {
                 Decision::Eligible(removal) => {
                     let item = DirectoryCandidate {
                         path: self.relative(path)?,
@@ -142,6 +153,8 @@ impl Walker<'_> {
                     self.protected(path, reason)?;
                     allow_cleanup = false;
                 }
+                // Not reported; only review may look inside.
+                Decision::Unselected => allow_cleanup = false,
                 Decision::Unrecognized => (),
             }
         }
@@ -159,10 +172,12 @@ impl Walker<'_> {
     ) -> Result<()> {
         let build_path =
             (allow_cleanup && file_rules::possible_name(Path::new(name))).then(|| entry.path());
-        if let Some(path) = &build_path
-            && let Some(item) = self.build_file_candidate(dir, path, entry, parent_metadata)?
-        {
-            return (self.emit)(Finding::Candidate(Candidate::File(item)));
+        if let Some(path) = &build_path {
+            match self.build_file_candidate(dir, path, entry, parent_metadata)? {
+                Some(Ok(item)) => return (self.emit)(Finding::Candidate(Candidate::File(item))),
+                Some(Err(reason)) => return self.protected(path, reason),
+                None => (),
+            }
         }
         let Some((options, review)) = review else {
             return Ok(());
@@ -187,29 +202,35 @@ impl Walker<'_> {
         })
     }
 
+    /// A selected generated file, or the reason a recognized one stays.
     fn build_file_candidate(
         &mut self,
         dir: &Path,
         path: &Path,
         entry: &DirEntry,
         parent_metadata: &EntryMetadata,
-    ) -> Result<Option<FileCandidate>> {
+    ) -> Result<Option<std::result::Result<FileCandidate, Protection>>> {
         if EntryMetadata::read_child(path, parent_metadata, |_| true)?.is_none() {
             return Ok(None);
         }
         let Some(hint) = file_rules::recognize(path, &self.scope.root) else {
             return Ok(None);
         };
-        if removal::protection_during_scan(&mut self.verified, dir, path).is_some() {
+        if !self.tools.selects(hint.tool())
+            || removal::protection_during_scan(&mut self.verified, dir, path).is_some()
+        {
             return Ok(None);
         }
         let metadata = entry.metadata()?;
-        Ok(Some(FileCandidate {
+        if let Some(reason) = protection::staleness(metadata.modified()?, self.scope.cutoff) {
+            return Ok(Some(Err(reason)));
+        }
+        Ok(Some(Ok(FileCandidate {
             path: self.relative(path)?,
             bytes: metadata.len(),
             identity: Identity::from_metadata(&metadata),
             hint,
-        }))
+        })))
     }
 
     /// Require both the source and destination names to be eligible in every enclosing repository.
@@ -248,6 +269,10 @@ impl Walker<'_> {
             self.protected(dir, Protection::VersionControlMetadata)?;
             return Ok(false);
         };
+        // Worktree candidates need `worktree` selected; the project check above still applies.
+        if !self.tools.selects(WORKTREE) {
+            return Ok(true);
+        }
         for registration in checkouts {
             let path = &registration.path;
             if self.seen_checkouts.contains(path) || !self.scope.checkout_route(path) {
@@ -257,7 +282,7 @@ impl Walker<'_> {
                 &self.scope.root,
                 dir,
                 &registration,
-                self.scope.worktree_cutoff,
+                self.scope.cutoff,
             )? {
                 Inspection::Eligible(item) => {
                     (self.emit)(Finding::Candidate(Candidate::Worktree(item)))?;

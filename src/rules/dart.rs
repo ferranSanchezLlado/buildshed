@@ -68,7 +68,9 @@ mod tests {
         assert_eq!(super::super::recognize(&output, &parent).unwrap(), None);
         fs::write(output.join("entrypoint/build.dart"), "").unwrap();
         assert_eq!(
-            super::super::recognize(&output, &parent).unwrap(),
+            super::super::recognize(&output, &parent)
+                .unwrap()
+                .map(|found| found.rule),
             Some(Match::build("dart run build_runner build"))
         );
         let moved = root.join("build");
@@ -94,7 +96,9 @@ mod tests {
         )
         .unwrap();
         assert_eq!(
-            super::super::recognize(&output, &parent).unwrap(),
+            super::super::recognize(&output, &parent)
+                .unwrap()
+                .map(|found| found.rule),
             Some(Match::build("flutter test"))
         );
         assert_eq!(super::super::recognize(&parent, root).unwrap(), None);

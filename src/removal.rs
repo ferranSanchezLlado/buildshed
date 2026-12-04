@@ -1,19 +1,21 @@
 //! Decide whether a recognized directory is eligible and recheck it before removal.
 //! Unverifiable repository state protects candidates during discovery.
 
-use crate::protection::Protection;
+use crate::protection::{self, Protection};
 use crate::{
     Result,
     fs::contains_working_directory,
-    rules,
+    rules::{self, ToolFilter},
     tree::{Measurement, TreeKind, tree_size},
     vcs,
 };
-use std::{fs, path::Path};
+use std::{fs, path::Path, time::SystemTime};
 
 pub(crate) enum Decision {
     /// The directory does not match a removable artifact.
     Unrecognized,
+    /// A recognized output of a tool that `--only` did not select.
+    Unselected,
     /// A recognized directory has a protection that prevents cleanup.
     Protected(Protection),
     /// A recognized directory passed inspection and has a measured size.
@@ -25,10 +27,13 @@ pub(crate) enum Decision {
 pub(crate) struct Removal {
     /// Logical bytes measured for the candidate tree.
     pub bytes: u64,
-    rule: rules::Match,
+    rule: rules::Recognized,
+    /// Revalidation refuses a tree modified at or after this time.
+    cutoff: SystemTime,
 }
 
-/// Classify a directory and, when recognized, check protection and measure it.
+/// Classify a directory and, when recognized and selected by `tools`, check
+/// protection and measure it. A tree modified at or after `cutoff` is protected.
 ///
 /// # Errors
 /// Returns an error when recognition, working-directory checks, or measurement fail.
@@ -36,6 +41,8 @@ pub(crate) fn inspect(
     root: &Path,
     path: &Path,
     verified: &mut vcs::VerifiedWorktrees,
+    tools: &ToolFilter,
+    cutoff: SystemTime,
 ) -> Result<Decision> {
     let Some(parent) = path.parent() else {
         return Ok(Decision::Unrecognized);
@@ -43,6 +50,9 @@ pub(crate) fn inspect(
     let Some(rule) = rules::recognize(path, root)? else {
         return Ok(Decision::Unrecognized);
     };
+    if !tools.selects(rule.tool) {
+        return Ok(Decision::Unselected);
+    }
     if contains_working_directory(path)? {
         return Ok(Decision::Protected(Protection::WorkingDirectory));
     }
@@ -50,7 +60,14 @@ pub(crate) fn inspect(
         return Ok(Decision::Protected(reason));
     }
     Ok(match tree_size(path, tree_kind(&rule))? {
-        Measurement::Bytes(bytes) => Decision::Eligible(Removal { bytes, rule }),
+        Measurement::Bytes(size) => match protection::staleness(size.newest, cutoff) {
+            Some(reason) => Decision::Protected(reason),
+            None => Decision::Eligible(Removal {
+                bytes: size.bytes,
+                rule,
+                cutoff,
+            }),
+        },
         Measurement::Protected(reason) => Decision::Protected(reason),
     })
 }
@@ -72,15 +89,16 @@ pub(crate) fn blocks_descendants(root: &Path, path: &Path) -> Result<bool> {
     Ok(rules::recognize(path, root)?.is_some())
 }
 
-fn tree_kind(rule: &rules::Match) -> TreeKind {
-    match rule.nested_projects {
+fn tree_kind(rule: &rules::Recognized) -> TreeKind {
+    match rule.rule.nested_projects {
         rules::NestedProjectPolicy::Protect => TreeKind::BuildOutput,
         rules::NestedProjectPolicy::IncludeContents => TreeKind::Contents,
     }
 }
 
 impl Removal {
-    /// Confirm the artifact rule, current VCS protection, and measured size are unchanged.
+    /// Confirm the artifact rule, current VCS protection, and measured size are
+    /// unchanged, and that nothing in the tree became recently modified.
     fn artifact_unchanged(&self, root: &Path, path: &Path) -> Result<bool> {
         let parent = path.parent().ok_or("missing output parent")?;
         if rules::recognize(path, root)?.as_ref() != Some(&self.rule) {
@@ -93,18 +111,22 @@ impl Removal {
                 .spawn_scoped(scope, || tree_size(path, tree_kind(&self.rule)))?;
             let protection = vcs::VerifiedWorktrees::default().protection(parent, path)?;
             let bytes = size.join().map_err(|_| "size worker panicked")??;
-            match (protection, bytes) {
+            let size = match (protection, bytes) {
                 (Some(reason), _) | (None, Measurement::Protected(reason)) => {
-                    Err(format!("{path:?}: {reason}").into())
+                    return Err(format!("{path:?}: {reason}").into());
                 }
-                (None, Measurement::Bytes(bytes)) => Ok(bytes == self.bytes),
+                (None, Measurement::Bytes(size)) => size,
+            };
+            if let Some(reason) = protection::staleness(size.newest, self.cutoff) {
+                return Err(format!("{path:?}: {reason}").into());
             }
+            Ok(size.bytes == self.bytes)
         })
     }
 
     /// Borrow the rebuild hint without choosing an output format.
     pub(crate) fn hint(&self) -> &'static str {
-        self.rule.hint
+        self.rule.rule.hint
     }
 
     /// Revalidate and remove this artifact.

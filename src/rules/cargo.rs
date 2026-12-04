@@ -25,7 +25,14 @@ pub(super) fn recognize_claimed(ctx: &Context<'_>) -> crate::Result<Option<super
         return Ok(None);
     };
 
-    let (has_custom, custom) = if let Some(raw) = std::env::var_os("CARGO_TARGET_DIR") {
+    // Unit tests must not depend on the developer's own CARGO_TARGET_DIR;
+    // integration tests cover the override.
+    let target_dir = if cfg!(test) {
+        None
+    } else {
+        std::env::var_os("CARGO_TARGET_DIR")
+    };
+    let (has_custom, custom) = if let Some(raw) = target_dir {
         let path = PathBuf::from(raw);
         let expected = if path.is_absolute() {
             path

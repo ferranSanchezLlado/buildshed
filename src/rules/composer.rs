@@ -115,7 +115,7 @@ mod tests {
         assert_eq!(recognize(&output, &parent).unwrap(), None);
         fs::write(output.join("composer/installed.json"), "{}").unwrap();
         assert_eq!(
-            recognize(&output, &parent).unwrap(),
+            recognize(&output, &parent).unwrap().map(|found| found.rule),
             Some(Match::cache("composer install"))
         );
 
