@@ -92,19 +92,25 @@ fn literal_make_rule(makefile: &Path, owner: &Path, output: &Path) -> bool {
             else {
                 return false;
             };
-            Path::new(target.trim_end()) == relative
-                && prerequisites.split_whitespace().any(|word| {
-                    let path = Path::new(word);
-                    path.components()
-                        .all(|c| matches!(c, std::path::Component::Normal(_)))
-                        && path.file_stem() == output.file_stem()
-                        && path
-                            .extension()
-                            .and_then(|s| s.to_str())
-                            .is_some_and(|ext| SOURCE_EXTENSIONS.contains(&ext))
-                        && crate::rules::regular_relative(owner, path)
-                })
+            let target = Path::new(target.trim_end());
+            target == relative
+                && prerequisites
+                    .split_whitespace()
+                    .map(Path::new)
+                    .any(|source| literal_source_prerequisite(source, owner, output))
         })
+}
+
+fn literal_source_prerequisite(source: &Path, owner: &Path, output: &Path) -> bool {
+    source
+        .components()
+        .all(|component| matches!(component, std::path::Component::Normal(_)))
+        && source.file_stem() == output.file_stem()
+        && source
+            .extension()
+            .and_then(|extension| extension.to_str())
+            .is_some_and(|extension| SOURCE_EXTENSIONS.contains(&extension))
+        && crate::rules::regular_relative(owner, source)
 }
 
 fn valid_relocatable_header(bytes: &[u8]) -> bool {
