@@ -7,9 +7,30 @@
 | Tool / source | Lesson |
 |---|---|
 | [Kondo](https://github.com/tbillington/kondo) | Project-level subtotals useful; nested candidates must count once. |
-| [npkill JSON](https://github.com/voidcosmos/npkill/blob/main/docs/json-output.md) / [profiles](https://github.com/voidcosmos/npkill/blob/main/docs/profiles.md) | Read-only JSON Lines with stable reasons/lossless paths permits consumer-side grouping; see [Purgo’s command examples](../README.md#quick-start). |
+| [npkill JSON](https://github.com/voidcosmos/npkill/blob/main/docs/json-output.md) / [profiles](https://github.com/voidcosmos/npkill/blob/main/docs/profiles.md) | Read-only JSON Lines with stable reasons/lossless paths permits consumer-side grouping; see [Purgo’s common tasks](../README.md#common-tasks). |
 | [pre-commit gc](https://github.com/pre-commit/pre-commit/blob/main/pre_commit/commands/gc.py) | Ownership index works only for owned caches; a root scan cannot prove shared-store entries unused. |
 | [cargo-sweep](https://github.com/holmgr/cargo-sweep) | Targeted Cargo trimming is different from archive preparation; age cannot override keep/tracked evidence. Project states unmaintained. |
+
+## Peer survey (2026-12-04)
+
+Surveyed for the CLI redesign: [kondo](https://github.com/tbillington/kondo), [npkill](https://github.com/voidcosmos/npkill), [cargo-clean-all](https://github.com/dnlmlr/cargo-clean-all), [clean-dev-dirs](https://github.com/TomPlanche/clean-dev-dirs), [dua-cli](https://github.com/Byron/dua-cli) and [Mole](https://github.com/tw93/Mole).
+
+| Adopted | Seen in | In purgo |
+|---|---|---|
+| Confirmation prompt | cargo-clean-all, clean-dev-dirs, npkill | `purgo clean` previews, then asks `[y/N]`; `--yes` skips it and is required without a terminal. |
+| Human sizes | kondo, npkill, dua-cli | Previews print `209.8 MiB`, not raw bytes. `--json` keeps exact byte counts. |
+| Filter by tool | npkill and clean-dev-dirs profiles | `--only cargo,node`; names are listed in [build-caches.md](build-caches.md#tool-names). |
+| Project staleness | kondo `--older`, Mole | `--older-than DUR` (default `7d`) protects outputs and worktrees modified within DUR. |
+| Shell completions | kondo | `purgo completions <shell>`. |
+
+| Not adopted | Reason |
+|---|---|
+| Interactive TUI | The preview, `--candidate` and `--json` cover selection without a second interface to keep safe. |
+| Move to trash | Archival needs the space back; trash keeps the bytes and its semantics differ per OS. |
+| Config file | A destructive tool should behave the same everywhere; flags and `.purgokeep` are visible at the call site and in the tree. |
+| Exclude globs | `.purgokeep` lives with the project it protects; globs drift from the tree. |
+| Parallel outer walk | See [measurement results](#measurement-results): the cost is inside candidates, not in discovery. |
+| [gix](https://github.com/GitoxideLabs/gitoxide) instead of the Git CLI | The `git` binary defines ignore, tracking and worktree state; a second implementation adds a large dependency and a source of disagreement. |
 
 ## Filesystem cost and safe experiments
 

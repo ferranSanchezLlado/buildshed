@@ -1,119 +1,169 @@
 # Purgo
 
-**Keep the source. Lose the build.** Purgo finds rebuildable files, package
-caches, and forgotten Git worktrees on Linux, macOS, and Windows.
+**Keep the source. Lose the build.** Purgo prepares source trees for archival.
+It deletes rebuildable build outputs and stale Git worktrees, and can compress
+large files with zstd. It runs on Linux, macOS and Windows.
 
 ## Quick start
 
 ```sh
-cargo install --locked --path .  # Requires Rust and a C compiler
-purgo                            # Preview this directory; changes nothing
-purgo clean                      # Preview, confirm, then delete verified outputs and stale worktrees
+cargo install --locked --path .   # needs Rust and a C compiler
+purgo ~/projects                  # preview; changes nothing
+purgo clean ~/projects            # preview, confirm, then delete
 ```
 
-Native [CI builds](.github/workflows/native.yml) also produce standalone
-executables.
+[CI builds](.github/workflows/native.yml) also produce standalone executables.
 
-| Goal | Command |
-|---|---|
-| Preview another directory | `purgo ~/projects` |
-| Clean another directory | `purgo clean ~/projects` |
-| Clean without the prompt (required when stdin is not a terminal) | `purgo clean ~/projects --yes` |
-| Also list protected paths | `purgo ~/projects -v` |
-| Include recently modified outputs (default: skip changes within 7 days) | `purgo ~/projects --older-than 0` |
-| Report files of at least 1 GiB for review (default: 50 MiB) | `purgo ~/projects --large 1GiB` |
-| Clean only an exact preview match | `purgo clean ~/projects --candidate cli/target` |
-| Stream a versioned JSONL preview | `purgo ~/projects --json` |
-| Preview large-file compression (default threshold: 50 MiB) | `purgo ~/archives --compress=3` |
-| Restore an archive beside itself, without overwriting | `purgo unpack example.log.zst` |
-| Print a shell completion script | `purgo completions zsh` |
+A real session on a small Git repository:
 
-`purgo clean` rescans, prints the preview, and asks for confirmation before
-deleting. Compression is opt-in and cannot be combined with `--candidate`.
+```console
+$ purgo projects
+CANDIDATE 209.8 MiB  "api/target"  [cargo build [--release]]
+REVIEW    114.4 MiB  "logs/server.log"
+CANDIDATE  90.6 MiB  "web/node_modules"  [npm ci]
+CANDIDATE   2.9 MiB  "ml/__pycache__"  [rebuild this directory from its Python source files]
+WORKTREE      366 B  ".worktrees/old-experiment"  [old-experiment]
+4 candidates, 303.3 MiB
+1 protected (use -v to list)
+$ purgo clean projects
+...same preview...
+Delete 4 outputs (303.3 MiB)? [y/N] y
+DELETED       366 B  ".worktrees/old-experiment"
+DELETED   209.8 MiB  "api/target"
+DELETED     2.9 MiB  "ml/__pycache__"
+DELETED    90.6 MiB  "web/node_modules"
+Deleted 4 outputs (303.3 MiB).
+```
 
-## What Purgo finds
+The protected entry was `sdk/`, which holds a `.purgokeep` file. The hint in
+brackets says how to rebuild each output. Sizes are logical bytes, largest first.
+
+## What it finds
 
 | Area | Examples |
 |---|---|
-| C / C++ | Make, CMake, and Meson build evidence; relocatable `.o` / `.obj` files paired with source |
-| Rust and PHP | Cargo targets and Composer installs, including supported manifest and environment overrides |
-| JavaScript and Python | npm, pnpm, Yarn, isolated Bun installs, bundler and test caches, and verified project-local package downloads |
-| Julia, infrastructure, and developer tools | Project-local Julia precompile files, lockfile-verified Terraform/OpenTofu providers, registered pre-commit hook environments |
-| Other build tools | Maven, Gradle, sbt, .NET, SwiftPM, Bazel, Zig, Mix, rebar3, and more — see [outputs and evidence by tool](docs/build-caches.md) |
-| Git worktrees | Clean, branch-backed worktrees inactive for at least 7 days, including checkouts registered outside the scan directory |
+| Rust, PHP, Go | Cargo `target/`, Composer `vendor/`, Go `vendor/` |
+| JavaScript | `node_modules/` (npm, pnpm, Yarn, Bun), bundler caches, project-local npm caches, `.tsbuildinfo` |
+| Python | Virtualenvs, `__pycache__/`, pytest, mypy and Ruff caches, tox environments, pip wheel caches |
+| JVM and .NET | Maven, Gradle and sbt outputs, individual `.class` files, restored `obj/` |
+| C and C++ | CMake and Meson build directories, Ninja and SCons logs, relocatable objects beside their source |
+| Others | Bazel, Zig, Mix, rebar3, Dune, Cabal, SwiftPM, Dart, Julia, Terraform, pre-commit, Xcode, MSBuild |
+| Git | Clean, branch-backed linked worktrees, even ones registered outside the scan root |
 
-This is evidence-based discovery, not deletion by directory name alone. A
-configured output location tells Purgo where to look; generated contents still
-have to match supported evidence. Purgo does not run project build scripts.
-See the detailed [build-output guide](docs/build-caches.md).
+Each rule needs a manifest plus tool-specific markers, not just a directory
+name. See [build outputs and evidence by tool](docs/build-caches.md) for the
+full list and the `--only` names.
 
-## Read the preview
+## How it decides
 
-```text
-Project tree
-  ├─ cli/target/       Cargo manifest + build markers → CANDIDATE if protection checks pass
-  ├─ cli/example.log   Large file, default scan       → REVIEW; left in place
-  └─ sdk/.purgokeep    Explicit keep marker           → PROTECTED; keeps sdk/
+```mermaid
+flowchart TD
+    A["Walk DIR"] --> B{"Manifest and markers match a rule?"}
+    B -- no --> X["Ignore"]
+    B -- yes --> C{"In Git: ignored and untracked?"}
+    C -- no --> P["PROTECTED"]
+    C -- yes --> D{"Free of .purgokeep?"}
+    D -- no --> P
+    D -- yes --> E{"Unmodified for --older-than?"}
+    E -- no --> P
+    E -- yes --> F["Preview: CANDIDATE / WORKTREE"]
+    F --> G{"Confirm [y/N] or --yes"}
+    G -- no --> N["Nothing changed"]
+    G -- yes --> H{"Revalidate each path"}
+    H -- still safe --> I["Delete"]
+    H -- changed --> S["Stop with an error"]
 ```
+
+- **Evidence, not names.** A rule matches only with its manifest and markers.
+  Configured output paths say where to look, not what to delete. Purgo never
+  runs build scripts.
+- **Git decides ownership.** Inside a repository, an output must be ignored
+  and untracked. Paths in non-Git repositories stay.
+- **`.purgokeep` wins.** An empty `.purgokeep` protects its directory and
+  everything below. A marker inside a candidate protects the whole candidate.
+- **Age gate.** Anything modified within `--older-than` (default `7d`) stays.
+- **Worktrees.** Dirty, locked, detached and current worktrees stay. Removing
+  a worktree keeps its branch.
+- **Revalidation.** `clean` checks each path again right before deleting it
+  and stops at the first failure. This is not atomic: stop active builds first.
+
+## Reading the preview
 
 | Label | Meaning |
 |---|---|
-| `CANDIDATE` | Recognized output eligible for deletion; the hint explains the evidence or rebuild path. |
-| `WORKTREE` | Eligible linked checkout; removing it keeps its branch. |
-| `PROTECTED` | Kept; the first reason is shown. Listed only with `-v`; otherwise counted in the summary. |
-| `REVIEW` | Informational only — it does not authorize removal. |
-| `COMPRESS` | Opt-in archive attempt; the original stays unless the archive is smaller and decodes byte-for-byte. |
+| `CANDIDATE` | Recognized output that `clean` deletes. The hint shows how to rebuild it. |
+| `WORKTREE` | Stale linked worktree. Removal keeps its branch. |
+| `PROTECTED` | Kept, with the first reason. Listed with `-v`; otherwise only counted. |
+| `REVIEW` | A file at or above `--large` (default 50 MiB). Informational only. |
+| `COMPRESS` | With `--compress`: `clean` archives this file. |
 
-Sizes are **logical bytes**, not estimates of disk space reclaimed. The preview
-lists the largest entries first.
+During `clean`, `DELETED` and `COMPRESSED` lines report each change.
 
-For example, in a workspace with a 1 KiB Cargo output, you can copy the
-candidate path from the preview and remove just that output:
+## Common tasks
+
+| Goal | Command |
+|---|---|
+| Preview the current directory | `purgo` |
+| List protected paths and their reasons | `purgo ~/projects -v` |
+| Only Cargo and Node outputs | `purgo clean ~/projects --only cargo,node` |
+| Include fresh outputs (default skips the last 7 days) | `purgo ~/projects --older-than 0` |
+| Use a shorter or longer cutoff | `purgo clean ~/projects --older-than 2w` |
+| Delete one exact path from the preview | `purgo clean ~/projects --candidate api/target` |
+| Skip the prompt (required without a terminal) | `purgo clean ~/projects --yes` |
+| Stream JSON Lines for scripts | `purgo ~/projects --json` |
+| Review files of 1 GiB or more | `purgo ~/projects --large 1GiB` |
+| Compress large files with zstd (level 1–10, default 3) | `purgo clean ~/projects --compress=7` |
+| Restore an archive beside itself | `purgo unpack logs/server.log.zst` |
+| Print a shell completion script (bash, zsh, fish, …) | `purgo completions zsh` |
+
+`--json` prints one object per line with `"v":1`, ending with a summary:
 
 ```console
-$ purgo
-CANDIDATE   1.0 KiB  "cli/target"  [cargo build [--release]]
-1 candidate, 1.0 KiB
-$ purgo clean --candidate cli/target
-CANDIDATE   1.0 KiB  "cli/target"  [cargo build [--release]]
-1 candidate, 1.0 KiB
-Delete 1 output (1.0 KiB)? [y/N] y
-DELETED     1.0 KiB  "cli/target"
-Deleted 1 output (1.0 KiB).
+$ purgo app --older-than 0 --json
+{"v":1,"type":"candidate","path":{"text":"app/target"},"bytes":5000003,"hint":"cargo build [--release]"}
+{"v":1,"type":"summary","candidates":1,"bytes":5000003,"protected":0}
 ```
 
-## Safety and caveats
+Compression is opt-in and cannot be combined with `--candidate`. Purgo keeps
+the original unless the archive is smaller and decodes byte-for-byte. `unpack`
+never overwrites an existing file and leaves the `.zst` in place:
 
-- In Git repositories, build outputs must be ignored and untracked to be
-  eligible. Dirty, locked, detached, and current worktrees are kept.
-- Put an empty `.purgokeep` file in a project to protect its directory and
-  everything below it. A marker inside a candidate protects the whole
-  candidate.
-- `scan` and `clean` ask Git where registered worktrees live. External
-  checkouts appear in previews with absolute paths. Worktrees are considered
-  stale after 7 days by default; change the cutoff with
-  `--older-than DUR` (e.g. `12h`, `2w`, `0`) on either command.
-- Worktree age uses observable activity. Git does not record when you last
-  read a file.
-- Stop active builds before cleaning. Deletion is permanent, and ignored
-  dependencies can still contain local edits. Revalidation and deletion are
-  not atomic.
+```console
+$ purgo clean projects --compress=7 --yes
+COMPRESS  114.4 MiB  "logs/server.log"  [level 7]
+0 candidates, 0 B
+1 compression candidate
+1 protected (use -v to list)
+COMPRESSED 114.4 MiB saved  "logs/server.log"
+Deleted 0 outputs (0 B).
+Compressed 1 file (114.4 MiB saved).
+$ purgo unpack projects/logs/server.log.zst
+$ purgo unpack projects/logs/server.log.zst
+error: output already exists: "projects/logs/server.log"
+```
 
-## Working on Purgo
+## Development
 
-| To check | Run |
+| Task | Command |
 |---|---|
-| All rules and CLI workflows | `cargo test --locked` |
-| One ecosystem, e.g. Terraform | `cargo test --locked --test ecosystems terraform::` |
-| Code style and lints | `cargo fmt --check` and `cargo clippy --locked --all-targets -- -D warnings` |
-| Scan and clean performance | `python3 tools/bench.py --baseline PATH_TO_OLD_BINARY --candidate PATH_TO_NEW_BINARY --seed 2027 --rounds 3 --worktrees` (use release builds) |
+| All tests | `cargo test --locked` |
+| One ecosystem | `cargo test --locked --test ecosystems terraform::` |
+| Format and lint | `cargo fmt --check && cargo clippy --locked --all-targets -- -D warnings` |
+| Linux tests from macOS or Windows | `docker run --rm -v "$PWD":/src -w /src -e CARGO_TARGET_DIR=/tmp/target rust:1 cargo test --locked` |
+| Benchmark two release builds | `python3 tools/bench.py --baseline OLD --candidate NEW --seed 2027 --rounds 3 --worktrees` |
 
-The benchmark checks the preview, deletion report, and surviving files on
-fresh fixture trees. Times are for a warm filesystem.
+The benchmark builds seeded fixture trees, runs both binaries in randomized
+pairs, and checks that previews, deletion reports and surviving files match.
+Run `python3 tools/bench.py --describe` to inspect the fixtures.
 
 ## Further reading
 
-[Package stores](docs/package-stores.md) · [Python wheels](docs/python-caches.md) ·
-[Web caches](docs/web-caches.md) · [Compression measurements](docs/compression.md) ·
-[Design notes](docs/cleanup-tool-research.md) ·
-[Manifest-aware cleanup research](reports/Manifest%20aware%20cleanup%20opportunities.md)
+| Topic | Document |
+|---|---|
+| Rules and evidence per tool | [docs/build-caches.md](docs/build-caches.md) |
+| npm cache rule and audit | [docs/package-stores.md](docs/package-stores.md) |
+| pip wheel cache rule | [docs/python-caches.md](docs/python-caches.md) |
+| Node and TypeScript caches | [docs/web-caches.md](docs/web-caches.md) |
+| Compression measurements | [docs/compression.md](docs/compression.md) |
+| Peer tools and filesystem research | [docs/cleanup-tool-research.md](docs/cleanup-tool-research.md) |
+| Optimization trials | [docs/optimization-trials.md](docs/optimization-trials.md) |
