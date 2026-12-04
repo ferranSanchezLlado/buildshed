@@ -70,6 +70,7 @@ impl VerifiedWorktrees {
         path: &Path,
         mut check_ignore: bool,
     ) -> Result<Option<Protection>> {
+        let self_ignored = self_ignoring(path);
         for ancestor in parent.ancestors() {
             for marker in OTHER_VCS {
                 if present(&ancestor.join(marker))? {
@@ -88,7 +89,11 @@ impl VerifiedWorktrees {
                 }
                 relative.push(component.as_os_str());
             }
-            if let Some(reason) = self.repository_protection(ancestor, &relative, check_ignore)? {
+            let query = Query {
+                relative: &relative,
+                self_ignored,
+            };
+            if let Some(reason) = self.repository_protection(ancestor, query, check_ignore)? {
                 return Ok(Some(reason));
             }
             // Only the owning worktree defines ignore rules; every enclosing index can protect it.
@@ -101,9 +106,10 @@ impl VerifiedWorktrees {
     fn repository_protection(
         &mut self,
         ancestor: &Path,
-        relative: &OsStr,
+        query: Query<'_>,
         check_ignore: bool,
     ) -> Result<Option<Protection>> {
+        let relative = query.relative;
         // Leave non-ASCII pathspecs to Git, including platform-specific normalization.
         let bytes = relative.as_encoded_bytes();
         let key = (!bytes.is_empty() && bytes.is_ascii()).then_some(bytes);
@@ -113,7 +119,7 @@ impl VerifiedWorktrees {
                 return Ok(Some(Protection::TrackedFiles));
             }
             return Ok(
-                (check_ignore && !ignored(&mut self.ignore, ancestor, relative)?)
+                (check_ignore && !ignored(&mut self.ignore, ancestor, query)?)
                     .then_some(Protection::NotIgnored),
             );
         }
@@ -131,12 +137,19 @@ impl VerifiedWorktrees {
                 scope.spawn(|| {
                     git(
                         ancestor,
-                        &["rev-parse", "--is-inside-work-tree", "--show-prefix"],
+                        &[
+                            "rev-parse",
+                            "--is-inside-work-tree",
+                            "--show-prefix",
+                            "--path-format=absolute",
+                            "--git-path",
+                            "index",
+                        ],
                         None,
                     )
                 })
             });
-            let ignored = check_ignore.then(|| scope.spawn(|| ignored(ignore, ancestor, relative)));
+            let ignored = check_ignore.then(|| scope.spawn(|| ignored(ignore, ancestor, query)));
             let tracked = tracked(roots, index_bytes, ancestor, relative, key);
             let worktree = worktree.map(join_git).transpose()?;
             let ignored = ignored.map(join_git);
@@ -144,15 +157,54 @@ impl VerifiedWorktrees {
         })?;
 
         if let Some(worktree) = worktree {
-            if !worktree.status.success() || worktree.stdout != b"true\n\n" {
-                return Err(format!("could not verify Git worktree at {ancestor:?}").into());
-            }
+            let index = worktree
+                .stdout
+                .strip_prefix(b"true\n\n")
+                .and_then(|rest| rest.strip_suffix(b"\n"))
+                .and_then(git_path)
+                .filter(|_| worktree.status.success())
+                .ok_or_else(|| format!("could not verify Git worktree at {ancestor:?}"))?;
+            readable_index(index)?;
             self.roots.insert(ancestor.to_owned(), IndexCache::Pending);
         }
         if tracked {
             return Ok(Some(Protection::TrackedFiles));
         }
         Ok((ignored.transpose()? == Some(false)).then_some(Protection::NotIgnored))
+    }
+}
+
+/// A path relative to a worktree root, and whether it ignores itself.
+#[derive(Clone, Copy)]
+struct Query<'a> {
+    relative: &'a OsStr,
+    self_ignored: bool,
+}
+
+/// Whether `dir` holds a `.gitignore` whose only rule is `*`, as pytest, mypy
+/// and Ruff write into their caches. Git gives a nested `.gitignore`
+/// precedence over its parents, so every untracked entry inside is ignored
+/// whatever the parents say. `git check-ignore` does not report the directory
+/// itself as ignored, and asking for `dir/` instead mishandles negations.
+fn self_ignoring(dir: &Path) -> bool {
+    let Some(bytes) = crate::fs::read_regular(&dir.join(".gitignore"), 4096) else {
+        return false;
+    };
+    let mut rules = bytes
+        .split(|&byte| byte == b'\n')
+        .map(|line| line.trim_ascii())
+        .filter(|line| !line.is_empty() && !line.starts_with(b"#"));
+    rules.next() == Some(b"*") && rules.next().is_none()
+}
+
+/// Git reports nothing tracked when it cannot read the index, which would make
+/// tracked files look deletable. A missing index is a repository with nothing
+/// staged; an index that exists but cannot be opened is an error.
+fn readable_index(index: &Path) -> Result<()> {
+    match std::fs::File::open(index) {
+        Ok(_) => Ok(()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound && !present(index)? => Ok(()),
+        Err(error) => Err(format!("cannot read Git index {index:?}: {error}").into()),
     }
 }
 
@@ -185,8 +237,11 @@ fn tracked(
 fn ignored(
     ignore: &mut Option<(PathBuf, IgnoreProcess)>,
     root: &Path,
-    relative: &OsStr,
+    query: Query<'_>,
 ) -> io::Result<bool> {
+    if query.self_ignored {
+        return Ok(true);
+    }
     if !matches!(ignore, Some((owner, _)) if owner == root) {
         // Stop the previous stream before starting another.
         *ignore = None;
@@ -194,7 +249,7 @@ fn ignored(
     }
     let answer = ignore
         .as_mut()
-        .and_then(|(_, process)| process.query(relative.as_encoded_bytes()));
+        .and_then(|(_, process)| process.query(query.relative.as_encoded_bytes()));
     if answer.is_none() {
         *ignore = None;
     }
@@ -220,6 +275,57 @@ mod tests {
             "git {args:?}: {}",
             String::from_utf8_lossy(&output.stderr)
         );
+    }
+
+    #[test]
+    fn a_cache_that_ignores_itself_is_ignored_unless_tracked() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        run_git(&root, &["init"]);
+        // A parent negation cannot re-include what the nested `*` ignores.
+        fs::write(root.join(".gitignore"), "!.pytest_cache/\n").unwrap();
+        let cache = root.join(".pytest_cache");
+        fs::create_dir(&cache).unwrap();
+        fs::write(
+            cache.join(".gitignore"),
+            "# Created by pytest automatically.\n*\n",
+        )
+        .unwrap();
+        fs::write(cache.join("README.md"), "cache").unwrap();
+        let check = || {
+            VerifiedWorktrees::default()
+                .protection(&root, &cache)
+                .unwrap()
+        };
+        assert_eq!(check(), None);
+
+        fs::write(cache.join(".gitignore"), "*\n!README.md\n").unwrap();
+        assert_eq!(check(), Some(Protection::NotIgnored));
+
+        fs::write(cache.join(".gitignore"), "*\n").unwrap();
+        run_git(&root, &["add", "--force", "--", ".pytest_cache/README.md"]);
+        assert_eq!(check(), Some(Protection::TrackedFiles));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_unreadable_index_fails_closed() {
+        use std::os::unix::fs::PermissionsExt;
+        if unsafe { libc::geteuid() } == 0 {
+            return; // root can read anything
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        run_git(&root, &["init"]);
+        fs::write(root.join(".gitignore"), "out/\n").unwrap();
+        fs::create_dir(root.join("out")).unwrap();
+        fs::write(root.join("out/kept"), "tracked").unwrap();
+        run_git(&root, &["add", "--force", "--", ".gitignore", "out/kept"]);
+        let index = root.join(".git/index");
+        fs::set_permissions(&index, fs::Permissions::from_mode(0o000)).unwrap();
+        let result = VerifiedWorktrees::default().protection(&root, &root.join("out"));
+        fs::set_permissions(&index, fs::Permissions::from_mode(0o644)).unwrap();
+        assert!(result.is_err(), "{result:?}");
     }
 
     #[test]
