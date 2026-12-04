@@ -123,40 +123,44 @@ impl<W: Write> Reporter<W> {
                 plan.compression_enabled.then_some(plan.compressions.len()),
                 None,
             ),
-            Output::Largest { limit, .. } => {
-                let mut largest = BTreeMap::new();
-                let mut total_bytes = 0u128;
-                for item in &plan.candidates {
-                    let bytes = item.bytes();
-                    total_bytes += u128::from(bytes);
-                    let rank = (Reverse(bytes), item.path(root).as_os_str());
-                    if largest.len() == limit
-                        && largest
-                            .last_key_value()
-                            .is_some_and(|(last, _)| rank > *last)
-                    {
-                        continue;
-                    }
-                    largest.insert(rank, item);
-                    if largest.len() > limit {
-                        largest.pop_last();
-                    }
-                }
-                let shown = largest.len();
-                let shown_bytes = self.preview(root, largest.into_values())?;
-                self.summary(
-                    shown,
-                    shown_bytes,
-                    None,
-                    Some((count - shown, total_bytes - shown_bytes)),
-                )
-            }
+            Output::Largest { limit, .. } => self.largest(plan, limit),
             Output::ByDirectory { .. } => self.by_directory(plan),
             Output::Selected(_) => {
                 let bytes = self.preview(root, &plan.candidates)?;
                 self.summary(count, bytes, None, None)
             }
         }
+    }
+
+    /// Report the highest-ranked candidates and the full totals for the omitted candidates.
+    fn largest(&mut self, plan: &Plan, limit: usize) -> Result<()> {
+        let root = &plan.scope.root;
+        let mut largest = BTreeMap::new();
+        let mut total_bytes = 0u128;
+        for item in &plan.candidates {
+            let bytes = item.bytes();
+            total_bytes += u128::from(bytes);
+            let rank = (Reverse(bytes), item.path(root).as_os_str());
+            if largest.len() == limit
+                && largest
+                    .last_key_value()
+                    .is_some_and(|(last, _)| rank > *last)
+            {
+                continue;
+            }
+            largest.insert(rank, item);
+            if largest.len() > limit {
+                largest.pop_last();
+            }
+        }
+        let shown = largest.len();
+        let shown_bytes = self.preview(root, largest.into_values())?;
+        self.summary(
+            shown,
+            shown_bytes,
+            None,
+            Some((plan.candidates.len() - shown, total_bytes - shown_bytes)),
+        )
     }
 
     /// Group removal candidates by their first containing directory, using only plan paths.
