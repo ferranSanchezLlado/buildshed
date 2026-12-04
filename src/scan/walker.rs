@@ -164,17 +164,8 @@ impl Walker<'_> {
         let build_path =
             (allow_cleanup && build_files::possible_name(Path::new(name))).then(|| entry.path());
         if let Some(path) = &build_path
-            && !EntryMetadata::read(path)?.crosses_from(parent_metadata)?
-            && let Some(hint) = build_files::recognize(path, &self.scope.root)
-            && removal::protection_during_scan(&mut self.verified, dir, path).is_none()
+            && let Some(item) = self.build_file_candidate(dir, path, entry, parent_metadata)?
         {
-            let metadata = entry.metadata()?;
-            let item = FileCandidate {
-                path: self.relative(path)?,
-                bytes: metadata.len(),
-                identity: Identity::from_metadata(&metadata),
-                hint,
-            };
             return (self.emit)(Finding::Candidate(Candidate::File(item)));
         }
         let Some((options, review)) = review else {
@@ -198,6 +189,31 @@ impl Walker<'_> {
             path: path.strip_prefix(&self.scope.root)?,
             bytes,
         })
+    }
+
+    fn build_file_candidate(
+        &mut self,
+        dir: &Path,
+        path: &Path,
+        entry: &DirEntry,
+        parent_metadata: &EntryMetadata,
+    ) -> Result<Option<FileCandidate>> {
+        if EntryMetadata::read(path)?.crosses_from(parent_metadata)? {
+            return Ok(None);
+        }
+        let Some(hint) = build_files::recognize(path, &self.scope.root) else {
+            return Ok(None);
+        };
+        if removal::protection_during_scan(&mut self.verified, dir, path).is_some() {
+            return Ok(None);
+        }
+        let metadata = entry.metadata()?;
+        Ok(Some(FileCandidate {
+            path: self.relative(path)?,
+            bytes: metadata.len(),
+            identity: Identity::from_metadata(&metadata),
+            hint,
+        }))
     }
 
     /// Require both the source and destination names to be eligible in every enclosing repository.
