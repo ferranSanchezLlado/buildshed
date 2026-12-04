@@ -37,5 +37,4 @@ python3 scripts/npm-cache-corpus.py target/release/purgo \
   --baseline "$baseline/target/release/purgo" --snapshot /tmp/npm-cache-corpus.tsv
 ```
 
-
 The audit installs `react-scripts@5.0.1` with lifecycle scripts disabled and a fixed npm resolution cutoff (2026-12-01 UTC). It moves `node_modules` outside the scan root and copies the resulting cache and project files before either cleanup. Both runs count actual on-disk removals from the same input. It checks that `.npmrc`, `package.json`, `package-lock.json` and every cache index file survive byte-for-byte. The cutoff limits version drift; registry metadata, npm versions and platform-specific optional dependencies can still change a rerun's totals.
