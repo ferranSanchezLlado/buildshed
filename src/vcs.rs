@@ -6,15 +6,17 @@ mod index;
 
 use crate::protection::Protection;
 use crate::{Result, file_io::present};
-pub(crate) use git::{git, git_has_output};
+pub(crate) use git::{
+    canonical_absolute_path, git, git_marker, git_outputs, git_path, git_read, opaque_checkout,
+};
 use git::{git_command, join_git};
 use ignore::IgnoreProcess;
 use index::{INDEX_LIMIT, TOTAL_INDEX_LIMIT, TrackedPaths, git_tracked};
 use std::{
     collections::HashMap,
     ffi::{OsStr, OsString},
+    io,
     path::{Path, PathBuf},
-    process::Output,
 };
 
 pub(crate) const OTHER_VCS: [&str; 5] = [".hg", ".svn", ".bzr", "_darcs", ".jj"];
@@ -24,7 +26,8 @@ pub(crate) const OTHER_VCS: [&str; 5] = [".hg", ".svn", ".bzr", "_darcs", ".jj"]
 pub(crate) struct VerifiedWorktrees {
     roots: HashMap<PathBuf, IndexCache>,
     index_bytes: usize,
-    ignore: Option<(PathBuf, Option<IgnoreProcess>)>,
+    /// The ignore stream of the most recently queried owning worktree.
+    ignore: Option<(PathBuf, IgnoreProcess)>,
 }
 
 enum IndexCache {
@@ -39,39 +42,6 @@ impl VerifiedWorktrees {
         self.ancestor_protection(parent, path, true)
     }
 
-    /// Check whether a path is tracked, using a bounded index cache when available.
-    fn tracked(&mut self, root: &Path, relative: &OsStr, key: Option<&[u8]>) -> Result<bool> {
-        // The first lookup is always live, including when apply uses a fresh verifier.
-        if let Some(key) = key
-            && let Some(state @ IndexCache::Pending) = self.roots.get_mut(root)
-        {
-            let limit = INDEX_LIMIT.min(TOTAL_INDEX_LIMIT - self.index_bytes);
-            if let Some(index) = TrackedPaths::read(root, limit) {
-                let tracked = index.contains(key);
-                self.index_bytes += index.bytes_used();
-                *state = IndexCache::Ready(index);
-                return Ok(tracked);
-            }
-            *state = IndexCache::Unavailable;
-        }
-        git_tracked(root, relative)
-    }
-
-    /// Check ignore status using the reusable stream, falling back to a Git query.
-    fn ignored(&mut self, root: &Path, relative: &OsStr) -> Result<bool> {
-        let (_, process) = self
-            .ignore
-            .get_or_insert_with(|| (root.to_owned(), IgnoreProcess::start(root)));
-        if let Some(ignored) = process
-            .as_mut()
-            .and_then(|process| process.query(relative.as_encoded_bytes()))
-        {
-            return Ok(ignored);
-        }
-        // Do not retry a failed stream until the owning worktree changes.
-        *process = None;
-        ignore_status(root, git_check_ignore(root, relative)?)
-    }
     /// Check enclosing VCS markers and Git repositories for protection.
     fn ancestor_protection(
         &mut self,
@@ -117,29 +87,24 @@ impl VerifiedWorktrees {
         let bytes = relative.as_encoded_bytes();
         let key = (!bytes.is_empty() && bytes.is_ascii()).then_some(bytes);
         let state = self.roots.get(ancestor);
-        let cached = match (state, key) {
-            (Some(IndexCache::Ready(index)), Some(key)) => Some(index.contains(key)),
-            _ => None,
-        };
-        if check_ignore
-            && self
-                .ignore
-                .as_ref()
-                .is_some_and(|(root, _)| root != ancestor)
-        {
-            self.ignore = None;
-        }
-        if let Some(tracked) = cached {
-            if tracked {
+        if let (Some(IndexCache::Ready(index)), Some(key)) = (state, key) {
+            if index.contains(key) {
                 return Ok(Some(Protection::TrackedFiles));
             }
-            return Ok((check_ignore && !self.ignored(ancestor, relative)?)
-                .then_some(Protection::NotIgnored));
+            return Ok(
+                (check_ignore && !ignored(&mut self.ignore, ancestor, relative)?)
+                    .then_some(Protection::NotIgnored),
+            );
         }
 
         // These checks are independent reads. Bound concurrency to three commands:
         // root verification (when needed), index lookup, and owning ignore lookup.
         let need_verify = state.is_none();
+        let Self {
+            roots,
+            index_bytes,
+            ignore,
+        } = self;
         let (worktree, tracked, ignored) = std::thread::scope(|scope| {
             let worktree = need_verify.then(|| {
                 scope.spawn(|| {
@@ -150,11 +115,10 @@ impl VerifiedWorktrees {
                     )
                 })
             });
-            let ignored =
-                check_ignore.then(|| scope.spawn(|| git_check_ignore(ancestor, relative)));
-            let tracked = self.tracked(ancestor, relative, key);
+            let ignored = check_ignore.then(|| scope.spawn(|| ignored(ignore, ancestor, relative)));
+            let tracked = tracked(roots, index_bytes, ancestor, relative, key);
             let worktree = worktree.map(join_git).transpose()?;
-            let ignored = ignored.map(join_git).transpose()?;
+            let ignored = ignored.map(join_git);
             Ok::<_, Box<dyn std::error::Error>>((worktree, tracked?, ignored))
         })?;
 
@@ -167,30 +131,52 @@ impl VerifiedWorktrees {
         if tracked {
             return Ok(Some(Protection::TrackedFiles));
         }
+        Ok((ignored.transpose()? == Some(false)).then_some(Protection::NotIgnored))
+    }
+}
 
-        match ignored {
-            Some(output) => {
-                Ok((!ignore_status(ancestor, output)?).then_some(Protection::NotIgnored))
-            }
-            None => Ok(None),
+/// Check whether a path is tracked. The first lookup in a worktree is always live,
+/// including when apply uses a fresh verifier; the next one fills the bounded index cache.
+fn tracked(
+    roots: &mut HashMap<PathBuf, IndexCache>,
+    index_bytes: &mut usize,
+    root: &Path,
+    relative: &OsStr,
+    key: Option<&[u8]>,
+) -> Result<bool> {
+    if let Some(key) = key
+        && let Some(state @ IndexCache::Pending) = roots.get_mut(root)
+    {
+        let limit = INDEX_LIMIT.min(TOTAL_INDEX_LIMIT - *index_bytes);
+        if let Some(index) = TrackedPaths::read(root, limit) {
+            let tracked = index.contains(key);
+            *index_bytes += index.bytes_used();
+            *state = IndexCache::Ready(index);
+            return Ok(tracked);
         }
+        *state = IndexCache::Unavailable;
     }
+    git_tracked(root, relative)
 }
 
-/// Run `git check-ignore` for a path treated as a literal relative operand.
-fn git_check_ignore(root: &Path, relative: &OsStr) -> std::io::Result<Output> {
-    let mut operand = OsString::from("./");
-    operand.push(relative);
-    git(root, &["check-ignore", "-q", "--"], Some(&operand))
-}
-
-/// Convert `git check-ignore` exit status to whether the path is ignored.
-fn ignore_status(root: &Path, output: Output) -> Result<bool> {
-    match output.status.code() {
-        Some(0) => Ok(true),
-        Some(1) => Ok(false),
-        _ => Err(format!("git check-ignore failed at {root:?}").into()),
+/// Check ignore status with the owning worktree's reusable stream. A failed
+/// stream is an error and is discarded, so a later query starts a new one.
+fn ignored(
+    ignore: &mut Option<(PathBuf, IgnoreProcess)>,
+    root: &Path,
+    relative: &OsStr,
+) -> io::Result<bool> {
+    if !matches!(ignore, Some((owner, _)) if owner == root) {
+        *ignore = None;
+        *ignore = Some((root.to_owned(), IgnoreProcess::start(root)?));
     }
+    let answer = ignore
+        .as_mut()
+        .and_then(|(_, process)| process.query(relative.as_encoded_bytes()));
+    if answer.is_none() {
+        *ignore = None;
+    }
+    answer.ok_or_else(|| io::Error::other(format!("git check-ignore failed at {root:?}")))
 }
 
 /// Return whether `path` has no protecting VCS ancestor.
@@ -259,7 +245,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().canonicalize().unwrap();
         run_git(&root, &["init"]);
-        fs::write(root.join(".gitignore"), "first/\nsecond/\nthird/\n").unwrap();
+        fs::write(root.join(".gitignore"), "first/\nsecond/\nthird/\ncafé/\n").unwrap();
         for name in ["first", "second", "third", "café"] {
             fs::create_dir(root.join(name)).unwrap();
             fs::write(root.join(name).join("file"), "payload").unwrap();
@@ -283,14 +269,14 @@ mod tests {
             discovery.roots.get(&root),
             Some(IndexCache::Ready(_))
         ));
-        assert!(discovery.ignore.is_none());
+        // Even the first lookups use the ignore stream.
+        assert!(discovery.ignore.is_some());
         assert_eq!(
             discovery
                 .protection(&root, &root.join(".gitignore"))
                 .unwrap(),
             Some(Protection::TrackedFiles)
         );
-        assert!(discovery.ignore.is_none());
         assert_eq!(
             discovery.protection(&root, &root.join("third")).unwrap(),
             None
@@ -299,14 +285,12 @@ mod tests {
             discovery.protection(&root, &root.join("keep")).unwrap(),
             Some(Protection::NotIgnored)
         );
-        assert!(matches!(discovery.ignore, Some((_, Some(_)))));
         fs::write(root.join(".gitignore"), "*/\n!third/\n").unwrap();
         let mut fresh = VerifiedWorktrees::default();
         assert_eq!(
             fresh.protection(&root, &root.join("third")).unwrap(),
             Some(Protection::NotIgnored)
         );
-        assert!(fresh.ignore.is_none());
         assert_eq!(
             discovery.protection(&root, &root.join("café")).unwrap(),
             None
@@ -327,7 +311,7 @@ mod tests {
     }
 
     #[test]
-    fn broken_ignore_stream_falls_back_to_live_git_status() {
+    fn broken_ignore_stream_protects_and_restarts() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().canonicalize().unwrap();
         run_git(&root, &["init"]);
@@ -339,13 +323,18 @@ mod tests {
             .insert(root.clone(), IndexCache::Ready(index));
         // This Git command exits immediately without speaking the ignore protocol.
         let process = IgnoreProcess::spawn(git_command(&root, &["version"])).unwrap();
-        discovery.ignore = Some((root.clone(), Some(process)));
+        discovery.ignore = Some((root.clone(), process));
 
+        // A stream failure is an error, which discovery treats as protection.
+        assert_eq!(
+            crate::removal::protection_during_scan(&mut discovery, &root, &root.join("ignored")),
+            Some(Protection::VersionControlMetadata)
+        );
+        assert!(discovery.ignore.is_none());
         assert_eq!(
             discovery.protection(&root, &root.join("ignored")).unwrap(),
             None
         );
-        assert!(matches!(discovery.ignore, Some((_, None))));
         assert_eq!(
             discovery.protection(&root, &root.join("keep")).unwrap(),
             Some(Protection::NotIgnored)

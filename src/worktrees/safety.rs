@@ -1,10 +1,10 @@
 //! Safety checks for local state that would be lost or altered by checkout removal.
 
-use super::{Candidate, git_outputs};
+use super::Candidate;
 use crate::{
     Result,
     file_io::present,
-    vcs::{git, git_has_output},
+    vcs::{git, git_outputs, git_read},
 };
 use std::{ffi::OsStr, path::Path};
 
@@ -111,12 +111,13 @@ fn no_external_filters(checkout: &Path) -> Result<bool> {
             return Ok(false);
         };
         let pathspec = format!(":(top,attr:filter={driver})");
-        let (status, has_files) = git_has_output(
+        let (status, files) = git_read(
             checkout,
             &["ls-files", "-z", "--"],
             Some(OsStr::new(&pathspec)),
+            0,
         )?;
-        if !status.success() || has_files {
+        if !status.success() || files.is_none() {
             return Ok(false);
         }
     }

@@ -4,7 +4,7 @@ use crate::{
     Result,
     boundary::{EntryKind, EntryMetadata},
     relative_path::RelativePath,
-    removal, tree,
+    removal, tree, vcs,
     worktrees::{self, LinkedRoot},
 };
 use std::{
@@ -14,7 +14,7 @@ use std::{
 
 pub(super) fn inside_opaque_checkout(path: Option<&Path>) -> Result<bool> {
     for ancestor in path.into_iter().flat_map(Path::ancestors) {
-        if worktrees::opaque_checkout(ancestor)? {
+        if vcs::opaque_checkout(ancestor)? {
             return Ok(true);
         }
     }
@@ -35,7 +35,7 @@ pub(super) enum RouteTarget {
 
 impl ScanScope {
     fn blocks_descendants(&self, path: &Path) -> Result<bool> {
-        Ok(worktrees::opaque_checkout(path)? || removal::blocks_descendants(&self.root, path)?)
+        Ok(vcs::opaque_checkout(path)? || removal::blocks_descendants(&self.root, path)?)
     }
 
     /// In-root checkouts must obey the same traversal boundaries as other candidates.
@@ -96,7 +96,7 @@ impl ScanScope {
     pub(super) fn revalidate(&self) -> Result<()> {
         let changed = match &self.linked_root {
             Some(expected) => worktrees::linked_root(&self.root)?.as_ref() != Some(expected),
-            None => worktrees::opaque_checkout(&self.root)?,
+            None => vcs::opaque_checkout(&self.root)?,
         };
         if changed || inside_opaque_checkout(self.root.parent())? {
             return Err(format!("Git checkout scope changed: {:?}", self.root).into());

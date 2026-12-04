@@ -1,7 +1,10 @@
 //! Verifies that a checkout path corresponds to the expected linked-worktree registration.
 
-use super::{Candidate, LinkedRoot, git_marker, git_outputs};
-use crate::{Result, vcs::git};
+use super::{Candidate, LinkedRoot};
+use crate::{
+    Result,
+    vcs::{canonical_absolute_path, git, git_marker, git_outputs, git_path},
+};
 use std::{
     fs, io,
     path::{Path, PathBuf},
@@ -45,45 +48,29 @@ fn has_pointer(checkout: &Path) -> Result<bool> {
     Ok(git_marker(checkout)?.is_some_and(|marker| marker.is_file()))
 }
 
-/// Parse ordinary, unlocked, attached checkout records.
-fn parse_checkout<'a>(mut record: impl Iterator<Item = &'a [u8]>) -> Option<Registration> {
-    let path = listed_path(record.next()?)?;
-    let head = record.next()?.strip_prefix(b"HEAD ")?.into();
-    let branch = record.next()?.strip_prefix(b"branch refs/heads/")?;
-    if record.next().is_some() {
+/// Parse the fields after `worktree` of an ordinary, unlocked, attached checkout record.
+fn parse_checkout<'a>(
+    path: &Path,
+    mut fields: impl Iterator<Item = &'a [u8]>,
+) -> Option<Registration> {
+    let head = fields.next()?.strip_prefix(b"HEAD ")?.into();
+    let branch = fields.next()?.strip_prefix(b"branch refs/heads/")?;
+    if fields.next().is_some() {
         return None;
     }
     Some(Registration {
-        path,
+        path: path.to_owned(),
         branch: std::str::from_utf8(branch).ok()?.into(),
         head,
     })
 }
 
-/// List existing linked checkouts of a verified main repository.
-pub(crate) fn checkouts(owner: &Path) -> Result<Option<Vec<Registration>>> {
-    let list = git(owner, &["worktree", "list", "--porcelain", "-z"], None)?;
-    if !list.status.success() {
-        return Ok(None);
-    }
-    let mut records = records(&list.stdout);
-    let Some(mut main) = records.next() else {
-        return Ok(None);
-    };
-    if main.next().and_then(listed_path).as_deref() != Some(owner)
-        || main.any(|field| field == b"bare")
-    {
-        return Ok(None);
-    }
-    Ok(Some(records.filter_map(parse_checkout).collect()))
-}
+/// A linked checkout listed by Git, with its registration when it is ordinary.
+type Listed = (PathBuf, Option<Registration>);
 
-/// Verify an explicitly named linked root, including locked or detached roots.
-pub(crate) fn linked_root(path: &Path) -> Result<Option<LinkedRoot>> {
-    if !has_pointer(path)? {
-        return Ok(None);
-    }
-    let list = git(path, &["worktree", "list", "--porcelain", "-z"], None)?;
+/// Run `git worktree list` in `dir`; return the non-bare main worktree and linked records.
+fn worktree_list(dir: &Path) -> Result<Option<(PathBuf, Vec<Listed>)>> {
+    let list = git(dir, &["worktree", "list", "--porcelain", "-z"], None)?;
     if !list.status.success() {
         return Ok(None);
     }
@@ -94,10 +81,35 @@ pub(crate) fn linked_root(path: &Path) -> Result<Option<LinkedRoot>> {
     let Some(owner) = main.next().and_then(listed_path) else {
         return Ok(None);
     };
-    if owner == path
-        || main.any(|field| field == b"bare")
-        || !records.any(|mut record| record.next().and_then(listed_path).as_deref() == Some(path))
-    {
+    if main.any(|field| field == b"bare") {
+        return Ok(None);
+    }
+    let linked = records
+        .filter_map(|mut record| {
+            let path = record.next().and_then(listed_path)?;
+            let registration = parse_checkout(&path, record);
+            Some((path, registration))
+        })
+        .collect();
+    Ok(Some((owner, linked)))
+}
+
+/// List existing linked checkouts of a verified main repository.
+pub(crate) fn checkouts(owner: &Path) -> Result<Option<Vec<Registration>>> {
+    Ok(worktree_list(owner)?
+        .filter(|(main, _)| main == owner)
+        .map(|(_, linked)| linked.into_iter().filter_map(|(_, r)| r).collect()))
+}
+
+/// Verify an explicitly named linked root, including locked or detached roots.
+pub(crate) fn linked_root(path: &Path) -> Result<Option<LinkedRoot>> {
+    if !has_pointer(path)? {
+        return Ok(None);
+    }
+    let Some((owner, linked)) = worktree_list(path)? else {
+        return Ok(None);
+    };
+    if owner == path || !linked.iter().any(|(listed, _)| listed == path) {
         return Ok(None);
     }
     let Some(git_dir) = linked_git_dir(path, &owner)? else {
@@ -192,7 +204,8 @@ fn branch_matches_head(checkout: &Path, branch: &str, head: &[u8]) -> Result<boo
     )?)
 }
 
-/// Query Git for canonical absolute metadata paths, handling embedded newlines.
+/// Query Git for canonical absolute metadata paths. rev-parse has no NUL
+/// delimiter, so a path containing a newline yields `None` and is retained.
 fn physical_git_paths<const N: usize>(
     checkout: &Path,
     options: [&str; N],
@@ -206,53 +219,9 @@ fn physical_git_paths<const N: usize>(
     let Some(bytes) = result.stdout.strip_suffix(b"\n") else {
         return Ok(None);
     };
-    let lines: Vec<_> = bytes.split(|&b| b == b'\n').collect();
-    let paths = if lines.len() == N {
-        lines
-            .into_iter()
-            .map(canonical_absolute_path)
-            .collect::<Option<Vec<_>>>()
-    } else {
-        // rev-parse has no NUL delimiter. Ask individually for paths containing newlines.
-        let mut paths = Vec::new();
-        for option in options {
-            let result = git(
-                checkout,
-                &["rev-parse", "--path-format=absolute", option],
-                None,
-            )?;
-            let path = result
-                .stdout
-                .strip_suffix(b"\n")
-                .and_then(canonical_absolute_path);
-            let Some(path) = path.filter(|_| result.status.success()) else {
-                return Ok(None);
-            };
-            paths.push(path);
-        }
-        Some(paths)
-    };
+    let paths: Option<Vec<_>> = bytes
+        .split(|&b| b == b'\n')
+        .map(canonical_absolute_path)
+        .collect();
     Ok(paths.and_then(|paths| paths.try_into().ok()))
-}
-
-/// Convert bytes to a canonical absolute path, rejecting invalid or missing paths.
-fn canonical_absolute_path(bytes: &[u8]) -> Option<PathBuf> {
-    let path = git_path(bytes)?;
-    if !path.is_absolute() {
-        return None;
-    }
-    path.canonicalize().ok()
-}
-
-/// Interpret Git path bytes using the platform's native path encoding.
-pub(super) fn git_path(bytes: &[u8]) -> Option<&Path> {
-    #[cfg(unix)]
-    {
-        use std::{ffi::OsStr, os::unix::ffi::OsStrExt};
-        Some(Path::new(OsStr::from_bytes(bytes)))
-    }
-    #[cfg(not(unix))]
-    {
-        std::str::from_utf8(bytes).ok().map(Path::new)
-    }
 }
