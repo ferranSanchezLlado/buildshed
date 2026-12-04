@@ -177,7 +177,7 @@ fn empty_scan_has_zero_totals() {
     assert_eq!(
         rows,
         [
-            serde_json::json!({"v": 2, "type": "summary", "candidates": 0, "bytes": 0, "protected": 0})
+            serde_json::json!({"v": 1, "type": "summary", "candidates": 0, "bytes": 0, "protected": 0})
         ]
     );
     assert_eq!(run_ok("scan", empty.path(), &[]), "0 candidates, 0 B\n");
