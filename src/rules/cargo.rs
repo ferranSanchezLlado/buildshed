@@ -17,9 +17,10 @@ enum TargetDirConfig {
 
 /// One Cargo decision path for the default and configured output locations.
 /// Output markers are checked before walking project ancestry or reading config.
-pub(super) fn recognize(ctx: &Context<'_>) -> crate::Result<Option<super::Match>> {
+/// Called only after terminal dispatch has confirmed Cargo output markers.
+pub(super) fn recognize_claimed(ctx: &Context<'_>) -> crate::Result<Option<super::Match>> {
     let (parent, output, scope) = (ctx.parent, ctx.output, ctx.scope);
-    if !output.starts_with(scope) || !has_output_markers(output) {
+    if !output.starts_with(scope) {
         return Ok(None);
     }
     let Some(project) = super::ancestors_in_scope(parent, scope).find(|p| file(p, "Cargo.toml"))

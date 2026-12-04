@@ -14,9 +14,10 @@ pub(super) fn phpunit(ctx: &Context<'_>) -> Option<Match> {
 }
 
 /// Matches Composer's installed vendor tree in its configured location.
-pub(super) fn vendor(ctx: &Context<'_>) -> Option<Match> {
+/// Called only after terminal dispatch has confirmed Composer output markers.
+pub(super) fn vendor_claimed(ctx: &Context<'_>) -> Option<Match> {
     let (parent, output, scope) = (ctx.parent, ctx.output, ctx.scope);
-    if !output.starts_with(scope) || !has_output_markers(output) {
+    if !output.starts_with(scope) {
         return None;
     }
     let project = ancestors_in_scope(parent, scope).find(|p| file(p, "composer.json"))?;
@@ -29,17 +30,21 @@ pub(super) fn vendor(ctx: &Context<'_>) -> Option<Match> {
     };
     let project = project.canonicalize().ok()?;
     let candidate = output.canonicalize().ok()?;
-    if configured.as_os_str().is_empty()
-        || configured
-            .components()
-            .any(|c| matches!(c, std::path::Component::ParentDir))
-    {
+    if !is_safe_vendor_dir(&configured) {
         return None;
     }
     let expected = project.join(configured);
     // Compare literal components under the canonical owner, not a redirected config path.
     (expected.starts_with(&project) && expected == candidate)
         .then(|| Match::cache("composer install"))
+}
+
+/// Reject empty and traversing vendor-directory overrides before joining paths.
+fn is_safe_vendor_dir(path: &Path) -> bool {
+    !path.as_os_str().is_empty()
+        && !path
+            .components()
+            .any(|component| matches!(component, std::path::Component::ParentDir))
 }
 
 pub(super) fn has_output_markers(output: &Path) -> bool {

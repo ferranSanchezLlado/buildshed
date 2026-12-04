@@ -124,12 +124,12 @@ impl Rule {
 const RULES: &[Rule] = &[
     Rule::terminal(
         cargo::has_output_markers,
-        cargo::recognize,
+        cargo::recognize_claimed,
         cargo::MANIFESTS,
     ),
     Rule::terminal(
         composer::has_output_markers,
-        |ctx| Ok(composer::vendor(ctx)),
+        |ctx| Ok(composer::vendor_claimed(ctx)),
         composer::MANIFESTS,
     ),
     Rule::new(|ctx| Ok(composer::phpunit(ctx)), &[]),
