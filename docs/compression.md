@@ -8,7 +8,7 @@
 |---|---|
 | Native filesystem | Keeps paths working, but policies differ: [NTFS](https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/compact), [Btrfs](https://btrfs.readthedocs.io/en/latest/Compression.html), [OpenZFS](https://openzfs.github.io/openzfs-docs/Basic%20Concepts/Data%20Storage/Compression.html). Don't silently change them. |
 | gzip | Broad tools, lossless stream; [levels stop at 9](https://www.gnu.org/software/gzip/manual/gzip.html), so it doesn't map ten settings transparently. |
-| Zstandard stream | Standard [format](https://www.rfc-editor.org/rfc/rfc8878); [levels 1–10](https://github.com/facebook/zstd/blob/dev/programs/zstd.1.md). Use `.zst`; purgo `0` means **off**. Historical CLI required installed `zstd`. |
+| Zstandard stream | Standard [format](https://www.rfc-editor.org/rfc/rfc8878); [levels 1–10](https://github.com/facebook/zstd/blob/dev/programs/zstd.1.md). Use `.zst`; purgo accepts `--compress=1` … `--compress=10` (default 3). Historical CLI required installed `zstd`. |
 | Sidecar | Retains source but does not save space. Keep both after failed verification; sidecar alone is not deletion evidence. |
 
 ## Safety and limits

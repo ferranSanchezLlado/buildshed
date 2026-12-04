@@ -18,25 +18,29 @@ A real session on a small Git repository:
 
 ```console
 $ purgo projects
-CANDIDATE 209.8 MiB  "api/target"  [cargo build [--release]]
-REVIEW    114.4 MiB  "logs/server.log"
-CANDIDATE  90.6 MiB  "web/node_modules"  [npm ci]
-CANDIDATE   2.9 MiB  "ml/__pycache__"  [rebuild this directory from its Python source files]
-WORKTREE      366 B  ".worktrees/old-experiment"  [old-experiment]
+CANDIDATE   209.8 MiB  "api/target"  [cargo build [--release]]
+REVIEW      114.4 MiB  "logs/server.log"
+CANDIDATE    90.6 MiB  "web/node_modules"  [npm ci]
+CANDIDATE     2.9 MiB  "ml/__pycache__"  [rebuild this directory from its Python source files]
+WORKTREE        366 B  ".worktrees/old-experiment"  [old-experiment]
 4 candidates, 303.3 MiB
 1 protected (use -v to list)
 $ purgo clean projects
 ...same preview...
 Delete 4 outputs (303.3 MiB)? [y/N] y
-DELETED       366 B  ".worktrees/old-experiment"
-DELETED   209.8 MiB  "api/target"
-DELETED     2.9 MiB  "ml/__pycache__"
-DELETED    90.6 MiB  "web/node_modules"
+DELETED         366 B  ".worktrees/old-experiment"
+DELETED     209.8 MiB  "api/target"
+DELETED       2.9 MiB  "ml/__pycache__"
+DELETED      90.6 MiB  "web/node_modules"
 Deleted 4 outputs (303.3 MiB).
 ```
 
 The protected entry was `sdk/`, which holds a `.purgokeep` file. The hint in
 brackets says how to rebuild each output. Sizes are logical bytes, largest first.
+
+Outputs written in the last 7 days are kept, so a fresh build is not
+deleted out from under you. The summary counts them, for example
+`2 modified within 7d (use --older-than 0 to include)`.
 
 ## What it finds
 
@@ -120,7 +124,7 @@ During `clean`, `DELETED` and `COMPRESSED` lines report each change.
 
 ```console
 $ purgo app --older-than 0 --json
-{"v":1,"type":"candidate","path":{"text":"app/target"},"bytes":5000003,"hint":"cargo build [--release]"}
+{"v":1,"type":"candidate","path":{"text":"target"},"bytes":5000003,"hint":"cargo build [--release]"}
 {"v":1,"type":"summary","candidates":1,"bytes":5000003,"protected":0}
 ```
 
@@ -130,16 +134,16 @@ never overwrites an existing file and leaves the `.zst` in place:
 
 ```console
 $ purgo clean projects --compress=7 --yes
-COMPRESS  114.4 MiB  "logs/server.log"  [level 7]
+COMPRESS    114.4 MiB  "logs/server.log"  [level 7]
 0 candidates, 0 B
 1 compression candidate
 1 protected (use -v to list)
-COMPRESSED 114.4 MiB saved  "logs/server.log"
-Deleted 0 outputs (0 B).
+COMPRESSED  114.4 MiB  "logs/server.log"  [saved]
 Compressed 1 file (114.4 MiB saved).
 $ purgo unpack projects/logs/server.log.zst
+UNPACKED  "projects/logs/server.log"
 $ purgo unpack projects/logs/server.log.zst
-error: output already exists: "projects/logs/server.log"
+error: "projects/logs/server.log.zst": output already exists: "projects/logs/server.log"
 ```
 
 ## Development

@@ -14,8 +14,8 @@ fn candidates_print_largest_first_with_iec_sizes_and_rebuild_hints() {
     cargo_output(&tmp.path().join("z-app"), 1024);
     assert_eq!(
         run_ok("scan", tmp.path(), &[]),
-        "CANDIDATE   1.0 KiB  \"z-app/target\"  [cargo build [--release]]\n\
-         CANDIDATE     512 B  \"a-web/node_modules\"  [npm ci]\n\
+        "CANDIDATE     1.0 KiB  \"z-app/target\"  [cargo build [--release]]\n\
+         CANDIDATE       512 B  \"a-web/node_modules\"  [npm ci]\n\
          2 candidates, 1.5 KiB\n"
     );
 }
@@ -71,7 +71,7 @@ fn sized_records_sort_by_bytes_then_path_in_text_and_json() {
         text.lines()
             .nth(1)
             .unwrap()
-            .starts_with("REVIEW        500 B  ")
+            .starts_with("REVIEW          500 B  ")
     );
     assert!(text.lines().nth(2).unwrap().contains(&format!("{a:?}")));
 }
@@ -81,10 +81,13 @@ fn protected_count_is_summarised_without_verbose() {
     let tmp = tempdir().unwrap();
     cargo_output(&tmp.path().join("app"), 1024);
     node_output(&tmp.path().join("web"), 512);
-    // The default cutoff protects both freshly written outputs.
+    write(&tmp.path().join("sdk/.purgokeep"), "");
+    // The default cutoff keeps both fresh outputs; the summary says how to include them.
     assert_eq!(
         ok(bin().arg("scan").arg(tmp.path())),
-        "0 candidates, 0 B\n2 protected (use -v to list)\n"
+        "0 candidates, 0 B\n\
+         2 modified within 7d (use --older-than 0 to include)\n\
+         1 protected (use -v to list)\n"
     );
 }
 
@@ -174,4 +177,28 @@ fn active_and_unselected_outputs_are_not_reviewed_inside() {
         let out = ok(bin().arg("scan").arg(tmp.path()).args(flags));
         assert!(!out.contains("REVIEW"), "{flags:?}:\n{out}");
     }
+}
+
+#[test]
+fn closed_stdout_ends_quietly() {
+    use std::process::Stdio;
+    let tmp = tempdir().unwrap();
+    for i in 0..200 {
+        cargo_output(&tmp.path().join(format!("p{i}")), 1024);
+    }
+    let mut child = bin()
+        .args(["scan", "--older-than", "0"])
+        .arg(tmp.path())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    drop(child.stdout.take()); // like `purgo | head -0`
+    let out = child.wait_with_output().unwrap();
+    assert!(out.status.success(), "{out:?}");
+    assert!(
+        out.stderr.is_empty(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
 }

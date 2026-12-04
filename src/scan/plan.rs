@@ -114,7 +114,11 @@ impl Plan {
             .iter()
             .find(|path| unmatched.contains(path.as_os_str()))
         {
-            return Err(format!("not a verified removal candidate: {path:?}").into());
+            return Err(format!(
+                "not a candidate in this preview: {path:?}; use a path exactly as \
+                 `purgo DIR` prints it (relative to DIR); `-v` lists protected paths"
+            )
+            .into());
         }
         Ok(self)
     }

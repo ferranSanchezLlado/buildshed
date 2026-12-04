@@ -15,7 +15,11 @@ pub(crate) fn run() -> Result<()> {
     match cli.command.unwrap_or(Action::Scan(cli.preview)) {
         Action::Scan(preview) => preview.run(),
         Action::Clean(clean) => clean.run(),
-        Action::Unpack { file } => unpack::unpack(&file),
+        Action::Unpack { file } => {
+            let restored = unpack::unpack(&file).map_err(|error| format!("{file:?}: {error}"))?;
+            writeln!(std::io::stdout(), "UNPACKED  {restored:?}")?;
+            Ok(())
+        }
         Action::Completions { shell } => {
             let mut command = Cli::command();
             let name = command.get_name().to_owned();
@@ -48,7 +52,7 @@ enum Action {
     Scan(Preview),
     /// Preview, confirm, then delete verified outputs and stale worktrees.
     Clean(Clean),
-    /// Decode a `.zst` archive beside itself without replacing an existing path (Linux/macOS/Windows).
+    /// Restore a `.zst` archive beside itself; never replaces an existing file.
     Unpack { file: PathBuf },
     /// Print a shell completion script.
     Completions { shell: clap_complete::Shell },
@@ -87,14 +91,14 @@ impl Clean {
         let selection = (!self.candidate.is_empty()).then_some(self.candidate.as_slice());
         let plan = self.args.scan(selection, false)?;
         if plan.is_empty() {
-            println!("Nothing to clean.");
+            writeln!(std::io::stdout(), "Nothing to clean.")?;
             return Ok(());
         }
         if !self.yes {
             let stdin = std::io::stdin();
             let is_terminal = stdin.is_terminal();
             if !plan.confirm(stdin.lock(), std::io::stderr().lock(), is_terminal)? {
-                println!("Nothing changed.");
+                writeln!(std::io::stdout(), "Nothing changed.")?;
                 return Ok(());
             }
         }
@@ -125,7 +129,7 @@ struct ScanArgs {
     /// Report files at or above SIZE for review; also the compression threshold (e.g. `50MiB`).
     #[arg(long, value_name = "SIZE", default_value = "50MiB", value_parser = parse_size)]
     large: u64,
-    /// Archive large files with zstd at LEVEL 1–10 (default 3). Preview only in `scan`.
+    /// Archive large files with zstd at LEVEL 1–10 (default 3; write `--compress=7`). Preview only in `scan`.
     #[arg(long, value_name = "LEVEL", num_args = 0..=1, require_equals = true, default_missing_value = "3", value_parser = clap::value_parser!(u8).range(1..=10))]
     compress: Option<u8>,
     /// Also list protected paths.

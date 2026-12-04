@@ -7,7 +7,8 @@ use tempfile::NamedTempFile;
 
 /// Decode `archive` into the adjacent path obtained by removing its `.zst` suffix.
 /// The destination is published atomically and durably, and is never replaced.
-pub(crate) fn unpack(archive: &Path) -> crate::Result<()> {
+/// Returns the restored path.
+pub(crate) fn unpack(archive: &Path) -> crate::Result<PathBuf> {
     let dest = destination(archive)?;
     let source = crate::fs::open_regular(archive)?;
     if crate::fs::present(&dest)? {
@@ -19,10 +20,11 @@ pub(crate) fn unpack(archive: &Path) -> crate::Result<()> {
     if !super::sys::security_matches(&source, temp.as_file())? {
         return Err("unpacked file would inherit different security settings".into());
     }
-    zstd::stream::copy_decode(source, temp.as_file())?;
+    zstd::stream::copy_decode(source, temp.as_file())
+        .map_err(|error| format!("not a valid zstd archive: {error}"))?;
     temp.as_file().sync_all()?;
     super::sys::publish(temp, &dest)?;
-    Ok(())
+    Ok(dest)
 }
 
 /// Strips `.zst`, refusing names that would leave nothing, `.` or `..`.

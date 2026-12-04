@@ -71,7 +71,9 @@ pub(crate) fn scan(root: &Path, options: &Options, selection: Option<&[PathBuf]>
     }
 
     let tools = rules::ToolFilter::new(&options.only);
-    let root = root.canonicalize()?;
+    let root = root
+        .canonicalize()
+        .map_err(|error| format!("cannot scan {root:?}: {error}"))?;
     protection::check_scan_root(&root)?;
     let root_metadata = EntryMetadata::read(&root)?;
     if !matches!(root_metadata.kind, EntryKind::Directory) {
@@ -132,7 +134,10 @@ pub(crate) fn scan(root: &Path, options: &Options, selection: Option<&[PathBuf]>
     if let Some(paths) = selection {
         plan = plan.select(paths)?;
     }
-    Reporter::new(std::io::stdout().lock(), options.json, options.verbose)
-        .preview(&plan, &preview)?;
+    Reporter::new(std::io::stdout().lock(), options.json, options.verbose).preview(
+        &plan,
+        &preview,
+        options.older_than,
+    )?;
     Ok(plan)
 }

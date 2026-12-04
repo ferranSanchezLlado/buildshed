@@ -88,7 +88,8 @@ impl Plan {
                 Candidate::File(item) => self.remove_file(item),
             }
             .map_err(|err| {
-                format!("stopped at {path:?}: {err}; {deleted} prior candidates deleted")
+                let deleted = super::report::plural(deleted, "prior candidate", "prior candidates");
+                format!("stopped at {path:?}: {err}; {deleted} deleted")
             })?;
             bytes += u128::from(item.bytes());
             report.emit(Event::Deleted {

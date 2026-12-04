@@ -8,6 +8,7 @@ use std::{
     fmt,
     io::Write,
     path::{Path, PathBuf},
+    time::Duration,
 };
 
 /// Preview records that are not part of the [`Plan`], in discovery order.
@@ -150,10 +151,25 @@ pub(super) enum Event<'a> {
     },
 }
 
+/// An `--older-than` duration in days, or in hours when not whole days.
+struct Age(Duration);
+
+impl fmt::Display for Age {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let secs = self.0.as_secs();
+        if secs.is_multiple_of(86400) {
+            write!(f, "{}d", secs / 86400)
+        } else {
+            write!(f, "{}h", secs.div_ceil(3600))
+        }
+    }
+}
+
 impl fmt::Display for Event<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let sized = |f: &mut fmt::Formatter<'_>, label: &str, bytes: u64, path: &Path| {
-            write!(f, "{label:<9}{:>10}  {path:?}", Size(bytes.into()))
+            // Labels are at most 10 wide and sizes at most 10; always keep a gap.
+            write!(f, "{label:<10} {:>10}  {path:?}", Size(bytes.into()))
         };
         match self {
             Self::Candidate { path, bytes, hint } => {
@@ -198,20 +214,27 @@ impl fmt::Display for Event<'_> {
             Self::Compressed {
                 path,
                 saved: Some(saved),
-            } => write!(f, "COMPRESSED{:>10} saved  {path:?}", Size((*saved).into())),
+            } => {
+                sized(f, "COMPRESSED", *saved, path)?;
+                write!(f, "  [saved]")
+            }
             Self::Compressed { path, saved: None } => write!(f, "NOT COMPRESSED  {path:?}"),
             Self::CleanSummary {
                 deleted,
                 bytes,
                 compressed,
             } => {
-                let deleted = plural(*deleted, "output", "outputs");
-                write!(f, "Deleted {deleted} ({}).", Size(*bytes))?;
+                let mut lines = Vec::new();
+                // A compression-only run need not report zero deletions.
+                if *deleted > 0 || compressed.is_none() {
+                    let deleted = plural(*deleted, "output", "outputs");
+                    lines.push(format!("Deleted {deleted} ({}).", Size(*bytes)));
+                }
                 if let Some((count, saved)) = compressed {
                     let count = plural(*count, "file", "files");
-                    write!(f, "\nCompressed {count} ({} saved).", Size(*saved))?;
+                    lines.push(format!("Compressed {count} ({} saved).", Size(*saved)));
                 }
-                Ok(())
+                f.write_str(&lines.join("\n"))
             }
         }
     }
@@ -276,7 +299,7 @@ impl<W: Write> Reporter<W> {
     ///
     /// JSON always includes protected records, before the sized ones; text lists
     /// them after the sized records when verbose, and otherwise only counts them.
-    pub(super) fn preview(&mut self, plan: &Plan, preview: &Preview) -> Result<()> {
+    pub(super) fn preview(&mut self, plan: &Plan, preview: &Preview, age: Duration) -> Result<()> {
         let root = &plan.scope.root;
         let mut sized: Vec<_> = plan
             .candidates
@@ -322,8 +345,27 @@ impl<W: Write> Reporter<W> {
             compression_candidates: plan.compression_enabled.then_some(plan.compressions.len()),
             protected,
         })?;
-        if !self.json && !self.verbose && protected > 0 {
-            writeln!(self.writer, "{protected} protected (use -v to list)")?;
+        if !self.json && !self.verbose {
+            // Fresh outputs are the usual first-run surprise; say how to include them.
+            let recent = preview
+                .protected
+                .iter()
+                .filter(|(_, reason)| *reason == Protection::RecentlyModified)
+                .count();
+            if recent > 0 {
+                writeln!(
+                    self.writer,
+                    "{recent} modified within {} (use --older-than 0 to include)",
+                    Age(age)
+                )?;
+            }
+            if protected > recent {
+                writeln!(
+                    self.writer,
+                    "{} protected (use -v to list)",
+                    protected - recent
+                )?;
+            }
         }
         self.writer.flush()?;
         Ok(())
@@ -365,7 +407,7 @@ mod tests {
     fn render(plan: &Plan, preview: &Preview, json: bool, verbose: bool) -> String {
         let mut output = Vec::new();
         Reporter::new(&mut output, json, verbose)
-            .preview(plan, preview)
+            .preview(plan, preview, Duration::from_secs(7 * 86400))
             .unwrap();
         String::from_utf8(output).unwrap()
     }
@@ -386,6 +428,12 @@ mod tests {
             assert_eq!(Size(bytes).to_string(), expected);
         }
         assert_eq!(format!("{:>10}|", Size(512)), "     512 B|");
+        // The widest size and widest label still keep a separating space.
+        let widest = Event::Compressed {
+            path: Path::new("x"),
+            saved: Some(1023 * (1 << 20) + 900 * 1024),
+        };
+        assert_eq!(widest.to_string(), r#"COMPRESSED 1023.9 MiB  "x"  [saved]"#);
     }
 
     #[test]
@@ -430,13 +478,13 @@ mod tests {
         assert_eq!(
             lines,
             [
-                r#"CANDIDATE   1.7 GiB  "cli/target"  [cargo build]"#,
-                r#"WORKTREE   12.0 MiB  "/abs/wt"  [topic]"#,
-                r#"COMPRESS   80.0 MiB  "cli/target"  [level 3]"#,
-                r#"REVIEW     60.0 MiB  "cli/target""#,
+                r#"CANDIDATE     1.7 GiB  "cli/target"  [cargo build]"#,
+                r#"WORKTREE     12.0 MiB  "/abs/wt"  [topic]"#,
+                r#"COMPRESS     80.0 MiB  "cli/target"  [level 3]"#,
+                r#"REVIEW       60.0 MiB  "cli/target""#,
                 r#"PROTECTED  "cli/target"  [keep marker]"#,
-                r#"DELETED       512 B  "cli/target""#,
-                r#"COMPRESSED  12.0 MiB saved  "cli/target""#,
+                r#"DELETED         512 B  "cli/target""#,
+                r#"COMPRESSED   12.0 MiB  "cli/target"  [saved]"#,
                 r#"NOT COMPRESSED  "cli/target""#,
             ]
         );
@@ -472,10 +520,10 @@ mod tests {
         assert_eq!(
             render(&plan, &preview, false, false),
             concat!(
-                "CANDIDATE   4.0 KiB  \"big.o\"  [compiler object]\n",
-                "REVIEW      2.0 KiB  \"disk.iso\"\n",
-                "CANDIDATE      10 B  \"a.o\"  [compiler object]\n",
-                "CANDIDATE      10 B  \"b.o\"  [compiler object]\n",
+                "CANDIDATE     4.0 KiB  \"big.o\"  [compiler object]\n",
+                "REVIEW        2.0 KiB  \"disk.iso\"\n",
+                "CANDIDATE        10 B  \"a.o\"  [compiler object]\n",
+                "CANDIDATE        10 B  \"b.o\"  [compiler object]\n",
                 "3 candidates, 4.0 KiB\n",
                 "2 protected (use -v to list)\n",
             )

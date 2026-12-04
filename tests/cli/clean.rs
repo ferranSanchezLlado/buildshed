@@ -37,7 +37,8 @@ fn clean_with_yes_deletes_and_reports_total() {
     let out = clean(tmp.path());
     assert!(!tmp.path().join("target").exists());
     assert!(
-        out.lines().any(|l| l == "DELETED     1.0 KiB  \"target\""),
+        out.lines()
+            .any(|l| l == "DELETED       1.0 KiB  \"target\""),
         "{out}"
     );
     assert_eq!(out.lines().last(), Some("Deleted 1 output (1.0 KiB)."));
