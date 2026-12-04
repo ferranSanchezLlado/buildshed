@@ -3,11 +3,9 @@
 
 use serde_json::Value;
 use std::{
-    fs::{self, File, FileTimes},
     io::Write,
     path::Path,
     process::{Command, Output, Stdio},
-    time::{Duration, SystemTime},
 };
 use tempfile::tempdir;
 
@@ -87,8 +85,14 @@ fn node_output(dir: &Path, bytes: usize) {
 }
 
 /// Sets the mtime of `path` and everything below it to `days` days ago,
-/// children before their parent directory.
+/// children before their parent directory. Unix only: Windows cannot open
+/// directories with `File::open`.
+#[cfg(unix)]
 fn age(path: &Path, days: u64) {
+    use std::{
+        fs::{self, File, FileTimes},
+        time::{Duration, SystemTime},
+    };
     if path.is_dir() {
         for entry in fs::read_dir(path).unwrap() {
             age(&entry.unwrap().path(), days);
