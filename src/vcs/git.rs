@@ -4,12 +4,30 @@ use std::{
     fs, io,
     io::Read,
     path::{Path, PathBuf},
-    process::{Command, ExitStatus, Output, Stdio},
+    process::{Child, Command, ExitStatus, Output, Stdio},
+    sync::{Mutex, PoisonError},
 };
 
 /// Run Git in `root` with repository hooks and inherited Git overrides disabled.
 pub(crate) fn git(root: &Path, args: &[&str], path: Option<&OsStr>) -> io::Result<Output> {
-    git_command(root, args).args(path).output()
+    let mut cmd = git_command(root, args);
+    cmd.args(path)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    spawn(&mut cmd)?.wait_with_output()
+}
+
+/// Start a Git child while no other thread is starting one.
+///
+/// macOS has no `pipe2`, so std sets close-on-exec on new pipe ends only after
+/// creating them. A concurrent spawn can inherit another command's pipe end in
+/// that window; if the long-lived `check-ignore` process inherits it, a reader
+/// of the other command never sees EOF.
+pub(super) fn spawn(cmd: &mut Command) -> io::Result<Child> {
+    static SPAWN: Mutex<()> = Mutex::new(());
+    let _guard = SPAWN.lock().unwrap_or_else(PoisonError::into_inner);
+    cmd.spawn()
 }
 
 /// Run Git with stdin and stderr closed, keeping at most `limit` bytes of stdout.
@@ -20,12 +38,13 @@ pub(crate) fn git_read(
     path: Option<&OsStr>,
     limit: usize,
 ) -> io::Result<(ExitStatus, Option<Vec<u8>>)> {
-    let mut child = git_command(root, args)
-        .args(path)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()?;
+    let mut child = spawn(
+        git_command(root, args)
+            .args(path)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null()),
+    )?;
     let mut stdout = Vec::new();
     let read = child
         .stdout

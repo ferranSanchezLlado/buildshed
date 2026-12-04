@@ -1,5 +1,5 @@
 //! Persistent, bounded Git ignore checks for paths within a worktree.
-use super::git_command;
+use super::{git::spawn, git_command};
 use std::{
     io::{self, BufRead, BufReader, Read, Write},
     path::Path,
@@ -39,11 +39,12 @@ impl IgnoreProcess {
 
     /// Start a query process and its response-reading worker.
     pub(super) fn spawn(mut command: Command) -> io::Result<Self> {
-        let mut child = command
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()?;
+        let mut child = spawn(
+            command
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::null()),
+        )?;
         let mut input = child.stdin.take().expect("piped stdin");
         let mut output = BufReader::new(child.stdout.take().expect("piped stdout"));
         let (requests, incoming) = mpsc::channel::<Vec<u8>>();
@@ -140,8 +141,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
         assert!(
-            git_command(root, &["init"])
-                .output()
+            super::super::git(root, &["init"], None)
                 .unwrap()
                 .status
                 .success()
