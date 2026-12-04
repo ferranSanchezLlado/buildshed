@@ -5,7 +5,7 @@ mod ignore;
 mod index;
 
 use crate::protection::Protection;
-use crate::{Result, file_io::present};
+use crate::{Result, fs::present};
 pub(crate) use git::{git, git_has_output};
 use git::{git_command, join_git};
 use ignore::IgnoreProcess;

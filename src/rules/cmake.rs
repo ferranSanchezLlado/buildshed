@@ -24,7 +24,7 @@ pub(super) fn configured(ctx: &Context<'_>) -> Option<super::Match> {
     if !file(ctx.output, "CMakeCache.txt") || !file(ctx.output, "CMakeFiles/cmake.check_cache") {
         return None;
     }
-    let bytes = crate::file_io::read_regular(&ctx.output.join("CMakeCache.txt"), 512 * 1024)?;
+    let bytes = crate::fs::read_regular(&ctx.output.join("CMakeCache.txt"), 512 * 1024)?;
     let text = std::str::from_utf8(&bytes).ok()?;
     let cached = |key| {
         let mut values = text.lines().filter_map(|line| line.strip_prefix(key));

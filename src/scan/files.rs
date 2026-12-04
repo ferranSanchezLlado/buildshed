@@ -25,7 +25,7 @@ pub(super) fn generated_object(path: &Path, scope: &Path) -> bool {
     // Open without following a final symlink, then inspect only a fixed-size
     // header through this descriptor. The metadata check also rejects devices
     // and other non-regular objects.
-    let Ok(mut file) = crate::file_io::open_regular(path) else {
+    let Ok(mut file) = crate::fs::open_regular(path) else {
         return false;
     };
     let mut header = [0; HEADER_BYTES];
@@ -73,7 +73,7 @@ pub(super) fn generated_object(path: &Path, scope: &Path) -> bool {
 }
 
 fn literal_make_rule(makefile: &Path, owner: &Path, output: &Path) -> bool {
-    let Some(bytes) = crate::file_io::read_regular(makefile, 128 * 1024) else {
+    let Some(bytes) = crate::fs::read_regular(makefile, 128 * 1024) else {
         return false;
     };
     let Ok(text) = std::str::from_utf8(&bytes) else {

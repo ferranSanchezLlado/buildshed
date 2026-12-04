@@ -55,7 +55,7 @@ const MANIFEST_LIMIT: u64 = 256 * 1024;
 
 fn configured_vendor_dir(project: &Path) -> Option<std::path::PathBuf> {
     let path = project.join("composer.json");
-    let bytes = crate::file_io::read_regular(&path, MANIFEST_LIMIT)?;
+    let bytes = crate::fs::read_regular(&path, MANIFEST_LIMIT)?;
     let value: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
     value.as_object()?;
     if let Some(config) = value.get("config") {

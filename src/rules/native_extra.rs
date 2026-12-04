@@ -31,8 +31,8 @@ fn zig_cache(ctx: &Context<'_>) -> io::Result<bool> {
     if !file(ctx.parent, "build.zig")
         || !directory(ctx.output, "h")
         || !directory(ctx.output, "o")
-        || crate::file_io::present(&ctx.output.join("b"))?
-        || crate::file_io::present(&ctx.output.join("p"))?
+        || crate::fs::present(&ctx.output.join("b"))?
+        || crate::fs::present(&ctx.output.join("p"))?
     {
         return Ok(false);
     }
@@ -98,7 +98,7 @@ fn bazel_output(ctx: &Context<'_>) -> io::Result<bool> {
     }
     let workspace_path = workspace.as_os_str().as_encoded_bytes();
     let mut recorded_path = Vec::new();
-    crate::file_io::open_regular(&output_base.join(marker))?
+    crate::fs::open_regular(&output_base.join(marker))?
         .take(workspace_path.len() as u64 + 1)
         .read_to_end(&mut recorded_path)?;
     if recorded_path != workspace_path {
@@ -112,5 +112,5 @@ fn bazel_output(ctx: &Context<'_>) -> io::Result<bool> {
     } else {
         output_base.join("server")
     };
-    Ok(!crate::file_io::present(&daemon_state)?)
+    Ok(!crate::fs::present(&daemon_state)?)
 }

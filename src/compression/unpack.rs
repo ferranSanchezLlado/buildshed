@@ -6,27 +6,23 @@ use std::path::{Path, PathBuf};
 use tempfile::NamedTempFile;
 
 /// Decode `archive` into the adjacent path obtained by removing its `.zst` suffix.
-/// The destination is published atomically and is never replaced.
+/// The destination is published atomically and durably, and is never replaced.
 pub(crate) fn unpack(archive: &Path) -> crate::Result<()> {
     let dest = destination(archive)?;
-    let parent = archive
-        .parent()
-        .filter(|p| !p.as_os_str().is_empty())
-        .unwrap_or(Path::new("."));
-
-    let source = crate::file_io::open_regular(archive)?;
-    if crate::file_io::present(&dest)? {
+    let source = crate::fs::open_regular(archive)?;
+    if crate::fs::present(&dest)? {
         return Err(format!("output already exists: {dest:?}").into());
     }
 
-    let temp = NamedTempFile::with_prefix_in(crate::compression::TEMP_PREFIX, parent)?;
+    let temp = NamedTempFile::with_prefix_in(super::TEMP_PREFIX, super::parent_dir(archive))?;
+    // Do not expose the decoded bytes through a more permissive inherited descriptor.
     #[cfg(windows)]
-    if !crate::compression::unpack_security_matches(&source, temp.as_file())? {
+    if !super::windows::security_matches(&source, temp.as_file())? {
         return Err("unpacked file would inherit different security settings".into());
     }
     zstd::stream::copy_decode(source, temp.as_file())?;
     temp.as_file().sync_all()?;
-    temp.persist_noclobber(&dest).map_err(|error| error.error)?;
+    super::publish(temp, &dest)?;
     Ok(())
 }
 

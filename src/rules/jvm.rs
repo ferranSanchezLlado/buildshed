@@ -44,7 +44,7 @@ pub(super) fn maven(ctx: &Context<'_>) -> Option<super::Match> {
 
 fn maven_build_directory(project: &Path) -> Option<PathBuf> {
     let path = project.join("pom.xml");
-    let xml = crate::file_io::read_regular(&path, 128 * 1024)?;
+    let xml = crate::fs::read_regular(&path, 128 * 1024)?;
     let doc = roxmltree::Document::parse(std::str::from_utf8(&xml).ok()?).ok()?;
     let root = doc.root_element();
     if root.tag_name().name() != "project"

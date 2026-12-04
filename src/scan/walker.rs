@@ -7,14 +7,11 @@ use super::{
 };
 use crate::{
     Result,
-    boundary::{EntryKind, EntryMetadata},
     compression::{self, eligible::Stamp},
-    file_io::present,
-    protection::Protection,
-    relative_path::RelativePath,
+    fs::{EntryKind, EntryMetadata, Identity, RelativePath, present},
+    protection::{self, KEEP_MARKER, Protection},
     removal::{self, Decision},
     rules::review::{self, ReviewFiles},
-    tree::{self, Identity},
     vcs::VerifiedWorktrees,
     worktrees::{self, Inspection},
 };
@@ -57,7 +54,7 @@ pub(super) fn discover(
         walker.protected(&scope.root, Protection::KeepMarker)?;
     }
     if let Some(linked) = &scope.linked_root
-        && !tree::kept_by_ancestor(&scope.root)?
+        && !protection::kept_by_ancestor(&scope.root)?
     {
         walker.visit_project(&linked.owner)?;
     }
@@ -79,7 +76,7 @@ impl Walker<'_> {
         metadata: &EntryMetadata,
         mut allow_cleanup: bool,
     ) -> Result<()> {
-        if tree::administrative_dir(dir)? {
+        if protection::administrative_dir(dir)? {
             return Ok(());
         }
         let mut entries = fs::read_dir(dir)?
@@ -90,7 +87,7 @@ impl Walker<'_> {
             Some(_) if dir != self.scope.root || self.scope.linked_root.is_none() => return Ok(()),
             _ => false,
         };
-        if allow_cleanup && entries.iter().any(|(name, _)| name == tree::KEEP_MARKER) {
+        if allow_cleanup && entries.iter().any(|(name, _)| name == KEEP_MARKER) {
             self.protected(dir, Protection::KeepMarker)?;
             allow_cleanup = false;
         }
@@ -107,7 +104,7 @@ impl Walker<'_> {
             (options, files)
         });
         for (name, entry) in entries {
-            if tree::metadata_name(&name) {
+            if protection::metadata_name(&name) {
                 continue;
             }
             let ty = entry.file_type()?;
@@ -126,12 +123,10 @@ impl Walker<'_> {
         parent_metadata: &EntryMetadata,
         mut allow_cleanup: bool,
     ) -> Result<()> {
-        let metadata = EntryMetadata::read(path)?;
-        if !matches!(metadata.kind, EntryKind::Directory)
-            || metadata.crosses_from(parent_metadata)?
-        {
+        let Some(metadata) = EntryMetadata::read_child(path, parent_metadata, EntryKind::is_dir)?
+        else {
             return Ok(());
-        }
+        };
         if allow_cleanup {
             match removal::inspect(&self.scope.root, path, &mut self.verified)? {
                 Decision::Eligible(removal) => {
@@ -198,7 +193,7 @@ impl Walker<'_> {
         entry: &DirEntry,
         parent_metadata: &EntryMetadata,
     ) -> Result<Option<FileCandidate>> {
-        if EntryMetadata::read(path)?.crosses_from(parent_metadata)? {
+        if EntryMetadata::read_child(path, parent_metadata, |_| true)?.is_none() {
             return Ok(None);
         }
         let Some(hint) = build_files::recognize(path, &self.scope.root) else {
@@ -227,7 +222,7 @@ impl Walker<'_> {
         if compression::reserved(path) || present(&destination)? {
             return Ok(None);
         }
-        if EntryMetadata::read(path)?.crosses_from(parent_metadata)? {
+        if EntryMetadata::read_child(path, parent_metadata, |_| true)?.is_none() {
             return Ok(None);
         }
         let Some(stamp) = Stamp::read(path)? else {

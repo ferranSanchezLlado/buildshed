@@ -4,9 +4,8 @@ use super::{build_files, display_path, projects::ScanScope};
 use crate::{
     Result,
     compression::eligible::Stamp,
-    relative_path::RelativePath,
-    removal::{Description, Removal},
-    tree::Identity,
+    fs::{Identity, RelativePath},
+    removal::Removal,
     worktrees::Measured,
 };
 use std::{
@@ -20,6 +19,12 @@ pub(crate) struct Plan {
     pub(super) candidates: Vec<Candidate>,
     pub(super) compressions: Vec<CompressionCandidate>,
     pub(super) compression_enabled: bool,
+}
+
+/// Identifying detail associated with a removal candidate.
+pub(super) enum Description<'a> {
+    Artifact(&'a str),
+    Worktree(&'a str),
 }
 
 pub(super) enum Candidate {
@@ -67,7 +72,7 @@ impl Candidate {
     pub(super) fn description(&self) -> Description<'_> {
         match self {
             Self::Worktree(item) => Description::Worktree(item.branch()),
-            Self::Directory(item) => item.removal.description(),
+            Self::Directory(item) => Description::Artifact(item.removal.hint()),
             Self::File(item) => Description::Artifact(item.hint.label()),
         }
     }

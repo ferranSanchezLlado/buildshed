@@ -108,7 +108,7 @@ fn mix_app(ctx: &Context<'_>) -> bool {
 
 fn beam_file(path: &std::path::Path) -> bool {
     use std::io::Read;
-    let Ok(mut file) = crate::file_io::open_regular(path) else {
+    let Ok(mut file) = crate::fs::open_regular(path) else {
         return false;
     };
     let mut header = [0; 12];

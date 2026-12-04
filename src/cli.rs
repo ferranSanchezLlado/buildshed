@@ -1,6 +1,6 @@
 //! Command-line arguments and dispatch for previews, cleanup, and archive restoration.
 
-use crate::{Result, scan, unpack};
+use crate::{Result, compression::unpack, scan};
 use clap::{Args, Parser, Subcommand};
 use std::{num::NonZeroUsize, path::PathBuf};
 

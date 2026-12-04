@@ -1,83 +1,11 @@
-//! Tree inspection, sizing, and protection checks.
+//! Tree sizing that stops at the first protected entry.
 
-use crate::protection::Protection;
 use crate::{
-    Result,
-    boundary::{EntryKind, EntryMetadata},
-    file_io::present,
+    fs::{EntryKind, EntryMetadata},
+    protection::{KEEP_MARKER, Protection, administrative_dir, metadata_name},
     rules,
-    vcs::OTHER_VCS,
 };
-#[cfg(unix)]
-use std::os::unix::fs::MetadataExt;
-use std::{ffi::OsStr, fs, io, path::Path, time::SystemTime};
-
-/// Marker name that protects a directory and its descendants from cleanup.
-pub(crate) const KEEP_MARKER: &str = ".purgokeep";
-
-/// Reports whether `path` or any ancestor contains the keep marker.
-pub(crate) fn kept_by_ancestor(path: &Path) -> io::Result<bool> {
-    for ancestor in path.ancestors() {
-        if present(&ancestor.join(KEEP_MARKER))? {
-            return Ok(true);
-        }
-    }
-    Ok(false)
-}
-
-#[derive(Debug, PartialEq)]
-/// Platform-specific identity captured from filesystem metadata.
-pub(crate) struct Identity {
-    #[cfg(unix)]
-    device: u64,
-    #[cfg(unix)]
-    inode: u64,
-    created: Option<SystemTime>,
-}
-
-impl Identity {
-    /// Captures the available stable identity fields from metadata.
-    pub(crate) fn from_metadata(metadata: &fs::Metadata) -> Self {
-        Self {
-            #[cfg(unix)]
-            device: metadata.dev(),
-            #[cfg(unix)]
-            inode: metadata.ino(),
-            created: metadata.created().ok(),
-        }
-    }
-}
-
-/// Returns whether a name identifies version-control administrative metadata.
-pub(crate) fn metadata_name(name: &OsStr) -> bool {
-    name.eq_ignore_ascii_case(".git")
-        || OTHER_VCS
-            .iter()
-            .any(|marker| name.eq_ignore_ascii_case(marker))
-}
-
-/// Compare physical paths: the candidate or working directory may have been
-/// reached through a symlink, or have a Windows extended-length prefix.
-pub(crate) fn contains_working_directory(dir: &Path) -> io::Result<bool> {
-    let cwd = std::env::current_dir()?.canonicalize()?;
-    Ok(cwd.starts_with(dir.canonicalize()?))
-}
-
-/// Reports whether `dir` contains Git administrative data.
-pub(crate) fn administrative_dir(dir: &Path) -> io::Result<bool> {
-    Ok(administrative_reason(dir)?.is_some())
-}
-
-/// Returns the protection reason for recognized Git metadata.
-fn administrative_reason(dir: &Path) -> io::Result<Option<Protection>> {
-    if present(&dir.join("HEAD"))?
-        && present(&dir.join("objects"))?
-        && (present(&dir.join("refs"))? || present(&dir.join("reftable"))?)
-    {
-        return Ok(Some(Protection::GitAdministrativeDirectory));
-    }
-    Ok(None)
-}
+use std::{fs, io, path::Path};
 
 /// Selects how a tree is interpreted during sizing and protection checks.
 #[derive(Clone, Copy, PartialEq)]
@@ -108,16 +36,6 @@ pub(crate) fn tree_size(dir: &Path, kind: TreeKind) -> io::Result<Measurement> {
     directory_size(dir, &metadata, kind, true)
 }
 
-/// Check the checkout root itself against its containing directory's device.
-pub(crate) fn check_root_boundary(dir: &Path) -> io::Result<bool> {
-    let Some(parent) = dir.parent() else {
-        return Ok(false);
-    };
-    let parent = EntryMetadata::read(parent)?;
-    let root = EntryMetadata::read(dir)?;
-    Ok(matches!(root.kind, EntryKind::Directory) && !root.crosses_from(&parent)?)
-}
-
 /// Measures a directory's entries, optionally splitting work into batches.
 fn directory_size(
     dir: &Path,
@@ -125,8 +43,8 @@ fn directory_size(
     kind: TreeKind,
     may_split: bool,
 ) -> io::Result<Measurement> {
-    if let Some(reason) = administrative_reason(dir)? {
-        return Ok(Protected(reason));
+    if administrative_dir(dir)? {
+        return Ok(Protected(Protection::GitAdministrativeDirectory));
     }
     let mut entries = fs::read_dir(dir)?;
     // Narrow directories can lead to wide build trees. Once a batch splits,
@@ -205,7 +123,7 @@ fn generated_makefile(path: &Path) -> bool {
         return false;
     }
     let mut header = [0; b"# CMAKE generated file: DO NOT EDIT!".len()];
-    crate::file_io::open_regular(path).is_ok_and(|mut file| {
+    crate::fs::open_regular(path).is_ok_and(|mut file| {
         file.read_exact(&mut header).is_ok() && &header == b"# CMAKE generated file: DO NOT EDIT!"
     })
 }
@@ -241,10 +159,9 @@ fn entry_sizes<E: std::borrow::Borrow<fs::DirEntry>>(
         {
             return Ok(Protected(Protection::ProjectManifest));
         }
-        let metadata = EntryMetadata::read(&path)?;
-        if metadata.crosses_from(parent)? {
+        let Some(metadata) = EntryMetadata::read_child(&path, parent, |_| true)? else {
             return Ok(Protected(Protection::FilesystemBoundary));
-        }
+        };
         let bytes = match metadata.kind {
             EntryKind::File(bytes) => bytes,
             EntryKind::Directory if !worktree_pointer => {
@@ -261,20 +178,6 @@ fn entry_sizes<E: std::borrow::Borrow<fs::DirEntry>>(
         size = add_bytes(size, bytes)?;
     }
     Ok(Bytes(size))
-}
-
-/// Rejects scan roots located inside repository metadata.
-pub(crate) fn check_scan_root(root: &Path) -> Result<()> {
-    for ancestor in root.ancestors() {
-        if ancestor.file_name().is_some_and(metadata_name)
-            || (ancestor != root && administrative_dir(ancestor)?)
-        {
-            return Err(
-                format!("refusing to scan inside repository metadata: {ancestor:?}").into(),
-            );
-        }
-    }
-    Ok(())
 }
 
 #[cfg(test)]

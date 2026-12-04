@@ -7,8 +7,8 @@ use super::{
 };
 use crate::{
     Result, compression,
-    protection::Protection,
-    tree::{self, Identity},
+    fs::Identity,
+    protection::{self, Protection},
     vcs::VerifiedWorktrees,
     worktrees::{self, Measured},
 };
@@ -65,7 +65,7 @@ impl Plan {
     fn remove_worktree(&self, item: &Measured) -> Result<()> {
         let scope = &self.scope;
         scope.revalidate()?;
-        if tree::kept_by_ancestor(&scope.root)? {
+        if protection::kept_by_ancestor(&scope.root)? {
             return Err(format!(
                 "refusing to remove {:?}: {}",
                 item.path(),
@@ -97,7 +97,7 @@ impl Plan {
         if worktrees::opaque_checkout(&path)? {
             return Err(format!("candidate is a Git checkout: {path:?}").into());
         }
-        if tree::kept_by_ancestor(&path)? {
+        if protection::kept_by_ancestor(&path)? {
             return Err(format!("refusing to remove {path:?}: {}", Protection::KeepMarker).into());
         }
         if Identity::from_metadata(&path.symlink_metadata()?) != item.identity {
@@ -111,7 +111,7 @@ impl Plan {
         scope.revalidate()?;
         let path = scope.validate_route(&item.path, RouteTarget::File)?;
         let parent = path.parent().ok_or("missing generated file parent")?;
-        if tree::kept_by_ancestor(parent)? {
+        if protection::kept_by_ancestor(parent)? {
             return Err(format!("refusing to remove {path:?}: {}", Protection::KeepMarker).into());
         }
         let metadata = path.symlink_metadata()?;
@@ -140,7 +140,7 @@ impl Plan {
             scope.revalidate()?;
             scope.validate_route(&item.path, RouteTarget::File)?;
             let parent = path.parent().ok_or("missing compression parent")?;
-            if tree::kept_by_ancestor(parent)? {
+            if protection::kept_by_ancestor(parent)? {
                 return Err(
                     format!("refusing to compress {path:?}: {}", Protection::KeepMarker).into(),
                 );

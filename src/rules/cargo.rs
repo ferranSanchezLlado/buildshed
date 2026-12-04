@@ -87,7 +87,7 @@ fn bounded_config_value(path: &Path) -> Option<TargetDirConfig> {
     if !dir_meta.file_type().is_dir() {
         return None;
     }
-    let bytes = crate::file_io::read_regular(path, CONFIG_LIMIT)?;
+    let bytes = crate::fs::read_regular(path, CONFIG_LIMIT)?;
     let value: toml::Value = toml::from_str(std::str::from_utf8(&bytes).ok()?).ok()?;
     let Some(target_dir) = value.get("build").and_then(|build| build.get("target-dir")) else {
         return Some(TargetDirConfig::Missing);

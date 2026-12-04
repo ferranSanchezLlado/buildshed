@@ -1,6 +1,50 @@
-//! Reasons to keep a candidate, shared by discovery, cleanup, and CLI reporting.
+//! Reasons to keep a candidate, shared by discovery, cleanup, and CLI reporting,
+//! and the policy checks that find them.
 
-use std::fmt;
+use crate::{Result, fs::present, vcs::OTHER_VCS};
+use std::{ffi::OsStr, fmt, io, path::Path};
+
+/// Marker name that protects a directory and its descendants from cleanup.
+pub(crate) const KEEP_MARKER: &str = ".purgokeep";
+
+/// Reports whether `path` or any ancestor contains the keep marker.
+pub(crate) fn kept_by_ancestor(path: &Path) -> io::Result<bool> {
+    for ancestor in path.ancestors() {
+        if present(&ancestor.join(KEEP_MARKER))? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// Returns whether a name identifies version-control administrative metadata.
+pub(crate) fn metadata_name(name: &OsStr) -> bool {
+    name.eq_ignore_ascii_case(".git")
+        || OTHER_VCS
+            .iter()
+            .any(|marker| name.eq_ignore_ascii_case(marker))
+}
+
+/// Reports whether `dir` contains Git administrative data.
+pub(crate) fn administrative_dir(dir: &Path) -> io::Result<bool> {
+    Ok(present(&dir.join("HEAD"))?
+        && present(&dir.join("objects"))?
+        && (present(&dir.join("refs"))? || present(&dir.join("reftable"))?))
+}
+
+/// Rejects scan roots located inside repository metadata.
+pub(crate) fn check_scan_root(root: &Path) -> Result<()> {
+    for ancestor in root.ancestors() {
+        if ancestor.file_name().is_some_and(metadata_name)
+            || (ancestor != root && administrative_dir(ancestor)?)
+        {
+            return Err(
+                format!("refusing to scan inside repository metadata: {ancestor:?}").into(),
+            );
+        }
+    }
+    Ok(())
+}
 
 /// A check succeeded and found a reason to keep the candidate. A check that
 /// couldn't run still returns an error through its normal `Result` path.

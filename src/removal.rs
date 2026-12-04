@@ -3,8 +3,10 @@
 
 use crate::protection::Protection;
 use crate::{
-    Result, rules,
-    tree::{Measurement, TreeKind, contains_working_directory, tree_size},
+    Result,
+    fs::contains_working_directory,
+    rules,
+    tree::{Measurement, TreeKind, tree_size},
     vcs,
 };
 use std::{fs, path::Path};
@@ -24,12 +26,6 @@ pub(crate) struct Removal {
     /// Logical bytes measured for the candidate tree.
     pub bytes: u64,
     rule: rules::Match,
-}
-
-/// Identifying detail associated with a removal candidate.
-pub(crate) enum Description<'a> {
-    Artifact(&'a str),
-    Worktree(&'a str),
 }
 
 /// Classify a directory and, when recognized, check protection and measure it.
@@ -100,24 +96,18 @@ impl Removal {
                 .spawn_scoped(scope, || tree_size(path, tree_kind(&self.rule)))?;
             let protection = vcs::VerifiedWorktrees::default().protection(parent, path)?;
             let bytes = size.join().map_err(|_| "size worker panicked")??;
-            if let Some(reason) = protection {
-                return Err(format!("{path:?}: {reason}").into());
+            match (protection, bytes) {
+                (Some(reason), _) | (None, Measurement::Protected(reason)) => {
+                    Err(format!("{path:?}: {reason}").into())
+                }
+                (None, Measurement::Bytes(bytes)) => Ok(bytes == self.bytes),
             }
-            self.size_unchanged(path, bytes)
         })
     }
 
-    /// Check that a fresh measurement is unprotected and has the recorded size.
-    fn size_unchanged(&self, path: &Path, measurement: Measurement) -> Result<bool> {
-        match measurement {
-            Measurement::Protected(reason) => Err(format!("{path:?}: {reason}").into()),
-            Measurement::Bytes(bytes) => Ok(bytes == self.bytes),
-        }
-    }
-
     /// Borrow the rebuild hint without choosing an output format.
-    pub(crate) fn description(&self) -> Description<'_> {
-        Description::Artifact(self.rule.hint)
+    pub(crate) fn hint(&self) -> &'static str {
+        self.rule.hint
     }
 
     /// Revalidate and remove this artifact.

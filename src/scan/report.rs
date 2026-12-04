@@ -1,7 +1,11 @@
 //! Text and JSON Lines reporting for scan results.
 
-use super::{Output, Plan, plan::Candidate, walker::Finding};
-use crate::{Result, protection::Protection, removal::Description};
+use super::{
+    Output, Plan,
+    plan::{Candidate, Description},
+    walker::Finding,
+};
+use crate::{Result, protection::Protection};
 use serde::Serialize;
 use std::{cmp::Reverse, collections::BTreeMap, ffi::OsStr, io::Write, path::Path};
 
@@ -378,7 +382,7 @@ mod tests {
             Candidate::File(FileCandidate {
                 path: PathBuf::from(path).try_into().unwrap(),
                 bytes,
-                identity: crate::tree::Identity::from_metadata(&metadata),
+                identity: crate::fs::Identity::from_metadata(&metadata),
                 hint,
             })
         })
@@ -449,7 +453,7 @@ mod tests {
                     .try_into()
                     .unwrap(),
                 bytes,
-                identity: crate::tree::Identity::from_metadata(&metadata),
+                identity: crate::fs::Identity::from_metadata(&metadata),
                 hint: Hint::CompilerObject,
             })
         })

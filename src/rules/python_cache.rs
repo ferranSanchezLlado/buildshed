@@ -124,7 +124,7 @@ fn read_bounded_nofollow(path: &Path, limit: u64) -> std::io::Result<Option<Vec<
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(e),
     };
-    let file = match crate::file_io::open_regular(path) {
+    let file = match crate::fs::open_regular(path) {
         Ok(file) => file,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(error),
@@ -154,7 +154,7 @@ fn valid_wheel(name: &str) -> bool {
 /// Check normal ZIP local-header, central-directory, and EOCD indicators
 /// without loading potentially large cached wheels into memory.
 fn zip_wheel(path: &Path) -> std::io::Result<bool> {
-    let mut f = match crate::file_io::open_regular(path) {
+    let mut f = match crate::fs::open_regular(path) {
         Ok(f) => f,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
         Err(e) => return Err(e),

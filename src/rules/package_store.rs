@@ -1,6 +1,6 @@
 //! npm's project-owned cacache content blobs.
 use super::Match;
-use crate::file_io::read_regular;
+use crate::fs::read_regular;
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use sha2::{Digest, Sha512};
 use std::{
@@ -155,7 +155,7 @@ fn public_registry_url(url: &str) -> bool {
 }
 
 fn verify_blob(path: &Path, expected: &[u8; 64]) -> bool {
-    let Ok(file) = crate::file_io::open_regular(path) else {
+    let Ok(file) = crate::fs::open_regular(path) else {
         return false;
     };
     let Ok(meta) = file.metadata() else {
