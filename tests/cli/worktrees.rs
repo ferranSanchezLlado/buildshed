@@ -1,16 +1,10 @@
-//! Exercise age-gated checkout removal against real Git worktree registrations.
+//! Age-gated removal of stale linked Git worktrees, against real registrations.
 
+use crate::common::{
+    ANY_AGE, DEFAULT_AGE, git, jsonl, linked, ok, purgo, repo, run_ok, scan_json, write,
+};
 use std::{fs, path::Path};
 use tempfile::tempdir;
-
-mod common;
-use common::{git, jsonl, linked, ok, purgo, repo, run_ok, write};
-
-/// Includes checkouts regardless of their last activity.
-const ANY_AGE: &[&str] = &["--older-than", "0"];
-
-/// The default cutoff, spelled out because the test helper otherwise disables it.
-const DEFAULT_AGE: &[&str] = &["--older-than=7d"];
 
 /// Runs a successful `purgo <action> <root> <flags...>` from `cwd`.
 fn run_in(cwd: &Path, action: &str, root: &Path, flags: &[&str]) -> String {
@@ -87,59 +81,6 @@ fn default_cutoff_keeps_recent_checkout_and_clean_keeps_branch() {
 }
 
 #[test]
-fn dirty_staged_untracked_and_ignored_worktrees_are_preserved() {
-    let temp = tempdir().unwrap();
-    let root = temp.path().join("archive");
-    let main = root.join("main checkout");
-    repo(&main);
-    fs::write(main.join(".git/info/exclude"), "ignored-file\n").unwrap();
-    for (name, branch) in [
-        ("dirty", "dirty"),
-        ("staged", "staged"),
-        ("untracked", "untracked"),
-        ("ignored", "ignored"),
-    ] {
-        let path = root.join(name);
-        linked(&main, &path, branch);
-        match name {
-            "dirty" => fs::write(path.join("tracked"), "changed").unwrap(),
-            "staged" => {
-                fs::write(path.join("tracked"), "staged").unwrap();
-                git(&path, &["add", "tracked"]);
-            }
-            "untracked" => fs::write(path.join("new-file"), "keep").unwrap(),
-            "ignored" => {
-                fs::write(path.join("ignored-file"), "keep").unwrap();
-                let ignored = git(
-                    &path,
-                    &["ls-files", "--others", "--ignored", "--exclude-standard"],
-                );
-                assert!(ignored.lines().any(|line| line == "ignored-file"));
-            }
-            _ => unreachable!(),
-        }
-    }
-    run_ok("clean", &root, ANY_AGE);
-    for name in ["dirty", "staged", "untracked", "ignored"] {
-        assert!(root.join(name).exists(), "{name}");
-    }
-}
-
-#[test]
-fn running_from_a_linked_checkout_does_not_delete_the_current_checkout() {
-    let temp = tempdir().unwrap();
-    let root = temp.path().join("archive");
-    let main = root.join("main");
-    let current = root.join("current checkout");
-    repo(&main);
-    linked(&main, &current, "current-branch");
-
-    run_in(&current, "clean", &root, ANY_AGE);
-    assert!(current.exists());
-    assert!(current.join("tracked").exists());
-}
-
-#[test]
 fn removes_external_checkout_but_keeps_locked_detached_and_main() {
     let temp = tempdir().unwrap();
     let root = temp.path().join("archive");
@@ -175,27 +116,6 @@ fn main_checkout_outside_root_does_not_make_root_eligible() {
     run_ok("clean", &root, ANY_AGE);
     assert!(checkout.join("tracked").exists());
     assert!(main.exists());
-}
-
-#[test]
-fn nested_untracked_repository_and_intent_to_add_index_are_preserved() {
-    let temp = tempdir().unwrap();
-    let root = temp.path().join("archive");
-    let main = root.join("main checkout");
-    repo(&main);
-    let nested_repo = root.join("nested repository");
-    linked(&main, &nested_repo, "nested-temp");
-    fs::create_dir(nested_repo.join("vendor")).unwrap();
-    git(&nested_repo, &["init", "vendor"]);
-
-    let flagged = root.join("intent to add");
-    linked(&main, &flagged, "intent-temp");
-    fs::write(flagged.join("tracked"), "intent").unwrap();
-    git(&flagged, &["add", "--intent-to-add", "tracked"]);
-
-    run_ok("clean", &root, ANY_AGE);
-    assert!(nested_repo.exists());
-    assert!(flagged.exists());
 }
 
 #[test]
@@ -242,6 +162,11 @@ fn default_scan_then_clean_linked_trees_from_a_nested_project() {
     assert!(rows.iter().any(|row| row["type"] == "worktree"
         && row["branch"] == "topic"
         && row["path"]["text"] == external_canonical.to_str().unwrap()));
+    assert!(rows.iter().any(|row| row["v"] == 1
+        && row["type"] == "worktree"
+        && row["branch"] == "other-topic"
+        && row["path"]["text"] == "inside-worktree"
+        && row["bytes"].is_number()));
     assert_eq!(rows.last().unwrap()["candidates"], 2);
     let output = run_in(&owner, "clean", &root, DEFAULT_AGE);
     assert!(output.contains("Deleted 2 outputs"), "{output}");
@@ -250,65 +175,64 @@ fn default_scan_then_clean_linked_trees_from_a_nested_project() {
 }
 
 #[test]
-fn protects_current_cwd_locked_dirty_ignored_nested_marker_and_admin() {
+fn unsaved_work_locks_markers_nested_repos_and_the_current_checkout_are_protected() {
     let temp = tempdir().unwrap();
     let owner = temp.path().join("project");
     repo(&owner);
     git(&owner, &["config", "core.excludesfile", ""]);
-    let current = temp.path().join("current");
-    let dirty = temp.path().join("dirty");
-    let ignored = temp.path().join("ignored");
-    let locked = temp.path().join("locked");
-    let marker = temp.path().join("marker");
-    let nested = temp.path().join("nested-admin");
-    let checkouts = [
-        (&current, "current"),
-        (&dirty, "dirty"),
-        (&ignored, "ignored"),
-        (&locked, "locked"),
-        (&marker, "marker"),
-        (&nested, "nested"),
+    fs::write(owner.join(".git/info/exclude"), "ignored-file\n").unwrap();
+    let path = |name: &str| temp.path().join(name);
+    let protected = [
+        "current",
+        "dirty",
+        "staged",
+        "untracked",
+        "ignored",
+        "intent-to-add",
+        "locked",
+        "marker",
+        "nested-repo",
     ];
-    fs::write(owner.join(".git/info/exclude"), "untracked\n").unwrap();
-    for (p, b) in checkouts {
-        linked(&owner, p, b);
+    for name in protected.iter().chain(&["stale"]) {
+        linked(&owner, &path(name), name);
     }
-    fs::write(dirty.join("tracked"), "dirty").unwrap();
-    fs::write(ignored.join("untracked"), "ignored").unwrap();
-    git(&owner, &["worktree", "lock", locked.to_str().unwrap()]);
-    fs::create_dir(marker.join("config")).unwrap();
-    fs::write(marker.join("config/.purgokeep"), "").unwrap();
-    git(&marker, &["add", "config/.purgokeep"]);
-    git(&marker, &["commit", "-m", "keep this checkout"]);
-    fs::create_dir(nested.join("vendor")).unwrap();
-    git(&nested, &["init", "vendor"]);
-    for (p, branch) in checkouts {
-        age_tree(&owner, p, branch);
-    }
-    let output = run_in(&current, "clean", &owner, &["--verbose", "--older-than=7d"]);
-    let expected = format!("{:?}  [keep marker]", marker.canonicalize().unwrap());
+    fs::write(path("dirty").join("tracked"), "dirty").unwrap();
+    fs::write(path("staged").join("tracked"), "staged").unwrap();
+    git(&path("staged"), &["add", "tracked"]);
+    fs::write(path("untracked").join("new-file"), "keep").unwrap();
+    fs::write(path("ignored").join("ignored-file"), "keep").unwrap();
+    fs::write(path("intent-to-add").join("new-file"), "keep").unwrap();
+    git(
+        &path("intent-to-add"),
+        &["add", "--intent-to-add", "new-file"],
+    );
+    git(
+        &owner,
+        &["worktree", "lock", path("locked").to_str().unwrap()],
+    );
+    write(&path("marker").join("config/.purgokeep"), "");
+    git(&path("marker"), &["add", "config/.purgokeep"]);
+    git(&path("marker"), &["commit", "-m", "keep this checkout"]);
+    fs::create_dir(path("nested-repo").join("vendor")).unwrap();
+    git(&path("nested-repo"), &["init", "vendor"]);
+
+    let mut flags = vec!["--verbose"];
+    flags.extend(ANY_AGE);
+    let output = run_in(&path("current"), "clean", &owner, &flags);
+    let expected = format!(
+        "{:?}  [keep marker]",
+        path("marker").canonicalize().unwrap()
+    );
     assert!(
         output
             .lines()
             .any(|line| line.starts_with("PROTECTED") && line.ends_with(&expected)),
         "{output}"
     );
-    for (p, _) in checkouts {
-        assert!(p.exists(), "removed {p:?}");
+    for name in protected {
+        assert!(path(name).exists(), "removed {name}\n{output}");
     }
-}
-
-#[test]
-fn recent_index_activity_exceeds_age_threshold_and_main_is_never_removed() {
-    let temp = tempdir().unwrap();
-    let owner = temp.path().join("project");
-    let checkout = temp.path().join("recent");
-    repo(&owner);
-    linked(&owner, &checkout, "topic");
-    run_in(&owner, "clean", &owner, DEFAULT_AGE);
-    assert!(checkout.exists() && owner.exists());
-    run_in(&owner, "clean", &owner, ANY_AGE);
-    assert!(!checkout.exists() && owner.exists());
+    assert!(!path("stale").exists(), "{output}");
 }
 
 /// A Cargo output whose empty manifest matches the one committed by the owner.
@@ -396,4 +320,26 @@ fn protected_projects_do_not_extend_discovery_beyond_the_scan_root() {
     let output = run_in(temp.path(), "clean", &root, DEFAULT_AGE);
     assert!(checkout.exists(), "{output}");
     assert!(!output.contains("WORKTREE"), "{output}");
+}
+
+#[test]
+fn explicitly_selected_external_worktree_is_removed_without_deleting_branch() {
+    let temp = tempdir().unwrap();
+    let root = temp.path().join("archive");
+    let main = root.join("main");
+    let outside = temp.path().join("outside");
+    repo(&main);
+    linked(&main, &outside, "external-topic");
+
+    let reported = outside.canonicalize().unwrap();
+    let rows = scan_json(&main, &[]);
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0]["type"], "worktree");
+    assert_eq!(rows[0]["path"]["text"].as_str(), reported.to_str());
+    assert_eq!(rows[0]["bytes"], rows[1]["bytes"]);
+    assert!(outside.exists());
+
+    run_ok("clean", &main, &["--candidate", reported.to_str().unwrap()]);
+    assert!(!outside.exists());
+    assert!(git(&main, &["branch", "--list", "external-topic"]).contains("external-topic"));
 }

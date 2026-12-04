@@ -17,6 +17,12 @@ pub fn bin() -> Command {
     command
 }
 
+/// Includes outputs and checkouts regardless of their last activity.
+pub const ANY_AGE: &[&str] = &["--older-than", "0"];
+
+/// The default cutoff, spelled out because [`purgo`] otherwise disables it.
+pub const DEFAULT_AGE: &[&str] = &["--older-than=7d"];
+
 /// `purgo <action> <path> <flags...>`, ready for extra `env`/`current_dir` setup.
 ///
 /// Fixtures are freshly created, so this passes `--older-than=0` unless `flags`
@@ -38,6 +44,12 @@ pub fn purgo(action: &str, path: &Path, flags: &[&str]) -> Command {
 /// Runs `purgo <action> <path> <flags...>` without checking the exit status.
 pub fn run(action: &str, path: &Path, flags: &[&str]) -> Output {
     purgo(action, path, flags).output().unwrap()
+}
+
+/// Whether `purgo scan <empty dir> <flags...>` accepts `flags`.
+pub fn scan_accepts(flags: &[&str]) -> bool {
+    let dir = tempfile::tempdir().unwrap();
+    run("scan", dir.path(), flags).status.success()
 }
 
 /// Runs `command`, asserts that it succeeded and returns its stdout.
@@ -77,13 +89,17 @@ pub fn scan_json(path: &Path, flags: &[&str]) -> Vec<Value> {
     jsonl(&run_ok("scan", path, &args))
 }
 
-/// Reported paths of every candidate row in `scan --json`.
-pub fn candidates(path: &Path) -> Vec<PathBuf> {
-    scan_json(path, &[])
-        .iter()
+/// Reported paths of the candidate rows among `rows`, in report order.
+pub fn candidate_paths(rows: &[Value]) -> Vec<PathBuf> {
+    rows.iter()
         .filter(|row| row["type"] == "candidate")
         .map(|row| PathBuf::from(row["path"]["text"].as_str().unwrap()))
         .collect()
+}
+
+/// Reported paths of every candidate row in `scan --json`.
+pub fn candidates(path: &Path) -> Vec<PathBuf> {
+    candidate_paths(&scan_json(path, &[]))
 }
 
 /// Writes `contents` to `path`, creating parent directories first.
@@ -94,13 +110,46 @@ pub fn write(path: &Path, contents: impl AsRef<[u8]>) {
 
 /// A Cargo project at `root` with a recognizable `target/` holding `release/app`.
 pub fn cargo_project(root: &Path) {
-    for name in [
-        "Cargo.toml",
-        "target/.rustc_info.json",
-        "target/release/app",
-    ] {
-        write(&root.join(name), name);
+    cargo_output(root, 1024);
+}
+
+/// A Cargo project at `root` whose `target/` holds exactly `bytes` bytes of files.
+pub fn cargo_output(root: &Path, bytes: usize) {
+    write(&root.join("Cargo.toml"), "[package]\nname='fixture'\n");
+    write(&root.join("target/.rustc_info.json"), "{}");
+    write(&root.join("target/release/app"), vec![b'x'; bytes - 2]);
+}
+
+/// An npm project at `root` whose `node_modules/` holds exactly `bytes` bytes of files.
+pub fn node_output(root: &Path, bytes: usize) {
+    write(&root.join("package.json"), "{}");
+    write(&root.join("package-lock.json"), "{}");
+    write(&root.join("node_modules/.package-lock.json"), "{}");
+    write(
+        &root.join("node_modules/lib/index.js"),
+        vec![b'x'; bytes - 2],
+    );
+}
+
+/// Sets the mtime of `path` and everything below it to `days` days ago,
+/// children before their parent directory. Unix only: Windows cannot open
+/// directories with `File::open`.
+#[cfg(unix)]
+pub fn age(path: &Path, days: u64) {
+    use std::{
+        fs::{File, FileTimes},
+        time::{Duration, SystemTime},
+    };
+    if path.is_dir() {
+        for entry in fs::read_dir(path).unwrap() {
+            age(&entry.unwrap().path(), days);
+        }
     }
+    let past = SystemTime::now() - Duration::from_secs(days * 24 * 60 * 60);
+    File::open(path)
+        .unwrap()
+        .set_times(FileTimes::new().set_accessed(past).set_modified(past))
+        .unwrap();
 }
 
 /// Runs `git <args>` in `cwd`, asserts success and returns stdout.
