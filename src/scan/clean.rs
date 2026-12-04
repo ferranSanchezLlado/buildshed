@@ -97,13 +97,9 @@ impl Plan {
     /// Revalidate the directory's route, protection status, and identity before removal.
     fn remove_directory(&self, item: &DirectoryCandidate) -> Result<()> {
         let scope = &self.scope;
-        scope.revalidate()?;
-        let path = scope.validate_route(&item.path, RouteTarget::Directory)?;
+        let path = scope.recheck(&item.path, RouteTarget::Directory)?;
         if vcs::opaque_checkout(&path)? {
             return Err(format!("candidate is a Git checkout: {path:?}").into());
-        }
-        if protection::kept_by_ancestor(&path)? {
-            return Err(format!("refusing to remove {path:?}: {}", Protection::KeepMarker).into());
         }
         if Identity::from_metadata(&path.symlink_metadata()?) != item.identity {
             return Err(format!("candidate directory changed: {path:?}").into());
@@ -113,12 +109,8 @@ impl Plan {
 
     fn remove_file(&self, item: &FileCandidate) -> Result<()> {
         let scope = &self.scope;
-        scope.revalidate()?;
-        let path = scope.validate_route(&item.path, RouteTarget::File)?;
+        let path = scope.recheck(&item.path, RouteTarget::File)?;
         let parent = path.parent().ok_or("missing generated file parent")?;
-        if protection::kept_by_ancestor(parent)? {
-            return Err(format!("refusing to remove {path:?}: {}", Protection::KeepMarker).into());
-        }
         let metadata = path.symlink_metadata()?;
         if !metadata.file_type().is_file()
             || Identity::from_metadata(&metadata) != item.identity
@@ -142,14 +134,8 @@ impl Plan {
         let scope = &self.scope;
         let path = scope.root.join(item.path.as_path());
         let validate = || -> Result<()> {
-            scope.revalidate()?;
-            scope.validate_route(&item.path, RouteTarget::File)?;
+            scope.recheck(&item.path, RouteTarget::File)?;
             let parent = path.parent().ok_or("missing compression parent")?;
-            if protection::kept_by_ancestor(parent)? {
-                return Err(
-                    format!("refusing to compress {path:?}: {}", Protection::KeepMarker).into(),
-                );
-            }
             let mut verified = VerifiedWorktrees::default();
             if verified.protection(parent, &path)?.is_some() {
                 return Err(format!("compression candidate is protected: {path:?}").into());

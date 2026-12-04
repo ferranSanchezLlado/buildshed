@@ -3,7 +3,8 @@
 use crate::{
     Result,
     fs::{self, EntryKind, EntryMetadata, RelativePath},
-    protection, removal, vcs,
+    protection::{self, Protection},
+    removal, vcs,
     worktrees::{self, LinkedRoot},
 };
 use std::{
@@ -84,6 +85,22 @@ impl ScanScope {
         }
         if !fs::is_canonical(&path)? {
             return Err(format!("candidate directory changed: {path:?}").into());
+        }
+        Ok(path)
+    }
+
+    /// Recheck the checkout scope, the route to `relative`, and keep markers
+    /// immediately before changing it. Returns the absolute path.
+    pub(super) fn recheck(&self, relative: &RelativePath, target: RouteTarget) -> Result<PathBuf> {
+        self.revalidate()?;
+        let path = self.validate_route(relative, target)?;
+        // A file cannot hold a marker itself; directories can.
+        let kept_from = match target {
+            RouteTarget::Directory => path.as_path(),
+            RouteTarget::File => path.parent().ok_or("missing candidate parent")?,
+        };
+        if protection::kept_by_ancestor(kept_from)? {
+            return Err(format!("refusing to change {path:?}: {}", Protection::KeepMarker).into());
         }
         Ok(path)
     }
