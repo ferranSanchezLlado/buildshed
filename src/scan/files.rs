@@ -115,15 +115,10 @@ fn literal_source_prerequisite(source: &Path, owner: &Path, output: &Path) -> bo
 
 fn valid_relocatable_header(bytes: &[u8]) -> bool {
     if bytes.len() >= 20 && bytes.starts_with(b"\x7fELF") {
-        let endian = match bytes[5] {
-            1 => true,
-            2 => false,
+        let kind = match bytes[5] {
+            1 => u16::from_le_bytes([bytes[16], bytes[17]]),
+            2 => u16::from_be_bytes([bytes[16], bytes[17]]),
             _ => return false,
-        };
-        let kind = if endian {
-            u16::from_le_bytes([bytes[16], bytes[17]])
-        } else {
-            u16::from_be_bytes([bytes[16], bytes[17]])
         };
         return kind == 1; // ET_REL, not executable, shared object, or core.
     }
