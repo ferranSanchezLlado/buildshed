@@ -57,7 +57,7 @@ enum Action {
 struct Preview {
     #[command(flatten)]
     args: ScanArgs,
-    /// Emit one JSON object per line (schema v2), ending with a summary.
+    /// Emit one JSON object per line, ending with a summary.
     #[arg(long)]
     json: bool,
 }
@@ -113,8 +113,17 @@ struct ScanArgs {
     #[arg(long, value_name = "DUR", default_value = "7d", value_parser = parse_duration)]
     older_than: Duration,
     /// Restrict removal candidates to these tools (comma-separated or repeated).
-    // TODO(cli-v2): validate against rules::TOOLS and list the names in --help.
-    #[arg(long, value_name = "TOOL", value_delimiter = ',')]
+    #[arg(
+        long,
+        value_name = "TOOL",
+        value_delimiter = ',',
+        value_parser = clap::builder::PossibleValuesParser::new(crate::rules::TOOLS),
+        hide_possible_values = true,
+        long_help = format!(
+            "Restrict removal candidates to these tools (comma-separated or repeated).\n\nTools: {}",
+            crate::rules::TOOLS.join(", ")
+        )
+    )]
     only: Vec<String>,
     /// Report files at or above SIZE for review; also the compression threshold (e.g. `50MiB`).
     #[arg(long, value_name = "SIZE", default_value = "50MiB", value_parser = parse_size)]

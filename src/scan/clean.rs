@@ -133,7 +133,7 @@ impl Plan {
         {
             return Err(format!("Git worktree scope changed: {:?}", item.path()).into());
         }
-        item.remove(&scope.root, scope.worktree_cutoff)
+        item.remove(&scope.root, scope.cutoff)
     }
 
     /// Revalidate the directory's route, protection status, and identity before removal.
@@ -157,6 +157,7 @@ impl Plan {
         if !metadata.file_type().is_file()
             || Identity::from_metadata(&metadata) != item.identity
             || metadata.len() != item.bytes
+            || protection::staleness(metadata.modified()?, scope.cutoff).is_some()
             || rules::file::recognize(&path, &scope.root) != Some(item.hint)
         {
             return Err(format!("generated file candidate changed: {path:?}").into());

@@ -38,10 +38,12 @@ mod tests {
     use std::fs;
     #[test]
     fn complete_signatures_required() {
-        let entries = crate::rules::RULES.iter().filter_map(|rule| match rule {
-            crate::rules::Rule::Entry(entry) => Some(entry),
-            _ => None,
-        });
+        let entries = crate::rules::RULES
+            .iter()
+            .filter_map(|(_, rule)| match rule {
+                crate::rules::Rule::Entry(entry) => Some(entry),
+                _ => None,
+            });
         for entry in entries {
             let tmp = tempfile::tempdir().unwrap();
             let parent = tmp.path();

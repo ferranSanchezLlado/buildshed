@@ -5,15 +5,17 @@ use std::{fs, io, io::Read, path::Path};
 
 const BAZEL_MANIFESTS: &[&str] = &["MODULE.bazel", "REPO.bazel", "WORKSPACE.bazel", "WORKSPACE"];
 
-pub(super) fn recognize(ctx: &Context<'_>) -> crate::Result<Option<Match>> {
-    let matched = match ctx.name {
-        ".zig-cache" | "zig-cache" if ctx.parent.starts_with(ctx.scope) => {
-            zig_cache(ctx)?.then(|| Match::build("zig build"))
-        }
-        "bazel-out" => bazel_output(ctx)?.then(|| Match::build("rerun the project's Bazel build")),
-        _ => None,
-    };
-    Ok(matched)
+pub(super) fn zig(ctx: &Context<'_>) -> crate::Result<Option<Match>> {
+    let named = matches!(ctx.name, ".zig-cache" | "zig-cache");
+    Ok(
+        (named && ctx.parent.starts_with(ctx.scope) && zig_cache(ctx)?)
+            .then(|| Match::build("zig build")),
+    )
+}
+
+pub(super) fn bazel(ctx: &Context<'_>) -> crate::Result<Option<Match>> {
+    Ok((ctx.name == "bazel-out" && bazel_output(ctx)?)
+        .then(|| Match::build("rerun the project's Bazel build")))
 }
 
 fn zig_cache(ctx: &Context<'_>) -> io::Result<bool> {

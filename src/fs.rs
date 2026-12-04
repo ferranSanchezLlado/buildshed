@@ -108,6 +108,8 @@ impl EntryKind {
 /// Entry type and platform-specific filesystem identity.
 pub(crate) struct EntryMetadata {
     pub(crate) kind: EntryKind,
+    /// Last modification time of the entry itself.
+    pub(crate) modified: SystemTime,
     #[cfg(target_os = "linux")]
     mount: (u32, u32, u64),
     #[cfg(all(unix, not(target_os = "linux")))]
@@ -123,7 +125,7 @@ impl EntryMetadata {
         // Use normal stat synchronization for the type and logical size.
         let info = statx(
             path,
-            libc::STATX_MNT_ID | libc::STATX_TYPE | libc::STATX_SIZE,
+            libc::STATX_MNT_ID | libc::STATX_TYPE | libc::STATX_SIZE | libc::STATX_MTIME,
             0,
         )?;
         if info.stx_mask & libc::STATX_TYPE == 0 {
@@ -148,6 +150,7 @@ impl EntryMetadata {
         };
         Ok(Self {
             kind,
+            modified: modified(&info)?,
             mount: mount_id(&info)?,
         })
     }
@@ -170,6 +173,7 @@ impl EntryMetadata {
         };
         Ok(Self {
             kind,
+            modified: metadata.modified()?,
             #[cfg(unix)]
             device: metadata.dev(),
             #[cfg(windows)]
@@ -322,6 +326,27 @@ fn mount_id(info: &libc::statx) -> io::Result<(u32, u32, u64)> {
         ));
     }
     Ok((info.stx_dev_major, info.stx_dev_minor, info.stx_mnt_id))
+}
+
+#[cfg(target_os = "linux")]
+/// Returns the modification time, or an unsupported error if absent.
+fn modified(info: &libc::statx) -> io::Result<SystemTime> {
+    use std::time::Duration;
+
+    let unsupported = |message| io::Error::new(io::ErrorKind::Unsupported, message);
+    if info.stx_mask & libc::STATX_MTIME == 0 {
+        return Err(unsupported("statx did not report a modification time"));
+    }
+    let time = info.stx_mtime;
+    let seconds = Duration::from_secs(time.tv_sec.unsigned_abs());
+    let whole = if time.tv_sec >= 0 {
+        SystemTime::UNIX_EPOCH.checked_add(seconds)
+    } else {
+        SystemTime::UNIX_EPOCH.checked_sub(seconds)
+    };
+    whole
+        .and_then(|whole| whole.checked_add(Duration::from_nanos(u64::from(time.tv_nsec))))
+        .ok_or_else(|| unsupported("statx modification time is out of range"))
 }
 
 #[cfg(windows)]

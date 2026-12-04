@@ -2,18 +2,20 @@
 use super::{Context, Match, file, layout, owner};
 use std::path::Path;
 
-/// Recognize only generated intermediate data tied to project evidence inside the scan scope.
-pub(super) fn recognize(ctx: &Context<'_>) -> crate::Result<Option<Match>> {
-    if !ctx.parent.starts_with(ctx.scope) {
-        return Ok(None);
-    }
+/// Recognize Xcode build data tied to project evidence inside the scan scope.
+pub(super) fn xcode_build_data(ctx: &Context<'_>) -> crate::Result<Option<Match>> {
+    Ok(
+        (ctx.parent.starts_with(ctx.scope) && ctx.name == "XCBuildData" && xcode(ctx))
+            .then(|| Match::build("rebuild the Xcode project")),
+    )
+}
 
-    let hint = match ctx.name {
-        "XCBuildData" if xcode(ctx) => "rebuild the Xcode project",
-        name if name.ends_with(".tlog") && msbuild(ctx) => "rebuild the Visual C++ project",
-        _ => return Ok(None),
-    };
-    Ok(Some(Match::build(hint)))
+/// Recognize Visual C++ tracking logs tied to project evidence inside the scan scope.
+pub(super) fn msbuild_logs(ctx: &Context<'_>) -> crate::Result<Option<Match>> {
+    Ok(
+        (ctx.parent.starts_with(ctx.scope) && ctx.name.ends_with(".tlog") && msbuild(ctx))
+            .then(|| Match::build("rebuild the Visual C++ project")),
+    )
 }
 
 fn xcode(ctx: &Context<'_>) -> bool {

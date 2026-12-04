@@ -17,6 +17,27 @@ pub(crate) enum Hint {
 }
 
 impl Hint {
+    #[cfg(test)]
+    pub(crate) const ALL: [Self; 6] = [
+        Self::CompilerObject,
+        Self::NinjaLog,
+        Self::NinjaDeps,
+        Self::SConsign,
+        Self::JavaClass,
+        Self::TypeScriptBuildInfo,
+    ];
+
+    /// The `--only` name selecting this kind of file.
+    pub(crate) fn tool(self) -> &'static str {
+        match self {
+            Self::CompilerObject => "object",
+            Self::NinjaLog | Self::NinjaDeps => "ninja",
+            Self::SConsign => "scons",
+            Self::JavaClass => "java",
+            Self::TypeScriptBuildInfo => "typescript",
+        }
+    }
+
     pub(crate) fn label(self) -> &'static str {
         match self {
             Self::CompilerObject => "compiler object",

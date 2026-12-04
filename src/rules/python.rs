@@ -115,7 +115,7 @@ mod tests {
 
     fn assert_build(parent: &Path, output: &Path) {
         let found = recognize(output, parent).unwrap().unwrap();
-        assert_eq!(found.nested_projects, NestedProjectPolicy::Protect);
+        assert_eq!(found.rule.nested_projects, NestedProjectPolicy::Protect);
     }
 
     #[test]

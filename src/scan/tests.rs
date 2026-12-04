@@ -1,5 +1,25 @@
-use crate::scan::{self, plan::Candidate};
-use std::{fs, path::Path};
+use crate::{
+    fs::EntryMetadata,
+    protection::Protection,
+    rules::ToolFilter,
+    scan::{
+        self,
+        plan::Candidate,
+        projects::ScanScope,
+        walker::{self, Finding},
+    },
+    worktrees,
+};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    time::Duration,
+};
+
+// Fixtures are fresh: tests that expect candidates use an age of zero.
+fn age(days: u64) -> Duration {
+    Duration::from_secs(days * 86400)
+}
 
 fn preview(
     root: &Path,
@@ -9,13 +29,184 @@ fn preview(
 ) -> crate::Result<scan::Plan> {
     let options = scan::Options {
         large: large_mib * 1024 * 1024,
-        older_than: std::time::Duration::from_secs(older_than_days * 86400),
+        older_than: age(older_than_days),
         verbose: false,
         only: Vec::new(),
         compress_level,
         json: false,
     };
     scan::scan(root, &options, scan::View::Full)
+}
+
+/// Candidates (`None`) and protected paths in discovery order.
+fn findings(
+    root: &Path,
+    older_than_days: u64,
+    only: &[&str],
+) -> Vec<(PathBuf, Option<Protection>)> {
+    let root = root.canonicalize().unwrap();
+    let scope = ScanScope {
+        root: root.clone(),
+        linked_root: None,
+        cutoff: worktrees::cutoff(age(older_than_days)),
+    };
+    let only: Vec<String> = only.iter().map(|tool| tool.to_string()).collect();
+    let tools = ToolFilter::new(&only).unwrap();
+    let mut found = Vec::new();
+    let metadata = EntryMetadata::read(&root).unwrap();
+    walker::discover(&scope, &tools, &metadata, false, true, None, |finding| {
+        match finding {
+            Finding::Candidate(item) => found.push((item.path(&root).to_owned(), None)),
+            Finding::Protected { path, reason } => found.push((path.to_owned(), Some(reason))),
+            Finding::Compression(_) | Finding::Review { .. } => (),
+        }
+        Ok(())
+    })
+    .unwrap();
+    found
+}
+
+/// Set the modification time of `path` and everything beneath it into the past.
+#[cfg(unix)]
+fn backdate(path: &Path, days: u64) {
+    if path.symlink_metadata().unwrap().is_dir() {
+        for entry in fs::read_dir(path).unwrap() {
+            backdate(&entry.unwrap().path(), days);
+        }
+    }
+    let time = std::time::SystemTime::now() - age(days);
+    fs::File::open(path).unwrap().set_modified(time).unwrap();
+}
+
+#[cfg(unix)]
+fn touch(path: &Path) {
+    let file = fs::File::open(path).unwrap();
+    file.set_modified(std::time::SystemTime::now()).unwrap();
+}
+
+/// An ignored Cargo target and generated object in a Git repository.
+fn target_and_object(root: &Path) {
+    git(root, &["init", "-qb", "main"]);
+    fs::write(root.join(".gitignore"), "target/\n*.o\n").unwrap();
+    fs::write(root.join("Cargo.toml"), "").unwrap();
+    fs::create_dir(root.join("target")).unwrap();
+    fs::write(root.join("target/.rustc_info.json"), "{}").unwrap();
+    object_fixture(root);
+}
+
+#[cfg(unix)]
+#[test]
+fn recently_modified_outputs_are_protected_until_old_enough() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    target_and_object(root);
+    let fresh = Some(Protection::RecentlyModified);
+    assert_eq!(
+        findings(root, 1, &[]),
+        [("target".into(), fresh), ("unit.o".into(), fresh)]
+    );
+    assert_eq!(preview(root, 50, 1, None).unwrap().candidates.len(), 0);
+
+    // Only one entry deep inside the tree is recent.
+    backdate(&root.join("target"), 2);
+    fs::create_dir(root.join("target/debug")).unwrap();
+    fs::write(root.join("target/debug/recent"), "").unwrap();
+    backdate(&root.join("target/debug"), 2);
+    touch(&root.join("target/debug/recent"));
+    assert_eq!(findings(root, 1, &[])[0], ("target".into(), fresh));
+
+    backdate(&root.join("target"), 2);
+    backdate(&root.join("unit.o"), 2);
+    assert_eq!(
+        findings(root, 1, &[]),
+        [("target".into(), None), ("unit.o".into(), None)]
+    );
+    preview(root, 50, 1, None).unwrap().delete().unwrap();
+    assert!(!root.join("target").exists());
+    assert!(!root.join("unit.o").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn outputs_modified_after_planning_are_not_deleted() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    target_and_object(root);
+    backdate(&root.join("target"), 2);
+    backdate(&root.join("unit.o"), 2);
+    let plan = preview(root, 50, 1, None).unwrap();
+    assert_eq!(plan.candidates.len(), 2);
+    // Same contents and size; only the modification time is new.
+    touch(&root.join("target/.rustc_info.json"));
+    let error = plan.delete().unwrap_err().to_string();
+    assert!(error.contains("modified within --older-than"), "{error}");
+    assert!(root.join("target/.rustc_info.json").exists());
+    assert!(root.join("unit.o").exists());
+
+    backdate(&root.join("target"), 2);
+    let plan = preview(root, 50, 1, None).unwrap();
+    assert_eq!(plan.candidates.len(), 2);
+    touch(&root.join("unit.o"));
+    assert!(plan.delete().is_err());
+    // Directories are applied before files.
+    assert!(!root.join("target").exists());
+    assert!(root.join("unit.o").exists());
+}
+
+#[test]
+fn only_selected_tools_become_candidates() {
+    let temp = tempfile::tempdir().unwrap();
+    let owner = temp.path().join("project");
+    let checkout = temp.path().join("external");
+    fs::create_dir(&owner).unwrap();
+    target_and_object(&owner);
+    // A recognized output inside an unselected one is not a cleanup candidate.
+    let nested = owner.join("target/ninja");
+    fs::create_dir(&nested).unwrap();
+    fs::write(nested.join("build.ninja"), "rule cc\n").unwrap();
+    fs::write(nested.join(".ninja_log"), "# ninja log v7\n").unwrap();
+    git(&owner, &["add", "-A"]);
+    git(
+        &owner,
+        &[
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.com",
+            "-c",
+            "commit.gpgsign=false",
+            "commit",
+            "-qm",
+            "initial",
+        ],
+    );
+    git(
+        &owner,
+        &[
+            "worktree",
+            "add",
+            "-qb",
+            "topic",
+            checkout.to_str().unwrap(),
+        ],
+    );
+    let checkout = checkout.canonicalize().unwrap();
+    let candidates = |only: &[&str]| -> Vec<PathBuf> {
+        let found = findings(&owner, 0, only);
+        assert!(
+            found.iter().all(|(_, reason)| reason.is_none()),
+            "{found:?}"
+        );
+        found.into_iter().map(|(path, _)| path).collect()
+    };
+
+    let all = [checkout.clone(), "target".into(), "unit.o".into()];
+    assert_eq!(candidates(&[]), all);
+    assert_eq!(candidates(&["object"]), [PathBuf::from("unit.o")]);
+    assert_eq!(candidates(&["ninja"]), Vec::<PathBuf>::new());
+    assert_eq!(candidates(&["cargo", "worktree"]), all[..2]);
+    assert_eq!(candidates(&["cargo"]), [PathBuf::from("target")]);
+    assert_eq!(candidates(&["worktree"]), [checkout]);
 }
 
 fn directories(plan: &scan::Plan) -> impl Iterator<Item = &Path> {
@@ -96,7 +287,7 @@ fn plan_ignored_targets(root: &Path, projects: &[&str]) -> scan::Plan {
         fs::write(dir.join("Cargo.toml"), "").unwrap();
         fs::write(dir.join("target/.rustc_info.json"), "{}").unwrap();
     }
-    let plan = preview(root, 50, 30, None).unwrap();
+    let plan = preview(root, 50, 0, None).unwrap();
     assert_eq!(directories(&plan).count(), projects.len());
     plan
 }
@@ -125,7 +316,7 @@ fn configured_cargo_target_is_scanned_and_cleaned_but_unmarked_near_miss_survive
     fs::create_dir_all(&unrelated).unwrap();
     fs::write(unrelated.join("keep.txt"), "not output").unwrap();
 
-    let plan = preview(root, 50, 30, None).unwrap();
+    let plan = preview(root, 50, 0, None).unwrap();
     assert_eq!(directories(&plan).count(), 1);
     plan.delete().unwrap();
     assert!(!output.exists());
@@ -155,7 +346,7 @@ fn node_tool_cache_is_scanned_and_cleaned_without_removing_neighbor_data() {
     fs::write(vite_deps.join("_metadata.json"), "{}").unwrap();
     fs::write(root.join("node_modules/.vite/neighbor.txt"), "preserve").unwrap();
 
-    let plan = preview(root, 0, 30, None).unwrap();
+    let plan = preview(root, 0, 0, None).unwrap();
     assert!(directories(&plan).any(|path| path == Path::new("node_modules/.cache/webpack")));
     assert!(directories(&plan).any(|path| path == Path::new("node_modules/.vite/deps")));
     plan.delete().unwrap();
@@ -182,7 +373,7 @@ fn generated_object_is_deleted_but_arbitrary_object_is_preserved() {
     let root = temp.path();
     let object = object_fixture(root);
     fs::write(root.join("unrelated.obj"), b"MZnot-object").unwrap();
-    let plan = preview(root, 0, 30, None).unwrap();
+    let plan = preview(root, 0, 0, None).unwrap();
     assert_eq!(file_count(&plan), 1);
     plan.delete().unwrap();
     assert!(!object.exists());
@@ -201,14 +392,14 @@ fn validated_build_files_are_individual_candidates_and_revalidated_on_clean() {
     fs::write(root.join(".ninja_deps"), deps).unwrap();
     fs::write(root.join(".ninja_log.backup"), "# ninja log v7\n").unwrap();
 
-    let plan = preview(root, 0, 30, None).unwrap();
+    let plan = preview(root, 0, 0, None).unwrap();
     assert_eq!(file_count(&plan), 2);
     fs::write(root.join(".ninja_log"), "not a ninja log").unwrap(); // same length
     assert!(plan.delete().is_err());
     assert!(root.join(".ninja_log").exists());
     assert!(!root.join(".ninja_deps").exists());
     fs::write(root.join(".ninja_log"), "# ninja log v7\n").unwrap();
-    preview(root, 0, 30, None).unwrap().delete().unwrap();
+    preview(root, 0, 0, None).unwrap().delete().unwrap();
     assert!(!root.join(".ninja_log").exists());
     assert!(root.join("build.ninja").exists());
     assert!(root.join(".ninja_log.backup").exists());
@@ -221,7 +412,7 @@ fn git_ignored_and_untracked_generated_objects_are_candidates() {
     git(root, &["init", "-q"]);
     fs::write(root.join(".gitignore"), "*.o\n").unwrap();
     let object = object_fixture(root);
-    let plan = preview(root, 0, 30, None).unwrap();
+    let plan = preview(root, 0, 0, None).unwrap();
     assert_eq!(file_count(&plan), 1);
     plan.delete().unwrap();
     assert!(!object.exists());
@@ -250,7 +441,7 @@ fn out_of_source_object_requires_a_literal_scoped_make_rule() {
     assert!(!crate::rules::file::object::generated_object(
         &object, &objects
     ));
-    preview(project, 0, 30, None).unwrap().delete().unwrap();
+    preview(project, 0, 0, None).unwrap().delete().unwrap();
     assert!(!object.exists());
     assert!(project.join("src/unit.cpp").is_file());
 }
@@ -294,7 +485,7 @@ fn executable_renamed_to_object_is_not_deleted_and_dotted_stem_matches() {
         root
     ));
     assert!(crate::rules::file::object::generated_object(&dotted, root));
-    let plan = preview(root, 0, 30, None).unwrap();
+    let plan = preview(root, 0, 0, None).unwrap();
     assert_eq!(file_count(&plan), 1);
     plan.delete().unwrap();
     assert!(executable.exists());
@@ -313,7 +504,7 @@ fn object_evidence_is_revalidated_before_unlink() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path();
     let object = object_fixture(root);
-    let plan = preview(root, 0, 30, None).unwrap();
+    let plan = preview(root, 0, 0, None).unwrap();
     fs::remove_file(root.join("unit.c")).unwrap();
     assert!(plan.delete().is_err());
     assert!(object.exists());
@@ -339,7 +530,7 @@ fn moved_typescript_cache_setting_invalidates_an_existing_plan() {
     });
     fs::write(&info, metadata.to_string()).unwrap();
 
-    let plan = preview(project, 50, 30, None).unwrap();
+    let plan = preview(project, 50, 0, None).unwrap();
     assert_eq!(file_count(&plan), 1);
     fs::write(&config, r#"{"compilerOptions":{"incremental":true}}"#).unwrap();
     assert!(plan.delete().is_err());
@@ -397,7 +588,7 @@ fn withdrawn_project_marker_invalidates_a_plan_before_deletion() {
     fs::write(root.join("target/.rustc_info.json"), "{}").unwrap();
     fs::write(root.join("build.ninja"), "rule cc\n").unwrap();
     fs::write(root.join(".ninja_log"), "# ninja log v7\n").unwrap();
-    let plan = preview(root, 50, 30, None).unwrap();
+    let plan = preview(root, 50, 0, None).unwrap();
     assert_eq!(file_count(&plan), 1);
 
     fs::remove_file(root.join("Cargo.toml")).unwrap();
@@ -416,7 +607,7 @@ fn replacement_with_identical_markers_and_size_is_not_deleted() {
     fs::create_dir(&target).unwrap();
     fs::write(root.join("Cargo.toml"), "").unwrap();
     fs::write(target.join(".rustc_info.json"), "{}").unwrap();
-    let plan = preview(root, 50, 30, None).unwrap();
+    let plan = preview(root, 50, 0, None).unwrap();
 
     fs::rename(&target, root.join("old-target")).unwrap();
     fs::create_dir(&target).unwrap();
@@ -432,7 +623,7 @@ fn marker_added_after_compression_discovery_preserves_source() {
     let root = temp.path();
     let source = root.join("large.bin");
     fs::write(&source, vec![b'x'; 1024 * 1024]).unwrap();
-    let plan = preview(root, 0, 30, Some(3)).unwrap();
+    let plan = preview(root, 0, 0, Some(3)).unwrap();
     assert_eq!(plan.compressions.len(), 1);
     fs::write(root.join(crate::protection::KEEP_MARKER), "").unwrap();
     assert!(plan.delete().is_err());

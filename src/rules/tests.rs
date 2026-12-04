@@ -49,7 +49,7 @@ fn cargo_markers_block_jvm_fallback_and_maven_precedes_sbt() {
     let pom = project.join("pom.xml");
     fs::write(&pom, "<project/>").unwrap();
     fs::write(project.join("build.sbt"), "").unwrap();
-    let decide = || recognize(&output, project).unwrap();
+    let decide = || recognize(&output, project).unwrap().map(|found| found.rule);
     assert_eq!(
         decide(),
         Some(Match::build(
@@ -75,7 +75,7 @@ fn composer_markers_block_phpunit_fallback_without_a_locked_install() {
     fs::write(project.join("composer.json"), "{}").unwrap();
     fs::write(project.join("phpunit.xml"), "<phpunit/>").unwrap();
     fs::write(output.join("test-results"), "").unwrap();
-    let decide = || recognize(&output, project).unwrap();
+    let decide = || recognize(&output, project).unwrap().map(|found| found.rule);
     assert_eq!(decide(), Some(Match::build("rerun the PHPUnit test suite")));
 
     fs::write(output.join("composer/installed.json"), "{}").unwrap();
@@ -216,7 +216,7 @@ fn rules_accept_signatures_and_reject_near_misses() {
         let result = recognize(&output, &rule_parent)
             .unwrap()
             .unwrap_or_else(|| panic!("{name}"));
-        assert_eq!(result.nested_projects, policy, "{name}");
+        assert_eq!(result.rule.nested_projects, policy, "{name}");
 
         let held = root.path().join("withheld-marker");
         for marker in *markers {
@@ -271,4 +271,42 @@ fn evidence_symlinks_and_symlinked_intermediate_components_do_not_match() {
     fs::write(external.join(".cargo-lock"), "").unwrap();
     symlink(&external, target.join("debug")).unwrap();
     assert!(recognize(&target, &parent).unwrap().is_none());
+}
+
+#[test]
+fn tools_list_exactly_the_names_rules_use() {
+    use super::{RULES, TOOLS, ToolFilter, WORKTREE, file::Hint};
+    use std::collections::BTreeSet;
+
+    assert!(TOOLS.windows(2).all(|pair| pair[0] < pair[1]), "{TOOLS:?}");
+    let used: BTreeSet<&str> = RULES
+        .iter()
+        .map(|(tool, _)| *tool)
+        .chain(Hint::ALL.map(Hint::tool))
+        .chain([WORKTREE])
+        .collect();
+    for tool in &used {
+        assert!(
+            tool.bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-'),
+            "{tool}"
+        );
+    }
+    assert_eq!(used, TOOLS.iter().copied().collect());
+
+    let only = ToolFilter::new(&["cargo".into(), WORKTREE.into()]).unwrap();
+    assert!(only.selects("cargo") && only.selects(WORKTREE) && !only.selects("node"));
+    assert!(ToolFilter::new(&[]).unwrap().selects("node"));
+    assert!(ToolFilter::new(&["jvm".into()]).is_err());
+}
+
+#[test]
+fn recognized_outputs_carry_their_rule_tool() {
+    let root = tempdir().unwrap();
+    let project = root.path();
+    let output = project.join("target");
+    fs::create_dir_all(output.join("streams")).unwrap();
+    fs::write(project.join("build.sbt"), "").unwrap();
+    let found = recognize(&output, project).unwrap().unwrap();
+    assert_eq!(found.tool, "sbt");
 }

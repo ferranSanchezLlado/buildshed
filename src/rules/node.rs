@@ -157,7 +157,9 @@ mod tests {
         )
         .unwrap();
         assert_eq!(
-            super::super::recognize(&cache, root).unwrap(),
+            super::super::recognize(&cache, root)
+                .unwrap()
+                .map(|found| found.rule),
             Some(Match::cache("rerun the Node.js build or tool"))
         );
 
@@ -236,7 +238,9 @@ mod tests {
         assert_eq!(super::super::recognize(&output, &parent).unwrap(), None);
         fs::write(root.join(".next/BUILD_ID"), "example").unwrap();
         assert_eq!(
-            super::super::recognize(&output, &parent).unwrap(),
+            super::super::recognize(&output, &parent)
+                .unwrap()
+                .map(|found| found.rule),
             Some(Match::build("rerun the Next.js webpack build"))
         );
         assert_eq!(

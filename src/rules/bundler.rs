@@ -104,7 +104,9 @@ mod tests {
         assert_eq!(super::super::recognize(&output, &parent).unwrap(), None);
         fs::write(output.join("af/0123456789abce"), "").unwrap();
         assert_eq!(
-            super::super::recognize(&output, &parent).unwrap(),
+            super::super::recognize(&output, &parent)
+                .unwrap()
+                .map(|found| found.rule),
             Some(Match::build(
                 "restart the application to rebuild the Bootsnap cache"
             ))

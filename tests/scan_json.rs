@@ -18,7 +18,7 @@ fn empty_scan_emits_versioned_summary_only() {
     assert!(output.status.success());
     let rows = jsonl(&String::from_utf8(output.stdout).unwrap());
     assert_eq!(rows.len(), 1);
-    assert_eq!(rows[0]["v"], 2);
+    assert_eq!(rows[0]["v"], 1);
     assert_eq!(rows[0]["type"], "summary");
     assert_eq!(rows[0]["candidates"], 0);
     assert_eq!(rows[0]["bytes"], 0);

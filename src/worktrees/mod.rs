@@ -126,7 +126,7 @@ pub(crate) fn inspect_registered(
     }
     let bytes = match tree::tree_size(path, TreeKind::LinkedCheckoutRoot)? {
         Measurement::Protected(reason) => return Ok(Protected(reason)),
-        Measurement::Bytes(bytes) => bytes,
+        Measurement::Bytes(size) => size.bytes,
     };
     if !safety::is_safe(&candidate)? {
         return Ok(Retained);

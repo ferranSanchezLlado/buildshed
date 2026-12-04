@@ -1,5 +1,6 @@
-//! Tool-specific output signatures. Register each recognizer in [`RULES`] and
-//! project markers in [`PROJECT_MANIFESTS`]; a match still needs [`crate::removal`] checks.
+//! Tool-specific output signatures. Register each recognizer in [`RULES`] under
+//! a tool name from [`TOOLS`], and project markers in [`PROJECT_MANIFESTS`]; a
+//! match still needs [`crate::removal`] checks.
 //!
 //! Use [`Match::build`] when a nested project must survive, or [`Match::cache`]
 //! when project manifests are expected contents (e.g. installed dependencies).
@@ -48,6 +49,81 @@ pub(crate) fn ancestors_in_scope<'a>(
     start
         .ancestors()
         .take_while(move |path| path.starts_with(scope))
+}
+
+/// Every `--only` name, sorted: directory rules, [`file::Hint`] tools and [`WORKTREE`].
+pub(crate) const TOOLS: &[&str] = &[
+    "autoconf",
+    "bazel",
+    "cabal",
+    "cargo",
+    "cmake",
+    "dart",
+    "dotnet",
+    "dune",
+    "go",
+    "gradle",
+    "java",
+    "julia",
+    "maven",
+    "meson",
+    "mix",
+    "msbuild",
+    "ninja",
+    "node",
+    "object",
+    "php",
+    "pre-commit",
+    "python",
+    "r",
+    "rebar3",
+    "ruby",
+    "sbt",
+    "scons",
+    "swift",
+    "terraform",
+    "typescript",
+    WORKTREE,
+    "xcode",
+    "zig",
+];
+
+/// The tool name of linked Git worktrees.
+pub(crate) const WORKTREE: &str = "worktree";
+
+/// The tools whose outputs may become candidates (`--only`).
+#[derive(Debug, Default)]
+pub(crate) struct ToolFilter(Option<Vec<&'static str>>);
+
+impl ToolFilter {
+    /// Select `names` from [`TOOLS`]; an empty list selects every tool.
+    pub(crate) fn new(names: &[String]) -> crate::Result<Self> {
+        if names.is_empty() {
+            return Ok(Self(None));
+        }
+        let tools = names
+            .iter()
+            .map(|name| {
+                TOOLS
+                    .iter()
+                    .copied()
+                    .find(|tool| tool == name)
+                    .ok_or_else(|| format!("unknown tool: {name:?}").into())
+            })
+            .collect::<crate::Result<_>>()?;
+        Ok(Self(Some(tools)))
+    }
+
+    pub(crate) fn selects(&self, tool: &str) -> bool {
+        self.0.as_ref().is_none_or(|tools| tools.contains(&tool))
+    }
+}
+
+/// A recognized output and the tool whose rule claimed it.
+#[derive(Debug, PartialEq)]
+pub(crate) struct Recognized {
+    pub(crate) tool: &'static str,
+    pub(crate) rule: Match,
 }
 
 #[derive(Debug, PartialEq)]
@@ -129,84 +205,125 @@ impl Rule {
 }
 
 // Configured outputs can collide with conventional names. The first match,
-// error, or terminal marker claim ends dispatch.
-const RULES: &[Rule] = &[
-    Rule::Terminal(cargo::has_output_markers, cargo::recognize_claimed),
-    Rule::Terminal(composer::has_output_markers, composer::vendor_claimed),
-    Rule::Check(composer::phpunit),
-    Rule::Check(node::tool_cache),
-    Rule::Check(npm_cache::recognize),
-    Rule::Check(cmake::configured),
-    Rule::Check(julia::recognize),
-    Rule::Check(terraform::recognize),
-    Rule::Check(pre_commit::recognize),
-    Rule::Check(bazel_zig::recognize),
-    Rule::Check(ide::recognize),
-    Rule::Check(beam::mix),
-    Rule::Check(beam::rebar),
-    Rule::Check(jvm::gradle_cleanup),
-    Rule::build(
-        "build",
-        &["meson.build"],
-        &["meson-private/coredata.dat", "build.ninja"],
-        "meson setup and compile",
+// error, or terminal marker claim ends dispatch. Each rule names its tool.
+const RULES: &[(&str, Rule)] = &[
+    (
+        "cargo",
+        Rule::Terminal(cargo::has_output_markers, cargo::recognize_claimed),
     ),
-    Rule::build(
-        "_build",
-        &["dune-project"],
-        &[".db", ".digest-db"],
-        "dune build",
+    (
+        "php",
+        Rule::Terminal(composer::has_output_markers, composer::vendor_claimed),
     ),
-    Rule::build(
-        "dist-newstyle",
-        &["cabal.project"],
-        &["cache/plan.json", "cache/compiler"],
-        "cabal build",
+    ("php", Rule::Check(composer::phpunit)),
+    ("node", Rule::Check(node::tool_cache)),
+    ("node", Rule::Check(npm_cache::recognize)),
+    ("cmake", Rule::Check(cmake::configured)),
+    ("julia", Rule::Check(julia::recognize)),
+    ("terraform", Rule::Check(terraform::recognize)),
+    ("pre-commit", Rule::Check(pre_commit::recognize)),
+    ("zig", Rule::Check(bazel_zig::zig)),
+    ("bazel", Rule::Check(bazel_zig::bazel)),
+    ("xcode", Rule::Check(ide::xcode_build_data)),
+    ("msbuild", Rule::Check(ide::msbuild_logs)),
+    ("mix", Rule::Check(beam::mix)),
+    ("rebar3", Rule::Check(beam::rebar)),
+    ("gradle", Rule::Check(jvm::gradle_cleanup)),
+    (
+        "meson",
+        Rule::build(
+            "build",
+            &["meson.build"],
+            &["meson-private/coredata.dat", "build.ninja"],
+            "meson setup and compile",
+        ),
     ),
-    Rule::Check(python_cache::recognize),
-    Rule::Check(jvm::maven),
-    Rule::Check(python_tools::recognize),
-    Rule::build("target", &["build.sbt"], &["streams/"], "sbt compile"),
-    Rule::Check(jvm::gradle),
-    Rule::build(
-        "build",
-        &["CMakeLists.txt"],
-        &["CMakeCache.txt"],
-        cmake::HINT,
+    (
+        "dune",
+        Rule::build(
+            "_build",
+            &["dune-project"],
+            &[".db", ".digest-db"],
+            "dune build",
+        ),
     ),
-    Rule::build("out", &["CMakeLists.txt"], &["CMakeCache.txt"], cmake::HINT),
-    Rule::Check(cmake::installed),
-    Rule::Check(dotnet::recognize),
+    (
+        "cabal",
+        Rule::build(
+            "dist-newstyle",
+            &["cabal.project"],
+            &["cache/plan.json", "cache/compiler"],
+            "cabal build",
+        ),
+    ),
+    ("python", Rule::Check(python_cache::recognize)),
+    ("maven", Rule::Check(jvm::maven)),
+    ("python", Rule::Check(python_tools::recognize)),
+    (
+        "sbt",
+        Rule::build("target", &["build.sbt"], &["streams/"], "sbt compile"),
+    ),
+    ("gradle", Rule::Check(jvm::gradle)),
+    (
+        "cmake",
+        Rule::build(
+            "build",
+            &["CMakeLists.txt"],
+            &["CMakeCache.txt"],
+            cmake::HINT,
+        ),
+    ),
+    (
+        "cmake",
+        Rule::build("out", &["CMakeLists.txt"], &["CMakeCache.txt"], cmake::HINT),
+    ),
+    ("cmake", Rule::Check(cmake::installed)),
+    ("dotnet", Rule::Check(dotnet::recognize)),
     // SwiftPM: a build database marks a cache, before the build-output check.
-    Rule::cache(".build", &["Package.swift"], &["build.db"], "swift build"),
-    Rule::build(
-        ".build",
-        &["Package.swift"],
-        &["workspace-state.json", "debug.yaml"],
-        "swift build",
+    (
+        "swift",
+        Rule::cache(".build", &["Package.swift"], &["build.db"], "swift build"),
     ),
-    Rule::cache(
-        "autom4te.cache",
-        &["configure.ac", "configure.in"],
-        &["requests"],
-        "autoreconf with the project's options",
+    (
+        "swift",
+        Rule::build(
+            ".build",
+            &["Package.swift"],
+            &["workspace-state.json", "debug.yaml"],
+            "swift build",
+        ),
     ),
-    Rule::Check(node::recognize),
-    Rule::Check(python::recognize),
-    Rule::cache("vendor", &["go.mod"], &["modules.txt"], "go mod vendor"),
-    Rule::Check(bundler::recognize),
-    Rule::Check(dart::recognize),
-    Rule::cache(
-        "*.Rcheck",
-        &["DESCRIPTION"],
-        &["00check.log"],
-        "R CMD check",
+    (
+        "autoconf",
+        Rule::cache(
+            "autom4te.cache",
+            &["configure.ac", "configure.in"],
+            &["requests"],
+            "autoreconf with the project's options",
+        ),
+    ),
+    ("node", Rule::Check(node::recognize)),
+    ("python", Rule::Check(python::recognize)),
+    (
+        "go",
+        Rule::cache("vendor", &["go.mod"], &["modules.txt"], "go mod vendor"),
+    ),
+    ("ruby", Rule::Check(bundler::recognize)),
+    ("dart", Rule::Check(dart::recognize)),
+    (
+        "r",
+        Rule::cache(
+            "*.Rcheck",
+            &["DESCRIPTION"],
+            &["00check.log"],
+            "R CMD check",
+        ),
     ),
 ];
 
 /// Returns the first tool-specific match for an output path, if any.
 /// Recognize using only project/config ancestry at or below the active scan root.
-pub(crate) fn recognize(output: &Path, scope: &Path) -> crate::Result<Option<Match>> {
+pub(crate) fn recognize(output: &Path, scope: &Path) -> crate::Result<Option<Recognized>> {
     let (Some(parent), Some(name)) = (output.parent(), output.file_name()) else {
         return Ok(None);
     };
@@ -217,15 +334,17 @@ pub(crate) fn recognize(output: &Path, scope: &Path) -> crate::Result<Option<Mat
         name: &name,
         scope,
     };
-    for rule in RULES {
+    for &(tool, ref rule) in RULES {
         let found = match rule {
             Rule::Check(recognize) => recognize(&ctx)?,
-            Rule::Terminal(claims, recognize) if claims(output) => return recognize(&ctx),
+            Rule::Terminal(claims, recognize) if claims(output) => {
+                return Ok(recognize(&ctx)?.map(|rule| Recognized { tool, rule }));
+            }
             Rule::Terminal(..) => None,
             Rule::Entry(entry) => entry.recognize(&ctx),
         };
-        if found.is_some() {
-            return Ok(found);
+        if let Some(rule) = found {
+            return Ok(Some(Recognized { tool, rule }));
         }
     }
     Ok(None)

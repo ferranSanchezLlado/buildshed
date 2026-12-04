@@ -17,7 +17,7 @@ use self::{
 use crate::{
     Result,
     fs::{EntryKind, EntryMetadata},
-    protection, worktrees,
+    protection, rules, worktrees,
 };
 use std::path::{Path, PathBuf};
 
@@ -43,7 +43,6 @@ pub(crate) struct Options {
     /// Also list protected paths in text output.
     pub(crate) verbose: bool,
     /// Restrict candidates to these tool names; empty selects every tool.
-    #[allow(dead_code)] // TODO(cli-v2): read by discovery
     pub(crate) only: Vec<String>,
 }
 
@@ -65,6 +64,7 @@ pub(crate) fn scan(root: &Path, options: &Options, view: View<'_>) -> Result<Pla
         return Err("large-file compression is unsupported on this platform".into());
     }
 
+    let tools = rules::ToolFilter::new(&options.only)?;
     let root = root.canonicalize()?;
     protection::check_scan_root(&root)?;
     let threshold = options.large;
@@ -85,7 +85,7 @@ pub(crate) fn scan(root: &Path, options: &Options, view: View<'_>) -> Result<Pla
             None
         },
         root,
-        worktree_cutoff: worktrees::cutoff(options.older_than),
+        cutoff: worktrees::cutoff(options.older_than),
     };
 
     let review = full.then_some(ReviewOptions {
@@ -97,6 +97,7 @@ pub(crate) fn scan(root: &Path, options: &Options, view: View<'_>) -> Result<Pla
     let mut preview = Preview::default();
     walker::discover(
         &scope,
+        &tools,
         &root_metadata,
         inherited_keep,
         allow_cleanup,

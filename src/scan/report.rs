@@ -282,7 +282,7 @@ impl<W: Write> Reporter<W> {
             event: Event<'a>,
         }
         self.line.clear();
-        serde_json::to_writer(&mut self.line, &Record { v: 2, event })?;
+        serde_json::to_writer(&mut self.line, &Record { v: 1, event })?;
         self.line.push(b'\n');
         self.writer.write_all(&self.line)?;
         Ok(())
@@ -354,7 +354,7 @@ mod tests {
             scope: ScanScope {
                 root: root.to_owned(),
                 linked_root: None,
-                worktree_cutoff: SystemTime::UNIX_EPOCH,
+                cutoff: SystemTime::UNIX_EPOCH,
             },
             candidates: files
                 .into_iter()
@@ -516,13 +516,13 @@ mod tests {
         assert_eq!(
             render(&plan, &preview, true, false),
             concat!(
-                r#"{"v":2,"type":"protected","path":{"text":"kept"},"reason":"keep_marker"}"#,
+                r#"{"v":1,"type":"protected","path":{"text":"kept"},"reason":"keep_marker"}"#,
                 "\n",
-                r#"{"v":2,"type":"candidate","path":{"text":"a.o"},"bytes":18446744073709551615,"hint":"compiler object"}"#,
+                r#"{"v":1,"type":"candidate","path":{"text":"a.o"},"bytes":18446744073709551615,"hint":"compiler object"}"#,
                 "\n",
-                r#"{"v":2,"type":"candidate","path":{"text":"b.o"},"bytes":1,"hint":"compiler object"}"#,
+                r#"{"v":1,"type":"candidate","path":{"text":"b.o"},"bytes":1,"hint":"compiler object"}"#,
                 "\n",
-                r#"{"v":2,"type":"summary","candidates":2,"bytes":18446744073709551616,"compression_candidates":0,"protected":1}"#,
+                r#"{"v":1,"type":"summary","candidates":2,"bytes":18446744073709551616,"compression_candidates":0,"protected":1}"#,
                 "\n",
             )
         );
