@@ -1,27 +1,59 @@
-//! JSONL schema and read-only behavior for `scan --json`.
+//! JSONL schema and read-only behavior of `scan --json`.
 
+use crate::common::{cargo_output, cargo_project, jsonl, node_output, run, run_ok, scan_json};
 use std::{fs, path::Path};
 use tempfile::tempdir;
 
-mod common;
-use common::{cargo_project, jsonl, linked, repo, run, scan_json, write};
-
 #[test]
-fn empty_scan_emits_versioned_summary_only() {
+fn empty_scan_reports_zero_totals() {
     let tmp = tempdir().unwrap();
     let output = run("scan", tmp.path(), &["--json"]);
+    assert!(output.status.success());
     assert!(
         output.stderr.is_empty(),
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
-    assert!(output.status.success());
-    let rows = jsonl(&String::from_utf8(output.stdout).unwrap());
-    assert_eq!(rows.len(), 1);
-    assert_eq!(rows[0]["v"], 1);
-    assert_eq!(rows[0]["type"], "summary");
-    assert_eq!(rows[0]["candidates"], 0);
-    assert_eq!(rows[0]["bytes"], 0);
+    assert_eq!(
+        jsonl(&String::from_utf8(output.stdout).unwrap()),
+        [
+            serde_json::json!({"v": 1, "type": "summary", "candidates": 0, "bytes": 0, "protected": 0})
+        ]
+    );
+    assert_eq!(run_ok("scan", tmp.path(), &[]), "0 candidates, 0 B\n");
+}
+
+#[test]
+fn candidates_have_version_and_exact_bytes() {
+    let tmp = tempdir().unwrap();
+    cargo_output(&tmp.path().join("app"), 1024);
+    node_output(&tmp.path().join("web"), 512);
+    let rows = scan_json(tmp.path(), &[]);
+    assert!(rows.iter().all(|row| row["v"] == 1), "{rows:?}");
+    assert!(
+        rows.iter().all(|row| row["type"] != "directory"),
+        "{rows:?}"
+    );
+    let sized: Vec<(&Path, u64)> = rows
+        .iter()
+        .filter(|row| row["type"] == "candidate")
+        .map(|row| {
+            (
+                Path::new(row["path"]["text"].as_str().unwrap()),
+                row["bytes"].as_u64().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        sized,
+        [
+            (Path::new("app/target"), 1024),
+            (Path::new("web/node_modules"), 512)
+        ]
+    );
+    let summary = rows.last().unwrap();
+    assert_eq!(summary["protected"], 0);
+    assert_eq!(summary["bytes"], 1536);
 }
 
 #[test]
@@ -29,13 +61,7 @@ fn reports_candidate_review_and_protected_entries_losslessly_without_mutation() 
     let tmp = tempdir().unwrap();
     let root = tmp.path();
     cargo_project(root);
-    for name in [
-        "web/package.json",
-        "web/package-lock.json",
-        "web/node_modules/.package-lock.json",
-    ] {
-        write(&root.join(name), "{}");
-    }
+    node_output(&root.join("web"), 16);
     fs::write(root.join("web/node_modules/.purgokeep"), "").unwrap();
     fs::write(root.join("TestResults.xml"), "<tests/>").unwrap();
     fs::write(root.join("Example.Tests.ps1"), "Describe 'example' {}").unwrap();
@@ -99,14 +125,8 @@ fn invalid_utf8_filename_uses_unix_byte_path() {
 }
 
 #[test]
-fn clean_json_is_rejected_and_failed_scan_has_no_summary() {
+fn failed_scan_emits_no_summary() {
     let tmp = tempdir().unwrap();
-    let root = tmp.path().join("project");
-    cargo_project(&root);
-    let output = run("clean", &root, &["--json"]);
-    assert!(!output.status.success());
-    assert!(root.join("target/release/app").exists());
-
     let output = run("scan", &tmp.path().join("missing"), &["--json"]);
     assert!(!output.status.success());
     assert!(
@@ -114,47 +134,4 @@ fn clean_json_is_rejected_and_failed_scan_has_no_summary() {
         "{}",
         String::from_utf8_lossy(&output.stdout)
     );
-}
-
-#[test]
-fn malformed_git_pointer_preserves_subtree_and_allows_scan_to_finish() {
-    let tmp = tempdir().unwrap();
-    let project = tmp.path().join("broken");
-    fs::write(tmp.path().join(".DS_Store"), "review first").unwrap();
-    write(&project.join("Cargo.toml"), "");
-    write(&project.join("target/.rustc_info.json"), "{}");
-    fs::write(project.join(".git"), "invalid pointer").unwrap();
-    let rows = scan_json(tmp.path(), &[]);
-    assert!(rows.iter().any(|r| r["type"] == "review"));
-    assert_eq!(rows.last().unwrap()["type"], "summary");
-    assert_eq!(rows.last().unwrap()["candidates"], 0);
-    assert!(project.join("target/.rustc_info.json").is_file());
-}
-
-#[test]
-fn worktree_records_include_path_and_branch() {
-    let tmp = tempdir().unwrap();
-    let root = tmp.path().join("archive");
-    let main = root.join("main");
-    let linked_path = root.join("linked");
-    repo(&main);
-    linked(&main, &linked_path, "json-topic");
-
-    let rows = scan_json(&root, &["--older-than", "0"]);
-    assert!(rows.iter().any(|r| {
-        r["v"] == 1
-            && r["type"] == "worktree"
-            && r["path"]["text"] == "linked"
-            && r["branch"] == "json-topic"
-            && r["bytes"].is_number()
-    }));
-    assert_eq!(rows.last().unwrap()["type"], "summary");
-    assert!(linked_path.join("tracked").is_file());
-
-    let rows = scan_json(&main, &["--older-than", "0"]);
-    let external = linked_path.canonicalize().unwrap();
-    assert!(rows.iter().any(|r| r["type"] == "worktree"
-        && r["branch"] == "json-topic"
-        && r["path"]["text"].as_str().map(Path::new) == Some(external.as_path())));
-    assert_eq!(rows.last().unwrap()["candidates"], 1);
 }

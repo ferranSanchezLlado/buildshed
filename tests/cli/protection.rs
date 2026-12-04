@@ -1,0 +1,130 @@
+//! Safety guarantees that keep otherwise recognizable outputs from being deleted.
+
+use crate::common::{cargo_project, clean, node_output, ok, purgo, run_ok};
+use std::fs;
+use tempfile::tempdir;
+
+#[test]
+fn current_output_is_protected_but_sibling_output_can_be_cleaned() {
+    let temp = tempdir().unwrap();
+    let root = temp.path();
+    let current = root.join("current");
+    let sibling = root.join("sibling");
+    cargo_project(&current);
+    cargo_project(&sibling);
+
+    let report = ok(purgo("scan", root, &["-v"]).current_dir(current.join("target")));
+    assert!(
+        report.contains("PROTECTED") && report.contains("1 candidate,"),
+        "{report}"
+    );
+    assert!(sibling.join("target").exists());
+    let report = ok(purgo("clean", root, &[]).current_dir(current.join("target/release")));
+    assert!(report.contains("Deleted 1 output"), "{report}");
+    assert!(current.join("target/release/app").is_file());
+    assert!(!sibling.join("target").exists());
+}
+
+#[test]
+fn keep_marker_protects_the_whole_candidate_but_not_siblings() {
+    let temp = tempdir().unwrap();
+    let root = temp.path();
+    for package in ["patched", "unmodified"] {
+        node_output(&root.join(package), 16);
+    }
+    fs::write(root.join("patched/node_modules/lib/.purgokeep"), "").unwrap();
+    let report = run_ok("clean", root, &["--verbose"]);
+    assert!(
+        report.contains("[keep marker]") && report.contains("Deleted 1 output"),
+        "{report}"
+    );
+    assert!(root.join("patched/node_modules/lib/index.js").exists());
+    assert!(!root.join("unmodified/node_modules").exists());
+}
+
+#[test]
+fn project_keep_marker_applies_even_when_started_inside_its_subtree() {
+    let temp = tempdir().unwrap();
+    let root = temp.path();
+    cargo_project(&root.join("subproject"));
+    fs::write(root.join(".purgokeep"), "").unwrap();
+    for start in [root.to_owned(), root.join("subproject")] {
+        let report = run_ok("clean", &start, &["--verbose"]);
+        assert!(
+            report.contains("\".\"  [keep marker]") && report.contains("Nothing to clean."),
+            "{report}"
+        );
+        assert!(root.join("subproject/target/release/app").is_file());
+    }
+}
+
+#[test]
+fn clean_preserves_nested_project_inside_cargo_target() {
+    let tmp = tempdir().unwrap();
+    let root = tmp.path().join("project");
+    cargo_project(&root);
+    let nested = root.join("target/generated-crate");
+    cargo_project(&nested);
+
+    clean(&root);
+
+    assert!(nested.join("Cargo.toml").exists());
+    assert!(nested.join("target/release/app").exists());
+    assert!(root.join("target/.rustc_info.json").exists());
+}
+
+#[test]
+fn clean_removes_recognized_venv_but_preserves_similarly_named_directory() {
+    let tmp = tempdir().unwrap();
+    let root = tmp.path();
+    let venv = root.join(".venv");
+    let similarly_named = root.join("custom-venv");
+    fs::write(root.join("requirements.txt"), "example==1.0").unwrap();
+    for dir in [&venv, &similarly_named] {
+        fs::create_dir_all(dir.join("bin")).unwrap();
+        fs::write(dir.join("pyvenv.cfg"), "home = /usr/bin").unwrap();
+        fs::write(dir.join("bin/python"), "python").unwrap();
+    }
+
+    clean(root);
+
+    assert!(!venv.exists());
+    assert!(similarly_named.join("bin/python").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn symlinked_output_is_not_traversed_or_cleaned() {
+    use std::os::unix::fs::symlink;
+
+    let tmp = tempdir().unwrap();
+    let root = tmp.path().join("project");
+    let outside = tmp.path().join("outside-target");
+    fs::create_dir_all(root.join("target")).unwrap();
+    fs::create_dir_all(outside.join("release")).unwrap();
+    fs::write(root.join("Cargo.toml"), "[package]").unwrap();
+    fs::write(root.join("target/.rustc_info.json"), "{}").unwrap();
+    fs::write(outside.join(".rustc_info.json"), "{}").unwrap();
+    fs::write(outside.join("release/app"), "keep").unwrap();
+    symlink(&outside, root.join("target/linked")).unwrap();
+
+    let scan = run_ok("scan", &root, &[]);
+    assert!(scan.contains("1 candidate,"));
+
+    clean(&root);
+    assert!(!root.join("target").exists());
+    assert!(outside.join("release/app").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn symlinked_project_file_is_not_dotnet_evidence() {
+    use std::os::unix::fs::symlink;
+
+    let tmp = tempdir().unwrap();
+    let root = tmp.path();
+    fs::create_dir(root.join("obj")).unwrap();
+    fs::write(root.join("obj/project.assets.json"), "{}").unwrap();
+    symlink("obj/project.assets.json", root.join("fake.csproj")).unwrap();
+    assert!(run_ok("scan", root, &[]).contains("0 candidates"));
+}

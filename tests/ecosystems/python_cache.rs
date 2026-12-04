@@ -16,6 +16,14 @@ fn cli_scans_and_removes_only_real_pip_cache_entry() {
     )
     .unwrap();
     fs::copy("tests/fixtures/pip-origin.json", entry.join("origin.json")).unwrap();
+
+    // A near miss: the same entry with a wheel that is not a zip archive.
+    let wheel = entry.join("sampleproject-4.0.0-py3-none-any.whl");
+    let original = fs::read(&wheel).unwrap();
+    fs::write(&wheel, b"not a wheel").unwrap();
+    assert!(!run_ok("scan", root, &[]).contains("pip can redownload"));
+    fs::write(&wheel, original).unwrap();
+
     assert!(run_ok("scan", root, &[]).contains("pip can redownload"));
     clean(root);
     assert!(!entry.exists());

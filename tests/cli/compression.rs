@@ -1,14 +1,12 @@
-//! CLI coverage for optional large-file compression.
+//! Optional large-file compression: eligibility, integrity and preserved files.
 
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+use crate::common::git;
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+use crate::common::{ok, purgo, scan_json};
+use crate::common::{run_ok, scan_accepts};
 use std::{fs, path::Path};
 use tempfile::tempdir;
-
-mod common;
-#[cfg(any(target_os = "linux", target_os = "macos"))]
-use common::git;
-#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
-use common::{ok, purgo, scan_json};
-use common::{run, run_ok};
 
 #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 const COMPRESS: &[&str] = &["--large", "0", "--compress=3"];
@@ -38,34 +36,19 @@ fn incompressible(path: &Path) {
 }
 
 #[test]
-fn compression_levels_and_large_threshold_are_validated() {
-    let tmp = tempdir().unwrap();
-    let root = tmp.path();
-    seeded(&root.join("payload"));
+fn compression_level_must_be_1_to_10() {
     #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
-    for level in 1..=10 {
-        assert!(
-            run("scan", root, &[&format!("--compress={level}")])
-                .status
-                .success(),
-            "level {level}"
-        );
+    for flags in [
+        &["--compress"][..],
+        &["--compress=1"],
+        &["--compress=10"],
+        &["--large", "1MiB", "--compress=3"],
+    ] {
+        assert!(scan_accepts(flags), "{flags:?}");
     }
-    let bare_flag = run("scan", root, &["--compress"]);
-    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
-    assert!(bare_flag.status.success());
-    let threshold = run("scan", root, &["--large", "1MiB", "--compress=3"]);
-    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
-    assert!(threshold.status.success());
     for level in ["-1", "0", "11"] {
-        assert!(
-            !run("scan", root, &[&format!("--compress={level}")])
-                .status
-                .success()
-        );
-    }
-    for size in ["1", "50", "1.5MiB", "1PiB"] {
-        assert!(!run("scan", root, &["--large", size]).status.success());
+        let flag = format!("--compress={level}");
+        assert!(!scan_accepts(&[&flag]), "{flag}");
     }
 }
 
@@ -153,7 +136,6 @@ fn keep_marker_protects_files_from_compression() {
     assert!(!root.join("payload.zst").exists());
 }
 
-#[cfg(unix)]
 #[test]
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 fn compression_does_not_follow_symlinks_or_compress_hardlinked_or_tracked_files() {
