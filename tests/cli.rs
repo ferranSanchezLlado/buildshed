@@ -1,5 +1,5 @@
 //! Black-box regression tests for the CLI v2 surface: flag parsing, staleness,
-//! text output, clean confirmation, `--only`, JSON v2 and completions.
+//! text output, clean confirmation, `--only`, JSON and completions.
 
 use serde_json::Value;
 use std::{
@@ -356,14 +356,14 @@ fn only_rejects_unknown_tool() {
     assert!(!succeeds(&["--only", "no-such-tool"]));
 }
 
-// 7. JSON v2.
+// 7. JSON.
 
 #[test]
-fn json_v2_reports_protected_records_and_count_without_verbose() {
+fn json_reports_protected_records_and_count_without_verbose() {
     let tmp = tempdir().unwrap();
     cargo_and_node(tmp.path());
     let rows = scan_rows(tmp.path(), &[]);
-    assert!(rows.iter().all(|row| row["v"] == 2), "{rows:?}");
+    assert!(rows.iter().all(|row| row["v"] == 1), "{rows:?}");
     assert!(
         rows.iter().all(|row| row["type"] != "directory"),
         "{rows:?}"
@@ -377,11 +377,11 @@ fn json_v2_reports_protected_records_and_count_without_verbose() {
 }
 
 #[test]
-fn json_v2_candidates_have_version_and_exact_bytes() {
+fn json_candidates_have_version_and_exact_bytes() {
     let tmp = tempdir().unwrap();
     cargo_and_node(tmp.path());
     let rows = scan_rows(tmp.path(), &["--older-than", "0"]);
-    assert!(rows.iter().all(|row| row["v"] == 2), "{rows:?}");
+    assert!(rows.iter().all(|row| row["v"] == 1), "{rows:?}");
     assert!(
         rows.iter().all(|row| row["type"] != "directory"),
         "{rows:?}"
