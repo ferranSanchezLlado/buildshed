@@ -1,7 +1,7 @@
 //! Read-only discovery. Findings are delivered in traversal order.
 
 use super::{
-    build_files, display_path,
+    display_path,
     plan::{Candidate, CompressionCandidate, DirectoryCandidate, FileCandidate},
     projects::ScanScope,
 };
@@ -11,6 +11,7 @@ use crate::{
     fs::{EntryKind, EntryMetadata, Identity, RelativePath, present},
     protection::{self, KEEP_MARKER, Protection},
     removal::{self, Decision},
+    rules::file as file_rules,
     rules::review::{self, ReviewFiles},
     vcs::VerifiedWorktrees,
     worktrees::{self, Inspection},
@@ -157,7 +158,7 @@ impl Walker<'_> {
         review: Option<&(ReviewOptions, ReviewFiles)>,
     ) -> Result<()> {
         let build_path =
-            (allow_cleanup && build_files::possible_name(Path::new(name))).then(|| entry.path());
+            (allow_cleanup && file_rules::possible_name(Path::new(name))).then(|| entry.path());
         if let Some(path) = &build_path
             && let Some(item) = self.build_file_candidate(dir, path, entry, parent_metadata)?
         {
@@ -196,7 +197,7 @@ impl Walker<'_> {
         if EntryMetadata::read_child(path, parent_metadata, |_| true)?.is_none() {
             return Ok(None);
         }
-        let Some(hint) = build_files::recognize(path, &self.scope.root) else {
+        let Some(hint) = file_rules::recognize(path, &self.scope.root) else {
             return Ok(None);
         };
         if removal::protection_during_scan(&mut self.verified, dir, path).is_some() {

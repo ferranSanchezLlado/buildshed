@@ -2,7 +2,7 @@
 
 use std::{io::Read, path::Path};
 
-use super::build_files::regular;
+use super::regular;
 
 const HEADER_BYTES: usize = 56;
 const SOURCE_EXTENSIONS: &[&str] = &["c", "cc", "cpp", "cxx", "m", "mm"];
@@ -14,7 +14,7 @@ const BIGOBJ_CLASS_ID: [u8; 16] = [
 
 /// True for a regular relocatable object whose same-stem source and build
 /// description make the generated-file interpretation credible.
-pub(super) fn generated_object(path: &Path, scope: &Path) -> bool {
+pub(crate) fn generated_object(path: &Path, scope: &Path) -> bool {
     let Some(ext) = path.extension().and_then(|s| s.to_str()) else {
         return false;
     };

@@ -14,6 +14,7 @@ mod cmake;
 mod composer;
 mod dart;
 mod dotnet;
+pub(crate) mod file;
 mod ide;
 mod julia;
 mod jvm;

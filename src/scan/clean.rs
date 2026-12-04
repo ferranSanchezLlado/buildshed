@@ -1,7 +1,7 @@
 //! Revalidate and apply candidates collected by [`super::scan`].
 
 use super::{
-    Plan, build_files,
+    Plan,
     plan::{Candidate, CompressionCandidate, DirectoryCandidate, FileCandidate},
     projects::RouteTarget,
     report::{Event, Reporter},
@@ -10,6 +10,7 @@ use crate::{
     Result, compression,
     fs::Identity,
     protection::{self, Protection},
+    rules,
     vcs::{self, VerifiedWorktrees},
     worktrees::Measured,
 };
@@ -122,7 +123,7 @@ impl Plan {
         if !metadata.file_type().is_file()
             || Identity::from_metadata(&metadata) != item.identity
             || metadata.len() != item.bytes
-            || build_files::recognize(&path, &scope.root) != Some(item.hint)
+            || rules::file::recognize(&path, &scope.root) != Some(item.hint)
         {
             return Err(format!("generated file candidate changed: {path:?}").into());
         }

@@ -395,7 +395,10 @@ mod tests {
 
     #[test]
     fn largest_replaces_equal_ranks_and_counts_all_omitted_bytes() {
-        use crate::scan::{build_files::Hint, plan::FileCandidate, projects::ScanScope};
+        use crate::{
+            rules::file::Hint,
+            scan::{plan::FileCandidate, projects::ScanScope},
+        };
         use std::{path::PathBuf, time::SystemTime};
 
         let temp = tempfile::tempdir().unwrap();
@@ -455,7 +458,10 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn directory_preview_groups_and_orders_non_utf8_names_losslessly() {
-        use crate::scan::{build_files::Hint, plan::FileCandidate, projects::ScanScope};
+        use crate::{
+            rules::file::Hint,
+            scan::{plan::FileCandidate, projects::ScanScope},
+        };
         use std::{os::unix::ffi::OsStrExt, time::SystemTime};
 
         let temp = tempfile::tempdir().unwrap();

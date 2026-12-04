@@ -1,12 +1,13 @@
-//! Conservative recognition of individual build-system files.
+//! Conservative recognition of individual generated files, such as compiler
+//! objects and build-tool databases. Directory outputs are in [`super`].
 
 use std::{fs, io::Read, path::Path};
 
-#[path = "typescript.rs"]
+pub(crate) mod object;
 mod typescript;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(super) enum Hint {
+pub(crate) enum Hint {
     CompilerObject,
     NinjaLog,
     NinjaDeps,
@@ -16,7 +17,7 @@ pub(super) enum Hint {
 }
 
 impl Hint {
-    pub(super) fn label(self) -> &'static str {
+    pub(crate) fn label(self) -> &'static str {
         match self {
             Self::CompilerObject => "compiler object",
             Self::NinjaLog => "Ninja build log",
@@ -29,7 +30,7 @@ impl Hint {
 }
 
 /// Filter ordinary source and data files before inspecting their mount and contents.
-pub(super) fn possible_name(path: &Path) -> bool {
+pub(crate) fn possible_name(path: &Path) -> bool {
     matches!(
         path.extension().and_then(|e| e.to_str()),
         Some("o" | "obj" | "class" | "tsbuildinfo")
@@ -39,10 +40,10 @@ pub(super) fn possible_name(path: &Path) -> bool {
     )
 }
 
-pub(super) fn recognize(path: &Path, scope: &Path) -> Option<Hint> {
+pub(crate) fn recognize(path: &Path, scope: &Path) -> Option<Hint> {
     let parent = path.parent()?;
     let name = path.file_name()?.to_str()?;
-    if super::files::generated_object(path, scope) {
+    if object::generated_object(path, scope) {
         return Some(Hint::CompilerObject);
     }
     if !regular(path) {

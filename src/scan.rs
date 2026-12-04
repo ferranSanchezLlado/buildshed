@@ -1,8 +1,6 @@
 //! Discover and preview cleanup candidates. [`Plan::delete`] applies a plan.
 
-mod build_files;
 mod clean;
-mod files;
 mod plan;
 mod projects;
 mod report;

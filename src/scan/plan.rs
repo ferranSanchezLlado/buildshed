@@ -1,11 +1,12 @@
 //! Cleanup candidates and exact selection of preview paths.
 
-use super::{build_files, display_path, projects::ScanScope};
+use super::{display_path, projects::ScanScope};
 use crate::{
     Result,
     compression::eligible::Stamp,
     fs::{Identity, RelativePath},
     removal::Removal,
+    rules,
     worktrees::Measured,
 };
 use std::{
@@ -43,7 +44,7 @@ pub(super) struct FileCandidate {
     pub(super) path: RelativePath,
     pub(super) bytes: u64,
     pub(super) identity: Identity,
-    pub(super) hint: build_files::Hint,
+    pub(super) hint: rules::file::Hint,
 }
 
 pub(super) struct CompressionCandidate {
