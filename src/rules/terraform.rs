@@ -139,7 +139,7 @@ fn lock_hashes(
     provider: &str,
     version: &str,
 ) -> Option<Vec<String>> {
-    let bytes = crate::file_io::read_regular(&root.join(".terraform.lock.hcl"), LOCK_LIMIT)?;
+    let bytes = crate::fs::read_regular(&root.join(".terraform.lock.hcl"), LOCK_LIMIT)?;
     let text = std::str::from_utf8(&bytes).ok()?;
     let target = format!("{host}/{namespace}/{provider}");
     let mut lines = text
@@ -222,7 +222,7 @@ fn package_hash(directory: &Path) -> Option<String> {
     let mut total = 0u64;
     let mut list = Sha256::new();
     for (name, path) in files {
-        let file = crate::file_io::open_regular(&path).ok()?;
+        let file = crate::fs::open_regular(&path).ok()?;
         let length = file.metadata().ok()?.len();
         total = total.checked_add(length)?;
         if total > PACKAGE_LIMIT {

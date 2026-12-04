@@ -425,7 +425,7 @@ fn marker_added_after_compression_discovery_preserves_source() {
     fs::write(&source, vec![b'x'; 1024 * 1024]).unwrap();
     let plan = preview(root, 0, 30, Some(3)).unwrap();
     assert_eq!(plan.compressions.len(), 1);
-    fs::write(root.join(crate::tree::KEEP_MARKER), "").unwrap();
+    fs::write(root.join(crate::protection::KEEP_MARKER), "").unwrap();
     assert!(plan.delete().is_err());
     assert!(source.is_file());
     assert!(!crate::compression::destination(&source).exists());

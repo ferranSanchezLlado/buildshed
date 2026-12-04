@@ -2,9 +2,8 @@
 
 use crate::{
     Result,
-    boundary::{EntryKind, EntryMetadata},
-    relative_path::RelativePath,
-    removal, tree, vcs,
+    fs::{self, EntryKind, EntryMetadata, RelativePath},
+    protection, removal, vcs,
     worktrees::{self, LinkedRoot},
 };
 use std::{
@@ -57,36 +56,33 @@ impl ScanScope {
     ) -> Result<PathBuf> {
         let root = &self.root;
         let mut parent = EntryMetadata::read(root)?;
-        if !matches!(parent.kind, EntryKind::Directory)
-            || root.canonicalize()?.as_os_str() != root.as_os_str()
-        {
+        if !matches!(parent.kind, EntryKind::Directory) || !fs::is_canonical(root)? {
             return Err(format!("scan root changed or is not canonical: {root:?}").into());
         }
-        tree::check_scan_root(root)?;
+        protection::check_scan_root(root)?;
 
         let path = root.join(relative.as_path());
         let mut current = root.clone();
         for name in relative.as_path() {
             let child = current.join(name);
-            if tree::metadata_name(name) || tree::administrative_dir(&current)? {
+            if protection::metadata_name(name) || protection::administrative_dir(&current)? {
                 return Err(format!("candidate path is protected or changed: {child:?}").into());
             }
-            let metadata = EntryMetadata::read(&child)?;
             let at_leaf = child == path;
-            let expected_kind = match (at_leaf, target) {
-                (true, RouteTarget::File) => matches!(metadata.kind, EntryKind::File(_)),
-                _ => matches!(metadata.kind, EntryKind::Directory),
+            let expected = match (at_leaf, target) {
+                (true, RouteTarget::File) => EntryKind::is_file,
+                _ => EntryKind::is_dir,
             };
-            if !expected_kind || metadata.crosses_from(&parent)? {
+            let Some(metadata) = EntryMetadata::read_child(&child, &parent, expected)? else {
                 return Err(format!("candidate path is protected or changed: {child:?}").into());
-            }
+            };
             if !at_leaf && self.blocks_descendants(&child)? {
                 return Err(format!("candidate is inside a recognized output: {child:?}").into());
             }
             current = child;
             parent = metadata;
         }
-        if path.canonicalize()?.as_os_str() != path.as_os_str() {
+        if !fs::is_canonical(&path)? {
             return Err(format!("candidate directory changed: {path:?}").into());
         }
         Ok(path)

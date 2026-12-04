@@ -3,7 +3,7 @@
 use super::Candidate;
 use crate::{
     Result,
-    file_io::present,
+    fs::present,
     vcs::{git, git_outputs, git_read},
 };
 use std::{ffi::OsStr, path::Path};

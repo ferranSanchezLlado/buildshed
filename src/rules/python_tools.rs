@@ -1,6 +1,6 @@
 //! Recognize individual tox environments; a container or generic virtualenv is insufficient.
 use super::{Context, Match, file};
-use crate::file_io::read_regular;
+use crate::fs::read_regular;
 
 pub(super) fn recognize(ctx: &Context<'_>) -> crate::Result<Option<Match>> {
     Ok(tox_env(ctx))

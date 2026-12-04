@@ -86,7 +86,7 @@ fn has_matching_source(dir: &Path, filename: &OsStr) -> std::io::Result<bool> {
 
 /// Checks for the standard cache-directory tag signature without following symlinks.
 pub(super) fn has_valid_tag(dir: &Path) -> std::io::Result<bool> {
-    let mut file = match crate::file_io::open_regular(&dir.join("CACHEDIR.TAG")) {
+    let mut file = match crate::fs::open_regular(&dir.join("CACHEDIR.TAG")) {
         Ok(file) => file,
         Err(_) => return Ok(false),
     };

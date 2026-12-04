@@ -5,7 +5,7 @@ mod ignore;
 mod index;
 
 use crate::protection::Protection;
-use crate::{Result, file_io::present};
+use crate::{Result, fs::present};
 pub(crate) use git::{
     canonical_absolute_path, git, git_marker, git_outputs, git_path, git_read, opaque_checkout,
 };

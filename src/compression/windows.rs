@@ -20,9 +20,7 @@ use windows_sys::Win32::{
     System::IO::IO_STATUS_BLOCK,
 };
 
-#[path = "windows_publish.rs"]
 mod publish;
-#[path = "windows_security.rs"]
 mod security;
 
 pub(super) use publish::publish;
@@ -95,7 +93,7 @@ fn has_extended_attributes(handle: HANDLE) -> io::Result<bool> {
 }
 
 pub(super) fn read_stamp(path: &Path) -> io::Result<Option<super::eligible::Stamp>> {
-    let file = crate::file_io::open_reparse_point(path)?;
+    let file = crate::fs::open_reparse_point(path)?;
     let handle = file.as_raw_handle().cast();
     let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
     const EXECUTABLE_EXTENSIONS: &[&str] = &[

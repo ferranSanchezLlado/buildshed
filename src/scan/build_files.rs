@@ -91,7 +91,7 @@ fn ninja_deps(path: &Path) -> bool {
 
 fn read_prefix(path: &Path, max: usize) -> Option<Vec<u8>> {
     let mut bytes = Vec::new();
-    crate::file_io::open_regular(path)
+    crate::fs::open_regular(path)
         .ok()?
         .take(max as u64)
         .read_to_end(&mut bytes)

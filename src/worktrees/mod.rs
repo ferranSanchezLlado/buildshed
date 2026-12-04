@@ -8,8 +8,9 @@ mod tests;
 
 use crate::{
     Result,
-    protection::Protection,
-    tree::{self, Measurement, TreeKind, contains_working_directory},
+    fs::{Identity, check_root_boundary, contains_working_directory, is_canonical},
+    protection::{Protection, check_scan_root, kept_by_ancestor},
+    tree::{self, Measurement, TreeKind},
     vcs::{git, git_marker, opaque_checkout},
 };
 use std::{
@@ -31,8 +32,8 @@ pub(crate) struct Candidate {
     owner: PathBuf,
     /// Canonical per-worktree Git metadata directory.
     git_dir: PathBuf,
-    identity: tree::Identity,
-    git_identity: tree::Identity,
+    identity: Identity,
+    git_identity: Identity,
 }
 
 /// A Git-managed deletion and its measured size.
@@ -45,8 +46,8 @@ pub(crate) struct Measured {
 #[derive(PartialEq)]
 pub(crate) struct LinkedRoot {
     pub(crate) owner: PathBuf,
-    identity: tree::Identity,
-    git_identity: tree::Identity,
+    identity: Identity,
+    git_identity: Identity,
 }
 
 pub(crate) enum Inspection {
@@ -75,16 +76,16 @@ pub(crate) fn inspect_registered(
     if path == owner || owner.starts_with(path) || root.starts_with(path) {
         return Ok(Retained);
     }
-    if path.canonicalize().ok().as_deref() != Some(path) || tree::check_scan_root(path).is_err() {
+    if !is_canonical(path).unwrap_or(false) || check_scan_root(path).is_err() {
         return Ok(Retained);
     }
-    if !tree::check_root_boundary(path)? {
+    if !check_root_boundary(path)? {
         return Ok(Protected(Protection::FilesystemBoundary));
     }
     if contains_working_directory(path)? {
         return Ok(Protected(Protection::WorkingDirectory));
     }
-    if tree::kept_by_ancestor(path)? || tree::kept_by_ancestor(owner)? {
+    if kept_by_ancestor(path)? || kept_by_ancestor(owner)? {
         return Ok(Protected(Protection::KeepMarker));
     }
     if fs::metadata(path)?.modified()? > cutoff {
@@ -99,7 +100,7 @@ pub(crate) fn inspect_registered(
     let Some(candidate) = registration::inspect(owner, registration)? else {
         return Ok(Retained);
     };
-    if tree::kept_by_ancestor(&candidate.git_dir)? {
+    if kept_by_ancestor(&candidate.git_dir)? {
         return Ok(Protected(Protection::KeepMarker));
     }
     for dir in candidate
@@ -107,7 +108,7 @@ pub(crate) fn inspect_registered(
         .ancestors()
         .take_while(|dir| *dir != owner)
     {
-        if !tree::check_root_boundary(dir)? {
+        if !check_root_boundary(dir)? {
             return Ok(Protected(Protection::FilesystemBoundary));
         }
     }

@@ -35,10 +35,10 @@ pub(super) fn inspect(owner: &Path, registration: &Registration) -> Result<Optio
     Ok(Some(Candidate {
         branch: branch.clone(),
         head: head.clone(),
-        identity: super::tree::Identity::from_metadata(&fs::metadata(checkout)?),
+        identity: super::Identity::from_metadata(&fs::metadata(checkout)?),
         checkout: checkout.clone(),
         owner: owner.to_owned(),
-        git_identity: super::tree::Identity::from_metadata(&fs::metadata(&git_dir)?),
+        git_identity: super::Identity::from_metadata(&fs::metadata(&git_dir)?),
         git_dir,
     }))
 }
@@ -117,8 +117,8 @@ pub(crate) fn linked_root(path: &Path) -> Result<Option<LinkedRoot>> {
     };
     Ok(Some(LinkedRoot {
         owner,
-        identity: super::tree::Identity::from_metadata(&fs::metadata(path)?),
-        git_identity: super::tree::Identity::from_metadata(&fs::metadata(git_dir)?),
+        identity: super::Identity::from_metadata(&fs::metadata(path)?),
+        git_identity: super::Identity::from_metadata(&fs::metadata(git_dir)?),
     }))
 }
 

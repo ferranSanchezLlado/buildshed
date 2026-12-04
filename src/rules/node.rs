@@ -132,7 +132,7 @@ fn find_tool_cache(ctx: &Context<'_>) -> Option<Match> {
 /// dependency declaration in the nearest package manifest.
 fn package_has_dependency(project: &Path, package: &str) -> bool {
     let path = project.join("package.json");
-    let Some(bytes) = crate::file_io::read_regular(&path, 1024 * 1024) else {
+    let Some(bytes) = crate::fs::read_regular(&path, 1024 * 1024) else {
         return false;
     };
     let Ok(manifest) = serde_json::from_slice::<serde_json::Value>(&bytes) else {

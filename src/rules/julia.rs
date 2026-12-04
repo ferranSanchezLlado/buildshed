@@ -122,7 +122,7 @@ fn valid_version_dir(name: &str) -> bool {
 fn read_toml_marker(dir: &Path, names: &[&str]) -> crate::Result<Option<toml::Value>> {
     for name in names {
         let path = dir.join(name);
-        let Some(bytes) = crate::file_io::read_regular(&path, TOML_LIMIT) else {
+        let Some(bytes) = crate::fs::read_regular(&path, TOML_LIMIT) else {
             continue;
         };
         if let Ok(value) = toml::from_str::<toml::Value>(&String::from_utf8_lossy(&bytes)) {
@@ -143,7 +143,7 @@ fn read_manifest(project: &Path, version_dir: &str) -> crate::Result<Option<toml
         "JuliaManifest.toml".to_owned(),
     ];
     for name in candidates {
-        let Some(bytes) = crate::file_io::read_regular(&project.join(name), TOML_LIMIT) else {
+        let Some(bytes) = crate::fs::read_regular(&project.join(name), TOML_LIMIT) else {
             continue;
         };
         if let Ok(parsed) = toml::from_str::<toml::Value>(&String::from_utf8_lossy(&bytes))
@@ -242,7 +242,7 @@ fn ji_slug(name: &str) -> Option<&str> {
 }
 
 fn julia_ji_header(path: &Path) -> crate::Result<bool> {
-    let Ok(file) = crate::file_io::open_regular(path) else {
+    let Ok(file) = crate::fs::open_regular(path) else {
         return Ok(false);
     };
     let mut header = Vec::new();

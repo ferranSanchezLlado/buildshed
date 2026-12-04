@@ -18,8 +18,8 @@ use self::{
 };
 use crate::{
     Result,
-    boundary::{EntryKind, EntryMetadata},
-    tree, worktrees,
+    fs::{EntryKind, EntryMetadata},
+    protection, worktrees,
 };
 use std::path::{Path, PathBuf};
 
@@ -68,7 +68,7 @@ pub(crate) fn scan(root: &Path, options: &Options, view: View<'_>) -> Result<Pla
     }
 
     let root = root.canonicalize()?;
-    tree::check_scan_root(&root)?;
+    protection::check_scan_root(&root)?;
     let threshold = options
         .large_mib
         .checked_mul(1024 * 1024)
@@ -79,7 +79,7 @@ pub(crate) fn scan(root: &Path, options: &Options, view: View<'_>) -> Result<Pla
     }
     let parent = root.parent();
     let inherited_keep = parent
-        .map(tree::kept_by_ancestor)
+        .map(protection::kept_by_ancestor)
         .transpose()?
         .unwrap_or(false);
     let allow_cleanup = !inherited_keep && !projects::inside_opaque_checkout(parent)?;

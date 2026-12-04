@@ -1,7 +1,7 @@
 //! Recognize completed hook environments beneath an explicitly project-local pre-commit store.
 
 use super::{Context, Match, file, owner};
-use crate::file_io::read_regular;
+use crate::fs::read_regular;
 use rusqlite::{Connection, OpenFlags};
 use std::{env, path::Path};
 
@@ -92,7 +92,7 @@ fn registered(store: &Path, repository: &Path, config: &Path) -> bool {
         .is_ok_and(|m| m.is_file() && m.len() <= 16 * 1024 * 1024)
         || ["db.db-wal", "db.db-shm", "db.db-journal"]
             .iter()
-            .any(|name| crate::file_io::present(&store.join(name)).unwrap_or(true))
+            .any(|name| crate::fs::present(&store.join(name)).unwrap_or(true))
     {
         return false;
     }

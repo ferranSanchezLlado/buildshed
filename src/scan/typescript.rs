@@ -1,7 +1,7 @@
 //! TypeScript 5 incremental state at a configured path, verified against a local root source.
 use crate::{
-    boundary::{EntryKind, EntryMetadata},
-    file_io::read_regular,
+    fs::read_regular,
+    fs::{EntryKind, EntryMetadata},
 };
 use serde::{Deserialize, Deserializer, de::IgnoredAny};
 use sha2::{Digest, Sha256};
@@ -89,18 +89,12 @@ enum Claim {
 }
 
 fn config_claim(config: &Path, candidate: &Path) -> Option<Claim> {
-    let metadata = match EntryMetadata::read(config) {
-        Ok(metadata) => metadata,
-        Err(error) if error.kind() == ErrorKind::NotFound => return Some(Claim::Absent),
-        Err(_) => return None,
-    };
     let project = config.parent()?;
-    if !matches!(metadata.kind, EntryKind::File(_))
-        || metadata
-            .crosses_from(&EntryMetadata::read(project).ok()?)
-            .ok()?
-    {
-        return None;
+    let parent = EntryMetadata::read(project).ok()?;
+    match EntryMetadata::read_child(config, &parent, EntryKind::is_file) {
+        Ok(Some(_)) => (),
+        Err(error) if error.kind() == ErrorKind::NotFound => return Some(Claim::Absent),
+        _ => return None,
     }
 
     let config_json: Config = serde_json::from_slice(&read_regular(config, 256 * 1024)?).ok()?;
@@ -211,16 +205,12 @@ fn local_source(project: &Path, info_dir: &Path, source: &str) -> Option<PathBuf
     let mut parts = relative.iter().peekable();
     while let Some(part) = parts.next() {
         path.push(part);
-        let child = EntryMetadata::read(&path).ok()?;
         let expected = if parts.peek().is_some() {
-            matches!(child.kind, EntryKind::Directory)
+            EntryKind::is_dir
         } else {
-            matches!(child.kind, EntryKind::File(_))
+            EntryKind::is_file
         };
-        if !expected || child.crosses_from(&parent).ok()? {
-            return None;
-        }
-        parent = child;
+        parent = EntryMetadata::read_child(&path, &parent, expected).ok()??;
     }
     Some(path)
 }

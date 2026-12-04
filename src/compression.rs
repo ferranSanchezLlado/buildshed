@@ -5,15 +5,10 @@
 //! after validation and durable publication.
 
 pub(crate) mod eligible;
+pub(crate) mod unpack;
 
 #[cfg(windows)]
 mod windows;
-
-/// Unpacking must not expose the decoded bytes through a more permissive inherited descriptor.
-#[cfg(windows)]
-pub(crate) fn unpack_security_matches(source: &File, output: &File) -> io::Result<bool> {
-    windows::security_matches(source, output)
-}
 
 use std::{
     fs::{self, File},
@@ -22,14 +17,14 @@ use std::{
 };
 use tempfile::NamedTempFile;
 
-pub(crate) const TEMP_PREFIX: &str = ".purgo-compress-";
+const TEMP_PREFIX: &str = ".purgo-compress-";
 
 /// Keep temporary files, archives, and keep markers outside the compression plan.
 pub(crate) fn reserved(path: &Path) -> bool {
     path.extension()
         .is_some_and(|ext| ext.eq_ignore_ascii_case("zst"))
         || path.file_name().is_some_and(|name| {
-            name == crate::tree::KEEP_MARKER
+            name == crate::protection::KEEP_MARKER
                 || name.as_encoded_bytes().starts_with(TEMP_PREFIX.as_bytes())
         })
 }
@@ -55,11 +50,11 @@ pub(crate) fn archive(
 ) -> crate::Result<Option<u64>> {
     validate()?;
     let dest = destination(path);
-    if crate::file_io::present(&dest)? {
+    if crate::fs::present(&dest)? {
         return Err(format!("archive already exists: {dest:?}").into());
     }
     let parent = path.parent().ok_or("missing archive parent")?;
-    let mut source = crate::file_io::open_regular(path)?;
+    let mut source = crate::fs::open_regular(path)?;
     let original = source.metadata()?;
     if original.len() != stamp.bytes {
         return Err("source length changed".into());
@@ -105,16 +100,7 @@ pub(crate) fn archive(
     verify(&mut source, compressed.as_file_mut())?;
     compressed.as_file().sync_all()?;
     validate()?;
-
-    #[cfg(windows)]
-    let published = windows::publish(compressed, &dest)?;
-    #[cfg(not(windows))]
-    let published = compressed
-        .persist_noclobber(&dest)
-        .map_err(|error| error.error)?;
-
-    #[cfg(not(windows))]
-    sync_parent(parent)?;
+    let published = publish(compressed, &dest)?;
     validate()?;
     // Do not discard the source if its verified archive was replaced during revalidation.
     let current = fs::symlink_metadata(&dest)?;
@@ -122,15 +108,15 @@ pub(crate) fn archive(
         || !eligible::provenance_matches(path, &dest)?
         || current.len() != packed.len()
         || current.modified()? != packed.modified()?
-        || crate::tree::Identity::from_metadata(&current)
-            != crate::tree::Identity::from_metadata(&published.metadata()?)
+        || crate::fs::Identity::from_metadata(&current)
+            != crate::fs::Identity::from_metadata(&published.metadata()?)
     {
         return Err(format!("published archive changed: {dest:?}").into());
     }
     let source_path_metadata = fs::symlink_metadata(path)?;
     if !source_path_metadata.is_file()
-        || crate::tree::Identity::from_metadata(&source_path_metadata)
-            != crate::tree::Identity::from_metadata(&original)
+        || crate::fs::Identity::from_metadata(&source_path_metadata)
+            != crate::fs::Identity::from_metadata(&original)
     {
         return Err(format!("source path changed before unlink: {path:?}").into());
     }
@@ -146,9 +132,29 @@ pub(crate) fn archive(
     fs::remove_file(path)?;
     #[cfg(not(windows))]
     sync_parent(parent)?;
+    Ok(Some(packed.len()))
+}
+
+/// Durably publish a flushed sibling temporary file at `dest` without
+/// replacing any existing path, returning a handle to the file published.
+fn publish(temp: NamedTempFile, dest: &Path) -> io::Result<File> {
     // Windows publication uses write-through; directory syncing is not available
     // through the portable std API on that platform.
-    Ok(Some(packed.len()))
+    #[cfg(windows)]
+    return windows::publish(temp, dest);
+    #[cfg(not(windows))]
+    {
+        let published = temp.persist_noclobber(dest).map_err(|error| error.error)?;
+        sync_parent(parent_dir(dest))?;
+        Ok(published)
+    }
+}
+
+/// The directory containing `path`, using `.` for a bare relative name.
+fn parent_dir(path: &Path) -> &Path {
+    path.parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or(Path::new("."))
 }
 
 /// Decode against the already-open source, requiring exact bytes and a complete
