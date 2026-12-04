@@ -40,7 +40,7 @@ pub(crate) fn inspect(
     let Some(parent) = path.parent() else {
         return Ok(Decision::Unrecognized);
     };
-    let Some(rule) = rules::recognize_in_scope(parent, path, root)? else {
+    let Some(rule) = rules::recognize(path, root)? else {
         return Ok(Decision::Unrecognized);
     };
     if contains_working_directory(path)? {
@@ -69,10 +69,7 @@ pub(crate) fn protection_during_scan(
 /// A recognized output blocks cleanup beneath it whether it would be eligible
 /// or protected. Checking an ancestor doesn't require sizing its entire tree.
 pub(crate) fn blocks_descendants(root: &Path, path: &Path) -> Result<bool> {
-    let Some(parent) = path.parent() else {
-        return Ok(false);
-    };
-    Ok(rules::recognize_in_scope(parent, path, root)?.is_some())
+    Ok(rules::recognize(path, root)?.is_some())
 }
 
 fn tree_kind(rule: &rules::Match) -> TreeKind {
@@ -86,7 +83,7 @@ impl Removal {
     /// Confirm the artifact rule, current VCS protection, and measured size are unchanged.
     fn artifact_unchanged(&self, root: &Path, path: &Path) -> Result<bool> {
         let parent = path.parent().ok_or("missing output parent")?;
-        if rules::recognize_in_scope(parent, path, root)?.as_ref() != Some(&self.rule) {
+        if rules::recognize(path, root)?.as_ref() != Some(&self.rule) {
             return Ok(false);
         }
         // Remeasure while Git checks the current index and ignore rules.

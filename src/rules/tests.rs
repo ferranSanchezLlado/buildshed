@@ -49,7 +49,7 @@ fn cargo_markers_block_jvm_fallback_and_maven_precedes_sbt() {
     let pom = project.join("pom.xml");
     fs::write(&pom, "<project/>").unwrap();
     fs::write(project.join("build.sbt"), "").unwrap();
-    let decide = || recognize(project, &output).unwrap();
+    let decide = || recognize(&output, project).unwrap();
     assert_eq!(
         decide(),
         Some(Match::build(
@@ -75,7 +75,7 @@ fn composer_markers_block_phpunit_fallback_without_a_locked_install() {
     fs::write(project.join("composer.json"), "{}").unwrap();
     fs::write(project.join("phpunit.xml"), "<phpunit/>").unwrap();
     fs::write(output.join("test-results"), "").unwrap();
-    let decide = || recognize(project, &output).unwrap();
+    let decide = || recognize(&output, project).unwrap();
     assert_eq!(decide(), Some(Match::build("rerun the PHPUnit test suite")));
 
     fs::write(output.join("composer/installed.json"), "{}").unwrap();
@@ -213,7 +213,7 @@ fn rules_accept_signatures_and_reject_near_misses() {
                 .unwrap();
             }
         }
-        let result = recognize(&rule_parent, &output)
+        let result = recognize(&output, &rule_parent)
             .unwrap()
             .unwrap_or_else(|| panic!("{name}"));
         assert_eq!(result.nested_projects, policy, "{name}");
@@ -223,7 +223,7 @@ fn rules_accept_signatures_and_reject_near_misses() {
             let path = path_for(marker);
             fs::rename(&path, &held).unwrap();
             assert!(
-                recognize(&rule_parent, &output).unwrap().is_none(),
+                recognize(&output, &rule_parent).unwrap().is_none(),
                 "{name} without {marker}"
             );
             fs::rename(&held, path).unwrap();
@@ -237,7 +237,7 @@ fn rules_accept_signatures_and_reject_near_misses() {
     fs::write(parent.join("Cargo.toml"), "").unwrap();
     fs::write(target.join(".rustc_info.json"), "").unwrap();
     assert!(
-        recognize(&parent, &parent.join("release"))
+        recognize(&parent.join("release"), &parent)
             .unwrap()
             .is_none()
     );
@@ -257,7 +257,7 @@ fn evidence_symlinks_and_symlinked_intermediate_components_do_not_match() {
     fs::write(parent.join("build.gradle"), "").unwrap();
     fs::write(external.join("sources/marker"), "").unwrap();
     symlink(&external, output.join("generated")).unwrap();
-    assert!(recognize(&parent, &output).unwrap().is_none());
+    assert!(recognize(&output, &parent).unwrap().is_none());
 
     fs::remove_file(output.join("generated")).unwrap();
     fs::write(external.join("marker"), "").unwrap();
@@ -265,10 +265,10 @@ fn evidence_symlinks_and_symlinked_intermediate_components_do_not_match() {
     let target = parent.join("target");
     fs::create_dir_all(&target).unwrap();
     symlink(external.join("marker"), target.join(".rustc_info.json")).unwrap();
-    assert!(recognize(&parent, &target).unwrap().is_none());
+    assert!(recognize(&target, &parent).unwrap().is_none());
     fs::create_dir(external.join("deps")).unwrap();
     fs::create_dir(external.join(".fingerprint")).unwrap();
     fs::write(external.join(".cargo-lock"), "").unwrap();
     symlink(&external, target.join("debug")).unwrap();
-    assert!(recognize(&parent, &target).unwrap().is_none());
+    assert!(recognize(&target, &parent).unwrap().is_none());
 }

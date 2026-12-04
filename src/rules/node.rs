@@ -1,5 +1,5 @@
 //! Recognizes Node.js dependency installs and selected bundler caches.
-use super::{Context, Match, any, directory, file};
+use super::{Context, Match, any, directory, file, layout};
 use std::path::Path;
 
 // These packages use the conventional `find-cache-dir` location
@@ -27,19 +27,15 @@ pub(super) fn recognize(ctx: &Context<'_>) -> crate::Result<Option<super::Match>
             return Ok(Some(Match::build("rerun the Parcel build")));
         }
         "webpack"
-            if parent.ends_with(".next/cache")
-                && file(output, "client-production/index.pack")
-                && parent
-                    .parent()
-                    .and_then(|next| next.parent())
-                    .is_some_and(|project| {
-                        file(project, "package.json")
-                            && any(
-                                project,
-                                &["next.config.js", "next.config.mjs", "next.config.ts"],
-                            )
-                            && file(project, ".next/BUILD_ID")
-                    }) =>
+            if file(output, "client-production/index.pack")
+                && layout(parent, &[".next", "cache"]).is_some_and(|project| {
+                    file(project, "package.json")
+                        && any(
+                            project,
+                            &["next.config.js", "next.config.mjs", "next.config.ts"],
+                        )
+                        && file(project, ".next/BUILD_ID")
+                }) =>
         {
             return Ok(Some(Match::build("rerun the Next.js webpack build")));
         }
@@ -105,8 +101,9 @@ pub(super) fn tool_cache(ctx: &Context<'_>) -> crate::Result<Option<Match>> {
 fn find_tool_cache(ctx: &Context<'_>) -> Option<Match> {
     let (parent, output, scope) = (ctx.parent, ctx.output, ctx.scope);
     let name = output.file_name()?.to_str()?;
-    if parent.ends_with("node_modules/.cache") {
-        let project = parent.parent()?.parent().filter(|p| p.starts_with(scope))?;
+    if let Some(project) =
+        layout(parent, &["node_modules", ".cache"]).filter(|p| p.starts_with(scope))
+    {
         return TOOL_CACHES
             .iter()
             .any(|(dependency, names)| {
@@ -116,16 +113,12 @@ fn find_tool_cache(ctx: &Context<'_>) -> Option<Match> {
     }
 
     // The scanner candidate is the deps directory, not its metadata file.
-    if name == "deps" && parent.ends_with("node_modules/.vite") && file(output, "_metadata.json") {
-        let nm = parent.parent()?;
-        if nm.file_name()? != "node_modules" {
-            return None;
-        }
-        let project = nm.parent()?;
-        return (project.starts_with(scope) && package_has_dependency(project, "vite"))
-            .then(|| Match::cache("rerun the Vite dependency optimizer"));
-    }
-    None
+    let project = layout(parent, &["node_modules", ".vite"])?;
+    (name == "deps"
+        && file(output, "_metadata.json")
+        && project.starts_with(scope)
+        && package_has_dependency(project, "vite"))
+    .then(|| Match::cache("rerun the Vite dependency optimizer"))
 }
 
 /// Match only conventional cache locations, backed by an exact direct
@@ -150,7 +143,6 @@ fn package_has_dependency(project: &Path, package: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::rules::recognize_in_scope;
     use std::fs;
 
     #[test]
@@ -165,7 +157,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(
-            recognize_in_scope(cache.parent().unwrap(), &cache, root).unwrap(),
+            super::super::recognize(&cache, root).unwrap(),
             Some(Match::cache("rerun the Node.js build or tool"))
         );
 
@@ -181,18 +173,11 @@ mod tests {
             r#"{"dependencies":{"webpack":"^5"}}"#,
         )
         .unwrap();
-        assert!(
-            recognize_in_scope(nested.parent().unwrap(), &nested, root)
-                .unwrap()
-                .is_some()
-        );
+        assert!(super::super::recognize(&nested, root).unwrap().is_some());
 
         let counterfeit = root.join("node_modules/.cache/user-data");
         fs::create_dir(&counterfeit).unwrap();
-        assert_eq!(
-            recognize_in_scope(counterfeit.parent().unwrap(), &counterfeit, root).unwrap(),
-            None
-        );
+        assert_eq!(super::super::recognize(&counterfeit, root).unwrap(), None);
     }
 
     #[test]
@@ -207,7 +192,7 @@ mod tests {
             r#"{"devDependencies":{"vite":"^5"}}"#,
         )
         .unwrap();
-        let recognize_deps = || recognize_in_scope(deps.parent().unwrap(), &deps, root).unwrap();
+        let recognize_deps = || super::super::recognize(&deps, root).unwrap();
         assert!(recognize_deps().is_some());
         fs::write(root.join("package.json"), "{}").unwrap();
         assert!(recognize_deps().is_none());
@@ -248,18 +233,18 @@ mod tests {
         fs::write(root.join("package.json"), "{}").unwrap();
         fs::write(root.join("next.config.ts"), "").unwrap();
         fs::write(output.join("client-production/index.pack"), "").unwrap();
-        assert_eq!(super::super::recognize(&parent, &output).unwrap(), None);
+        assert_eq!(super::super::recognize(&output, &parent).unwrap(), None);
         fs::write(root.join(".next/BUILD_ID"), "example").unwrap();
         assert_eq!(
-            super::super::recognize(&parent, &output).unwrap(),
+            super::super::recognize(&output, &parent).unwrap(),
             Some(Match::build("rerun the Next.js webpack build"))
         );
         assert_eq!(
-            super::super::recognize(root, &root.join(".next")).unwrap(),
+            super::super::recognize(&root.join(".next"), root).unwrap(),
             None
         );
         assert_eq!(
-            super::super::recognize(&root.join(".next"), &parent).unwrap(),
+            super::super::recognize(&parent, &root.join(".next")).unwrap(),
             None
         );
     }

@@ -1,8 +1,8 @@
 //! Evidence-based recognition of individual compiler outputs.
 
-use std::{io::Read, path::Path};
+use std::path::Path;
 
-use super::regular;
+use super::{read_prefix, regular};
 
 const HEADER_BYTES: usize = 56;
 const SOURCE_EXTENSIONS: &[&str] = &["c", "cc", "cpp", "cxx", "m", "mm"];
@@ -25,19 +25,7 @@ pub(crate) fn generated_object(path: &Path, scope: &Path) -> bool {
     // Open without following a final symlink, then inspect only a fixed-size
     // header through this descriptor. The metadata check also rejects devices
     // and other non-regular objects.
-    let Ok(mut file) = crate::fs::open_regular(path) else {
-        return false;
-    };
-    let mut header = [0; HEADER_BYTES];
-    let mut count = 0;
-    while count < header.len() {
-        match file.read(&mut header[count..]) {
-            Ok(0) => break,
-            Ok(read) => count += read,
-            Err(_) => return false,
-        }
-    }
-    if !valid_relocatable_header(&header[..count]) {
+    if !read_prefix(path, HEADER_BYTES).is_some_and(|header| valid_relocatable_header(&header)) {
         return false;
     }
 

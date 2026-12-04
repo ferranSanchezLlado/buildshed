@@ -114,7 +114,7 @@ mod tests {
     }
 
     fn assert_build(parent: &Path, output: &Path) {
-        let found = recognize(parent, output).unwrap().unwrap();
+        let found = recognize(output, parent).unwrap().unwrap();
         assert_eq!(found.nested_projects, NestedProjectPolicy::Protect);
     }
 
@@ -127,18 +127,18 @@ mod tests {
         assert_build(&parent, &output);
 
         fs::write(output.join("stray"), "").unwrap();
-        assert!(recognize(&parent, &output).unwrap().is_none());
+        assert!(recognize(&output, &parent).unwrap().is_none());
     }
 
     #[test]
     fn bytecode_rejects_orphans_directories_and_symlinks() {
         let (_root, parent, output) = setup("__pycache__");
         fs::write(output.join("orphan.cpython-311.pyc"), "").unwrap();
-        assert!(recognize(&parent, &output).unwrap().is_none());
+        assert!(recognize(&output, &parent).unwrap().is_none());
         fs::write(parent.join("orphan.py"), "").unwrap();
         assert_build(&parent, &output);
         fs::create_dir(output.join("nested")).unwrap();
-        assert!(recognize(&parent, &output).unwrap().is_none());
+        assert!(recognize(&output, &parent).unwrap().is_none());
     }
 
     #[cfg(unix)]
@@ -152,7 +152,7 @@ mod tests {
             output.join("module.cpython-311.pyc"),
         )
         .unwrap();
-        assert!(recognize(&parent, &output).unwrap().is_none());
+        assert!(recognize(&output, &parent).unwrap().is_none());
         fs::remove_file(output.join("module.cpython-311.pyc")).unwrap();
         fs::write(output.join("module.cpython-311.pyc"), "").unwrap();
         fs::remove_file(parent.join("module.py")).unwrap();
@@ -161,7 +161,7 @@ mod tests {
             parent.join("module.py"),
         )
         .unwrap();
-        assert!(recognize(&parent, &output).unwrap().is_none());
+        assert!(recognize(&output, &parent).unwrap().is_none());
     }
 
     #[test]
@@ -170,7 +170,7 @@ mod tests {
             let (_root, parent, output) = setup(name);
             fs::write(parent.join(owner), "").unwrap();
             fs::write(output.join("CACHEDIR.TAG"), b"").unwrap();
-            assert!(recognize(&parent, &output).unwrap().is_none());
+            assert!(recognize(&output, &parent).unwrap().is_none());
             fs::write(
                 output.join("CACHEDIR.TAG"),
                 b"Signature: 8a477f597d28d172789f06886806bc55\n",
@@ -189,13 +189,13 @@ mod tests {
             b"Signature: 8a477f597d28d172789f06886806bc55",
         )
         .unwrap();
-        assert!(recognize(&parent, &output).unwrap().is_some());
+        assert!(recognize(&output, &parent).unwrap().is_some());
         fs::write(
             output.join("CACHEDIR.TAG"),
             b"Signature: 8a477f597d28d172789f06886806bc5X",
         )
         .unwrap();
-        assert!(recognize(&parent, &output).unwrap().is_none());
+        assert!(recognize(&output, &parent).unwrap().is_none());
     }
 
     #[test]

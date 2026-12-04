@@ -1,5 +1,5 @@
 //! Recognizes Dart and Flutter package, build-runner, and test outputs.
-use super::{Context, Match, directory, file, lower_hex};
+use super::{Context, Match, directory, file, layout, lower_hex};
 use std::{fs, path::Path};
 
 /// Matches Dart/Flutter generated output using project and tool markers.
@@ -12,21 +12,17 @@ pub(super) fn recognize(ctx: &Context<'_>) -> crate::Result<Option<super::Match>
             ))
         }
         "build"
-            if parent.ends_with(".dart_tool")
-                && parent
-                    .parent()
-                    .is_some_and(|project| file(project, "pubspec.yaml"))
+            if layout(parent, &[".dart_tool"])
+                .is_some_and(|project| file(project, "pubspec.yaml"))
                 && file(output, "asset_graph.json")
                 && file(output, "entrypoint/build.dart") =>
         {
             Some(Match::build("dart run build_runner build"))
         }
         "test_cache"
-            if parent.ends_with("build")
-                && parent.parent().is_some_and(|project| {
-                    file(project, "pubspec.yaml") && file(project, ".dart_tool/package_config.json")
-                })
-                && flutter_test_kernel(output) =>
+            if layout(parent, &["build"]).is_some_and(|project| {
+                file(project, "pubspec.yaml") && file(project, ".dart_tool/package_config.json")
+            }) && flutter_test_kernel(output) =>
         {
             Some(Match::build("flutter test"))
         }
@@ -69,15 +65,15 @@ mod tests {
         fs::create_dir_all(output.join("entrypoint")).unwrap();
         fs::write(root.join("pubspec.yaml"), "name: example\n").unwrap();
         fs::write(output.join("asset_graph.json"), "{}").unwrap();
-        assert_eq!(super::super::recognize(&parent, &output).unwrap(), None);
+        assert_eq!(super::super::recognize(&output, &parent).unwrap(), None);
         fs::write(output.join("entrypoint/build.dart"), "").unwrap();
         assert_eq!(
-            super::super::recognize(&parent, &output).unwrap(),
+            super::super::recognize(&output, &parent).unwrap(),
             Some(Match::build("dart run build_runner build"))
         );
         let moved = root.join("build");
         fs::rename(&output, &moved).unwrap();
-        assert_eq!(super::super::recognize(root, &moved).unwrap(), None);
+        assert_eq!(super::super::recognize(&moved, root).unwrap(), None);
     }
 
     #[test]
@@ -91,16 +87,16 @@ mod tests {
         fs::write(root.join("pubspec.yaml"), "name: example\n").unwrap();
         fs::write(root.join(".dart_tool/package_config.json"), "{}").unwrap();
         fs::write(output.join("build/cache.dill"), "").unwrap();
-        assert_eq!(super::super::recognize(&parent, &output).unwrap(), None);
+        assert_eq!(super::super::recognize(&output, &parent).unwrap(), None);
         fs::write(
             output.join("build/fedcba9876543210fedcba9876543210.cache.dill.track.dill"),
             "",
         )
         .unwrap();
         assert_eq!(
-            super::super::recognize(&parent, &output).unwrap(),
+            super::super::recognize(&output, &parent).unwrap(),
             Some(Match::build("flutter test"))
         );
-        assert_eq!(super::super::recognize(root, &parent).unwrap(), None);
+        assert_eq!(super::super::recognize(&parent, root).unwrap(), None);
     }
 }

@@ -7,10 +7,7 @@ pub(super) fn recognize(ctx: &Context<'_>) -> crate::Result<Option<Match>> {
 }
 
 fn tox_env(ctx: &Context<'_>) -> Option<Match> {
-    if ctx.parent.file_name().is_none_or(|name| name != ".tox") {
-        return None;
-    }
-    let project = ctx.parent.parent()?;
+    let project = super::layout(ctx.parent, &[".tox"])?;
     if !project.starts_with(ctx.scope)
         || !file(project, "tox.ini")
         || !file(ctx.output, "pyvenv.cfg")

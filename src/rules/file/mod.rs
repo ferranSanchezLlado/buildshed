@@ -127,7 +127,7 @@ fn java_source_evidence(class: &Path, scope: &Path) -> bool {
     let Some(parent) = class.parent() else {
         return false;
     };
-    for project in parent.ancestors().take_while(|p| p.starts_with(scope)) {
+    for project in crate::rules::ancestors_in_scope(parent, scope) {
         if ["build.xml", "pom.xml", "build.gradle", "build.gradle.kts"]
             .iter()
             .any(|marker| regular(&project.join(marker)))
