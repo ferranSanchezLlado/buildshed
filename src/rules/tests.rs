@@ -260,6 +260,14 @@ fn rules_accept_signatures_and_reject_near_misses() {
                 "output:22.3.2/demo/application/.tsbuildinfo",
             ],
         ),
+        (
+            "node_modules",
+            &[
+                "project:deno.json",
+                "project:deno.lock",
+                "output:.deno/.setup-cache.bin",
+            ],
+        ),
         // Yarn 4 with `nodeLinker: pnpm`.
         (
             "node_modules",

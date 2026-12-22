@@ -41,6 +41,11 @@ const INSTALLS: &[(&str, &[&str], &str)] = &[
         &[".modules.yaml"],
         "pnpm install --frozen-lockfile",
     ),
+    (
+        "deno.lock",
+        &[".deno/.setup-cache.bin"],
+        "deno install --frozen",
+    ),
 ];
 
 /// Where package managers keep the tools a user installed globally. Each is an
@@ -100,7 +105,8 @@ pub(crate) fn recognize(ctx: &Context<'_>) -> crate::Result<Option<Match>> {
         _ => {}
     }
 
-    if ctx.name != "node_modules" || !file(parent, "package.json") {
+    let manifests = ["package.json", "deno.json", "deno.jsonc"];
+    if ctx.name != "node_modules" || !any(parent, &manifests) {
         return Ok(None);
     }
     if GLOBAL_PROJECTS

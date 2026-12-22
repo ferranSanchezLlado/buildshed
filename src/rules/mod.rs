@@ -437,8 +437,10 @@ const PROJECT_MANIFESTS: &[&str] = &[
     "Makefile",
     "makefile",
     "GNUmakefile",
-    // Node, Python, Go, Ruby, Dart, R
+    // Node, Deno, Python, Go, Ruby, Dart, R
     "package.json",
+    "deno.json",
+    "deno.jsonc",
     "pyproject.toml",
     "setup.py",
     "setup.cfg",

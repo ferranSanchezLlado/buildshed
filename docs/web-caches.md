@@ -38,6 +38,13 @@ like a project. Its `node_modules` is protected as
 also deletes whole. Caches of the older webpack builders do not match, nor does a
 custom `cli.cache.path`.
 
+### Deno's `node_modules/`
+
+It needs `deno.lock` beside a `package.json`, `deno.json` or `deno.jsonc`, and
+Deno's own `node_modules/.deno/.setup-cache.bin`. **Checked with Deno 2.9.9:**
+installs from a `package.json` and from a `deno.json` both qualified, and
+`deno install --frozen` restored a deleted one.
+
 ### Next.js: the whole `.next/`
 
 | Requirement | Evidence |
