@@ -747,14 +747,18 @@ fn a_worktree_that_changed_after_planning_keeps_its_outputs() {
     assert!(detached.delete().is_err());
     fs::rename(root.join("pointer"), checkout.join(".git")).unwrap();
 
-    // The route to the owner now leads through the worktree itself.
-    let moved = plan();
-    let inside = checkout.join("owner");
-    fs::rename(&owner, &inside).unwrap();
-    git(&inside, &["worktree", "repair", path]);
-    assert!(moved.delete().is_err());
-    fs::rename(&inside, &owner).unwrap();
-    git(&owner, &["worktree", "repair", path]);
+    // The route to the owner now leads through the worktree itself. Windows
+    // refuses to move a directory that the plan's Git process runs in.
+    #[cfg(unix)]
+    {
+        let moved = plan();
+        let inside = checkout.join("owner");
+        fs::rename(&owner, &inside).unwrap();
+        git(&inside, &["worktree", "repair", path]);
+        assert!(moved.delete().is_err());
+        fs::rename(&inside, &owner).unwrap();
+        git(&owner, &["worktree", "repair", path]);
+    }
     assert!(output.exists());
     plan().delete().unwrap();
     assert!(!output.exists() && checkout.join("Cargo.toml").exists());
