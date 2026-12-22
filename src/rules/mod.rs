@@ -63,6 +63,7 @@ pub(crate) const TOOLS: &[&str] = &[
     "bazel",
     "cabal",
     "cargo",
+    "cdk",
     "cmake",
     "dart",
     "dotnet",
@@ -90,6 +91,7 @@ pub(crate) const TOOLS: &[&str] = &[
     "swift",
     "terraform",
     "typescript",
+    "vcpkg",
     WORKTREE,
     "xcode",
     "zig",
@@ -337,6 +339,24 @@ const RULES: &[(&str, Rule)] = &[
         "go",
         Rule::cache("vendor", &["go.mod"], &["modules.txt"], "go mod vendor"),
     ),
+    (
+        "cdk",
+        Rule::cache(
+            "cdk.out",
+            &["cdk.json"],
+            &["cdk.out", "manifest.json"],
+            "cdk synth",
+        ),
+    ),
+    (
+        "vcpkg",
+        Rule::cache(
+            "vcpkg_installed",
+            &["vcpkg.json"],
+            &["vcpkg/manifest-info.json", "vcpkg/status"],
+            "vcpkg install (slow without a binary cache)",
+        ),
+    ),
     ("ruby", Rule::Check(bundler::recognize)),
     ("dart", Rule::Check(dart::recognize)),
     (
@@ -448,6 +468,9 @@ const PROJECT_MANIFESTS: &[&str] = &[
     "Gemfile",
     "pubspec.yaml",
     "DESCRIPTION",
+    // AWS CDK, vcpkg
+    "cdk.json",
+    "vcpkg.json",
 ];
 
 /// Reports whether a filename marks a project, including .NET project files.
