@@ -433,6 +433,10 @@ impl Walker<'_> {
     /// Inspect the linked worktrees registered in the main repository `owner`,
     /// or return `None` if Git does not confirm it as one.
     fn visit_project(&self, owner: &Path) -> Result<Option<Vec<Found>>> {
+        // Git decides whenever this cannot be read.
+        if worktrees::never_linked(owner).unwrap_or(false) {
+            return Ok(Some(Vec::new()));
+        }
         let Some(checkouts) = worktrees::checkouts(owner)? else {
             return Ok(None);
         };

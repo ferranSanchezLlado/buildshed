@@ -4,6 +4,7 @@ use super::{Candidate, CheckoutRoot, LinkedWorktree};
 use crate::{
     Result,
     fs::present,
+    protection::administrative_dir,
     vcs::{canonical_absolute_path, git, git_marker, git_outputs, git_path},
 };
 use std::{
@@ -93,6 +94,17 @@ fn worktree_list(dir: &Path) -> Result<Option<(PathBuf, Vec<Listed>)>> {
         })
         .collect();
     Ok(Some((owner, linked)))
+}
+
+/// Whether `owner` looks like an ordinary repository without linked checkouts,
+/// so that Git has none to list. This does not verify the repository: every
+/// candidate in it still has Git do that before it becomes eligible.
+pub(crate) fn never_linked(owner: &Path) -> io::Result<bool> {
+    let git_dir = owner.join(".git");
+    Ok(administrative_dir(&git_dir)?
+        && !present(&git_dir.join("worktrees"))?
+        // Its repository is elsewhere.
+        && !present(&git_dir.join("commondir"))?)
 }
 
 /// List existing linked checkouts of a verified main repository.

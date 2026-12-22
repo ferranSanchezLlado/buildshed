@@ -90,7 +90,9 @@ pub(crate) enum Inspection {
     Retained,
 }
 
-pub(crate) use registration::{Registration, checkout_root, checkouts, linked_worktree};
+pub(crate) use registration::{
+    Registration, checkout_root, checkouts, linked_worktree, never_linked,
+};
 
 /// Inspect only a checkout listed by an owning main repository in the scan scope.
 pub(crate) fn inspect_registered(
