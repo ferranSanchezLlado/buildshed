@@ -47,6 +47,7 @@ mod pixi;
 mod platform;
 mod python;
 pub(crate) mod review;
+mod sphinx;
 mod table;
 mod terraform;
 mod toolchains;
@@ -108,6 +109,7 @@ pub(crate) const TOOLS: &[&str] = &[
     "sbt",
     "scons",
     "snakemake",
+    "sphinx",
     "swift",
     "terraform",
     "typescript",
@@ -422,6 +424,7 @@ const RULES: &[(&str, Rule)] = &[
     ),
     // After Pixi and Snakemake, whose environments are Conda's too.
     ("python", Rule::Holding(&["conda-meta"], python::conda)),
+    ("sphinx", Rule::Check(sphinx::recognize)),
     ("ruby", Rule::Check(bundler::recognize)),
     ("dart", Rule::Check(dart::recognize)),
     (

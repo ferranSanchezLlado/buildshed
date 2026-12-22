@@ -65,3 +65,35 @@ fn go_itself_and_its_module_cache_keep_their_vendored_packages() {
     assert_eq!(candidates(root), [Path::new("app/vendor")]);
     assert!(candidates(&root.join("sdk/src/cmd")).is_empty());
 }
+
+#[test]
+fn sphinx_pages_go_unless_executed_notebooks_lie_beside_them() {
+    let root = tempfile::tempdir().unwrap();
+    let root = root.path();
+    let pages = "# Sphinx build info version 1\n# This file records";
+    let doctrees = b"\x80\x05\x95\0\0\0\0\0\0\0\0\x8c\x12sphinx.environment\x94";
+    for docs in ["docs/_build", "manual/build", "notebooks/_build"] {
+        write(&root.join(docs).join("html/.buildinfo"), pages);
+        write(
+            &root.join(docs).join("doctrees/environment.pickle"),
+            doctrees,
+        );
+        write(&root.join(docs).join("latex/manual.pdf"), "");
+    }
+    // Not from Sphinx.
+    write(&root.join("docs/_build/dirhtml/.buildinfo"), "");
+    write(&root.join("notebooks/_build/.jupyter_cache/global.db"), "");
+    assert!(candidates(root).is_empty());
+    for conf in ["docs/conf.py", "manual/source/conf.py", "notebooks/conf.py"] {
+        write(&root.join(conf), "");
+    }
+    clean(root);
+    for docs in ["docs/_build", "manual/build"] {
+        assert!(!root.join(docs).join("html").exists());
+        assert!(!root.join(docs).join("doctrees").exists());
+        assert!(root.join(docs).join("latex/manual.pdf").exists());
+    }
+    assert!(root.join("docs/_build/dirhtml").exists());
+    assert!(root.join("notebooks/_build/html").exists());
+    assert!(root.join("notebooks/_build/doctrees").exists());
+}
