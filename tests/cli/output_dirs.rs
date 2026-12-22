@@ -43,6 +43,22 @@ fn a_configured_cargo_target_dir_replaces_the_default_one() {
     assert_eq!(candidates(temp.path()), [Path::new("nested/app/artifacts")]);
 }
 
+#[test]
+fn a_target_directory_of_its_own_within_target_needs_cargos_tag() {
+    let temp = tempdir().unwrap();
+    let root = temp.path();
+    write(&root.join("Cargo.toml"), "[package]\nname='app'\n");
+    write(&root.join("target/llvm-cov/html/index.html"), "report");
+    let coverage = Path::new("target/llvm-cov-target");
+    write(&root.join(coverage).join(".rustc_info.json"), "{}");
+    assert!(candidates(root).is_empty());
+    cargo_created(&root.join(coverage));
+    assert_eq!(candidates(root), [coverage]);
+    // An ordinary build takes all of it.
+    write(&root.join("target/.rustc_info.json"), "{}");
+    assert_eq!(candidates(root), [Path::new("target")]);
+}
+
 /// The same tree must look the same from every shell.
 #[test]
 fn output_settings_in_the_environment_are_ignored() {

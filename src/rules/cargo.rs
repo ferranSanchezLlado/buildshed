@@ -39,12 +39,16 @@ pub(super) fn recognize(ctx: &Context<'_>) -> Option<Match> {
         }
         output_dir(project, &build_dir)?
     } else {
+        // `cargo llvm-cov` and `cargo fuzz` give Cargo a directory within it.
+        let nested = target != ctx.output && ctx.output.starts_with(&target);
         // Cargo tags a target directory only when it creates it, so an untagged
         // one was the project's own, such as `target-dir = "web"`.
-        if target != project.join("target") && !has_valid_tag(ctx.output).unwrap_or(false) {
+        if (nested || target != project.join("target"))
+            && !has_valid_tag(ctx.output).unwrap_or(false)
+        {
             return None;
         }
-        target
+        if nested { ctx.output.into() } else { target }
     };
     (expected == ctx.output).then(|| Match::build("cargo build [--release]"))
 }
