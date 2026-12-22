@@ -18,8 +18,8 @@
 
 use crate::{
     Result,
-    compression::{self, unpack::unpack},
-    fs::{Identity, RelativePath, is_canonical, open_regular, present, read_regular},
+    compression::{self, eligible::Stamp, unpack::unpack},
+    fs::{RelativePath, is_canonical, open_regular, present, read_regular},
     scan::{PathRecord, plural},
 };
 use serde::{Deserialize, Serialize};
@@ -73,7 +73,7 @@ pub(crate) fn append<'a>(root: &Path, records: impl Iterator<Item = Record<'a>>)
     let dir = root.join(DIR);
     let path = dir.join(LOG);
     let write = || -> Result<()> {
-        if !present(&dir)? {
+        if !present(&dir)? && is_canonical(root)? {
             fs::create_dir(&dir)?;
         }
         if !is_canonical(&dir)? {
@@ -87,7 +87,12 @@ pub(crate) fn append<'a>(root: &Path, records: impl Iterator<Item = Record<'a>>)
             open_regular(&path)?;
         }
         let mut log = File::options().create(true).append(true).open(&path)?;
-        let length = log.metadata()?.len();
+        let metadata = log.metadata()?;
+        #[cfg(unix)]
+        if std::os::unix::fs::MetadataExt::nlink(&metadata) != 1 {
+            return Err("another file is hard-linked to it".into());
+        }
+        let length = metadata.len();
         let mut lines = Vec::new();
         if length > 0 {
             // A full disk may have cut the last line short.
@@ -290,15 +295,16 @@ fn extract(archive: &Path) -> Result<Result<()>> {
         if !is_canonical(archive)? {
             return Err("the archive was renamed or is behind a link".into());
         }
-        let metadata = archive.symlink_metadata()?;
-        let identity = Identity::from_metadata(&metadata);
-        Ok((identity, metadata.len(), metadata.modified()?))
+        Ok(Stamp::read(archive)?)
     };
     let before = stamp()?;
     unpack(archive)?;
     Ok(stamp().and_then(|now| {
         if now != before {
             return Err("it changed meanwhile".into());
+        }
+        if now.is_none() {
+            return Err("it has links, permissions or attributes that would be lost".into());
         }
         Ok(fs::remove_file(archive)?)
     }))

@@ -222,7 +222,8 @@ REBUILD   "npm ci"
           "web/node_modules"
 ```
 
-- An archive is removed once its file is unpacked and on disk. A file that exists is
+- An archive is removed once its file is unpacked and on disk. One that has gained
+  links, permissions or attributes the file would not keep stays. A file that exists is
   never replaced: if its archive exists too, both stay and are listed as `KEPT`.
 - After a problem, such as a damaged archive or an unreadable directory, the rest go
   on, and `restore` ends with the errors and a non-zero status.

@@ -153,6 +153,21 @@ fn an_archive_replaced_while_it_is_unpacked_stays() {
 
 #[cfg(unix)]
 #[test]
+fn an_archive_that_is_more_than_its_contents_stays() {
+    let tmp = tempdir().unwrap();
+    let root = tmp.path();
+    write(&root.join("a.csv"), data());
+    run_ok("clean", root, COMPRESS);
+    let archive = root.join("a.csv.zst");
+    fs::hard_link(&archive, root.join("backup")).unwrap();
+    let output = restore(root);
+    assert!(!output.status.success());
+    assert!(text(&output.stderr).contains("its archive stays"));
+    assert!(archive.exists() && fs::read(root.join("a.csv")).unwrap() == data());
+}
+
+#[cfg(unix)]
+#[test]
 fn a_path_that_cannot_be_checked_is_an_error_but_does_not_stop_the_rest() {
     let tmp = tempdir().unwrap();
     let root = tmp.path();
@@ -266,6 +281,15 @@ fn an_unusable_log_stops_clean_before_any_change() {
         assert!(!restore(&root).status.success(), "{i}");
     }
     assert_eq!(fs::read_dir(&outside).unwrap().count(), 0);
+    #[cfg(unix)]
+    {
+        let root = tmp.path().join("hard-link");
+        cargo_project(&root);
+        fs::create_dir(root.join(".buildshed")).unwrap();
+        fs::hard_link(root.join("Cargo.toml"), log(&root)).unwrap();
+        assert!(!run("clean", &root, &[]).status.success());
+        assert!(root.join("target/release/app").exists());
+    }
     // Without a change there is nothing to record.
     run_ok("clean", &outside, &["--json"]);
     assert_eq!(fs::read_dir(&outside).unwrap().count(), 0);
