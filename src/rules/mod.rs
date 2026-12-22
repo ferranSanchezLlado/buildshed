@@ -327,7 +327,7 @@ const RULES: &[(&str, Rule)] = &[
         "cabal",
         Rule::build(
             "dist-newstyle",
-            &["cabal.project"],
+            &["cabal.project", "*.cabal"],
             &["cache/plan.json", "cache/compiler"],
             "cabal build",
         ),
@@ -572,9 +572,11 @@ const PROJECT_MANIFESTS: &[&str] = &[
     "vcpkg.json",
 ];
 
-/// Reports whether a filename marks a project, including .NET project files.
+/// Reports whether a filename marks a project, including .NET and Cabal project files.
 pub(crate) fn is_project_manifest(name: &OsStr) -> bool {
-    PROJECT_MANIFESTS.iter().any(|manifest| name == *manifest) || microsoft_project(name)
+    PROJECT_MANIFESTS.iter().any(|manifest| name == *manifest)
+        || microsoft_project(name)
+        || ends_with_ci(name, ".cabal")
 }
 
 fn microsoft_project(name: &OsStr) -> bool {
@@ -697,8 +699,20 @@ fn read_json(path: &Path, limit: u64) -> Option<serde_json::Value> {
 }
 
 /// Tests for a regular file beneath `dir`, or a directory when `name` ends in `/`.
-/// In `NAME=TEXT` the file must also begin with `TEXT`.
+/// In `NAME=TEXT` the file must also begin with `TEXT`; a component `*SUFFIX`
+/// stands for every name that ends in `SUFFIX`.
 fn marker(dir: &Path, name: &str) -> bool {
+    if let Some((above, rest)) = name.split_once('*') {
+        let (suffix, below) = rest.split_at(rest.find('/').unwrap_or(rest.len()));
+        return std::fs::read_dir(dir.join(above)).is_ok_and(|entries| {
+            entries.flatten().any(|entry| {
+                let found = entry.file_name();
+                found.to_str().is_some_and(|found| {
+                    found.ends_with(suffix) && marker(dir, &format!("{above}{found}{below}"))
+                })
+            })
+        });
+    }
     if let Some((name, text)) = name.split_once('=') {
         return file(dir, name) && begins_with(&dir.join(name), text.as_bytes());
     }

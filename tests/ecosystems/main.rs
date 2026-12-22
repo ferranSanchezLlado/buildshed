@@ -8,6 +8,7 @@ mod dune;
 mod ide;
 mod julia;
 mod jvm_outputs;
+mod language_outputs;
 mod npm_cache;
 mod pre_commit;
 mod python_cache;

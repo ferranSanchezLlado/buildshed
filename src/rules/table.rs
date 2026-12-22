@@ -53,12 +53,12 @@ mod tests {
             };
             for manifest in entry.manifests {
                 assert!(entry.recognize(&ctx).is_none());
-                fs::write(project.join(manifest), "").unwrap();
+                fs::write(project.join(manifest.replace('*', "pkg")), "").unwrap();
             }
             for marker in entry.markers {
                 assert!(entry.recognize(&ctx).is_none(), "{name} before {marker}");
                 let (marker, text) = marker.split_once('=').unwrap_or((marker, ""));
-                let path = output.join(marker.trim_end_matches('/'));
+                let path = output.join(marker.trim_end_matches('/').replace('*', "pkg"));
                 if marker.ends_with('/') {
                     fs::create_dir_all(path.parent().unwrap()).unwrap();
                     fs::write(&path, "").unwrap();
