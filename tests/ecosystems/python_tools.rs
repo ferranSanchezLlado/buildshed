@@ -10,7 +10,7 @@ fn tox_info(path: &std::path::Path, value: &str) {
 }
 
 #[test]
-fn cleans_identified_tox_environment_and_preserves_generic_virtualenvs() {
+fn cleans_tox_and_nox_environments_and_preserves_generic_virtualenvs() {
     let temp = tempdir().unwrap();
     let project = temp.path().join("project");
     let tox = project.join(".tox");
@@ -27,6 +27,7 @@ fn cleans_identified_tox_environment_and_preserves_generic_virtualenvs() {
         r#"{"ToxEnv":{"name":"py314","type":"VirtualEnvRunner"},"Python":{"executable":"python"}}"#,
     );
     fs::write(nox_env.join("pyvenv.cfg"), "").unwrap();
+    write(&nox_env.join("tmp/result.whl"), "");
     let sibling = tox.join("ordinary-venv");
     fs::create_dir_all(&sibling).unwrap();
     fs::write(sibling.join("pyvenv.cfg"), "").unwrap();
@@ -34,8 +35,14 @@ fn cleans_identified_tox_environment_and_preserves_generic_virtualenvs() {
     assert!(tox_env.exists());
     clean(&project);
     assert!(!tox_env.exists());
-    assert!(nox_env.is_dir());
     assert!(sibling.is_dir());
+
+    assert!(nox_env.is_dir(), "its session left something in tmp");
+    fs::remove_file(nox_env.join("tmp/result.whl")).unwrap();
+    clean(&nox);
+    assert!(nox_env.is_dir());
+    clean(&project);
+    assert!(!nox_env.exists());
 }
 
 #[test]
@@ -54,6 +61,7 @@ fn lookalikes_without_manager_signatures_are_preserved() {
     fs::create_dir_all(&nox_env).unwrap();
     fs::write(project.join("noxfile.py"), "").unwrap();
     fs::write(nox_env.join("pyvenv.cfg"), "").unwrap();
+    write(&nox_env.join("tmp/result.whl"), "");
     clean(&project);
     assert!(env.exists());
     assert!(nox_env.exists());

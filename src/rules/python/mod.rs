@@ -53,12 +53,19 @@ const VENV_MANIFESTS: &[&str] = &[
 ];
 
 /// Claims every virtualenv, so that nothing installed in it is mistaken for a
-/// project's output, but offers only one that the project beside it describes.
+/// project's output, but offers only one that the project beside it describes,
+/// or one in `.nox`: nox itself recreates those on every run, unless told not to.
 fn virtualenv(ctx: &Context<'_>) -> std::io::Result<Match> {
-    let venv =
-        Match::cache("recreate the virtualenv and install the project's declared dependencies");
-    let described = matches!(ctx.name, ".venv" | "venv")
-        && (any(ctx.parent, VENV_MANIFESTS) || declares_dependencies(ctx.parent));
+    let nox = ctx.project(&[".nox"]);
+    let nox = nox.is_some_and(|project| file(project, "noxfile.py"));
+    let venv = Match::cache(if nox {
+        "rerun nox to recreate this environment"
+    } else {
+        "recreate the virtualenv and install the project's declared dependencies"
+    });
+    let described = nox
+        || matches!(ctx.name, ".venv" | "venv")
+            && (any(ctx.parent, VENV_MANIFESTS) || declares_dependencies(ctx.parent));
     Ok(if !described {
         venv.protected(Protection::Virtualenv)
     } else {
@@ -133,11 +140,15 @@ const VENV_ENTRIES: &[&str] = &[
 ];
 
 /// Tests that an environment holds nothing a creator or installer would not
-/// put at its top level, such as a user's notes.
+/// put at its top level, such as a user's notes. nox sessions can have a `tmp`,
+/// whose contents may be results.
 fn only_venv_entries(dir: &Path) -> std::io::Result<bool> {
     for item in fs::read_dir(dir)? {
         let name = item?.file_name();
-        if !VENV_ENTRIES.iter().any(|entry| name == *entry) {
+        let expected = VENV_ENTRIES.iter().any(|entry| name == *entry)
+            || name == "tmp"
+                && fs::read_dir(dir.join(name)).is_ok_and(|mut tmp| tmp.next().is_none());
+        if !expected {
             return Ok(false);
         }
     }
