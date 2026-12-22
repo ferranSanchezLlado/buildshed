@@ -17,6 +17,14 @@ Any other directory with a `pyvenv.cfg` is listed as protected and never entered
 what looks like a build output inside, such as a `node_modules/` or a
 `__pycache__/`, belongs to an installed package.
 
+# Python bytecode
+
+A `__pycache__/` matches when it holds only CPython `.pyc` files, pytest's
+included, with their `.py` files in the directory above. Python never imports a
+`.pyc` from there without its source, but that file may be the last copy of
+someone's code: one of them keeps the directory, with the reason
+`holds bytecode without its source file`.
+
 # Python pip wheel cache rule
 
 | Requirement | Evidence/check |

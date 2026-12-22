@@ -159,6 +159,7 @@ pub(crate) enum Protection {
     Virtualenv,
     ReleaseBuild,
     SavedSettings,
+    MissingSource,
     // Why a file is only listed for review.
     LargeFile,
     LooksGenerated,
@@ -194,6 +195,7 @@ impl fmt::Display for Protection {
             Self::Virtualenv => "virtualenv without a known way to recreate it",
             Self::ReleaseBuild => "holds an Android release or its mapping.txt",
             Self::SavedSettings => "may hold settings saved by menuconfig",
+            Self::MissingSource => "holds bytecode without its source file",
             Self::LargeFile => "large file",
             Self::LooksGenerated => "looks generated",
             Self::InterruptedRun => "left by an interrupted run",

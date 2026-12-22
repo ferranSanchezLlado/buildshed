@@ -8,7 +8,7 @@ pub(super) mod tools;
 
 use super::{Context, Match, any, digits, file};
 use crate::protection::Protection;
-use std::{ffi::OsStr, fs, io::Read, path::Path};
+use std::{fs, io::Read, path::Path};
 
 const CACHEDIR_SIGNATURE: &[u8; 43] = b"Signature: 8a477f597d28d172789f06886806bc55";
 
@@ -18,9 +18,7 @@ pub(super) fn recognize(ctx: &Context<'_>) -> crate::Result<Option<Match>> {
         ".pytest_cache" if has_valid_tag(ctx.output)? && file(ctx.output, "README.md") => {
             Some(Match::cache("pytest"))
         }
-        "__pycache__" if has_bytecode(ctx.parent, ctx.output)? => Some(Match::build(
-            "rebuild this directory from its Python source files",
-        )),
+        "__pycache__" => bytecode(ctx)?,
         ".mypy_cache"
             if has_valid_tag(ctx.output)?
                 && any(
@@ -137,29 +135,45 @@ fn only_venv_entries(dir: &Path) -> std::io::Result<bool> {
     Ok(true)
 }
 
-/// Requires a nonempty directory containing only regular bytecode files with sources.
-fn has_bytecode(parent: &Path, dir: &Path) -> std::io::Result<bool> {
-    let mut found = false;
-    for item in fs::read_dir(dir)? {
+/// Matches a nonempty directory of nothing but regular CPython bytecode files.
+///
+/// Python ignores a file here whose source is gone, but it may be the last
+/// copy of someone's code, so it keeps the directory.
+fn bytecode(ctx: &Context<'_>) -> std::io::Result<Option<Match>> {
+    let (mut found, mut orphan) = (false, false);
+    for item in fs::read_dir(ctx.output)? {
         let item = item?;
-        let kind = item.file_type()?;
-        if !kind.is_file() || !has_matching_source(parent, &item.file_name())? {
-            return Ok(false);
+        let name = item.file_name();
+        let Some(module) = name.to_str().and_then(bytecode_module) else {
+            return Ok(None);
+        };
+        if !item.file_type()?.is_file() {
+            return Ok(None);
         }
         found = true;
+        orphan |= !is_source(&ctx.parent.join(format!("{module}.py")))?;
     }
-    Ok(found)
+    let cache = Match::build("rebuild this directory from its Python source files");
+    Ok(found.then(|| {
+        if orphan {
+            cache.protected(Protection::MissingSource)
+        } else {
+            cache
+        }
+    }))
 }
 
-/// Validates a CPython bytecode filename and its corresponding regular source file.
-fn has_matching_source(dir: &Path, filename: &OsStr) -> std::io::Result<bool> {
-    let Some((module, cache_tag)) = filename
-        .to_str()
-        .and_then(|name| name.strip_suffix(".pyc"))
-        .and_then(|stem| stem.rsplit_once(".cpython-"))
-    else {
-        return Ok(false);
-    };
+fn is_source(path: &Path) -> std::io::Result<bool> {
+    match fs::symlink_metadata(path) {
+        Ok(metadata) => Ok(metadata.is_file()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(error),
+    }
+}
+
+/// Returns the module that a CPython bytecode filename belongs to.
+fn bytecode_module(filename: &str) -> Option<&str> {
+    let (module, cache_tag) = filename.strip_suffix(".pyc")?.rsplit_once(".cpython-")?;
     // pytest's assertion rewriter writes `<module>.<cache_tag>-pytest-<version>.pyc`
     // (`PYTEST_TAG` in `_pytest/assertion/rewrite.py`), never with `.opt-`.
     let (cache_tag, pytest) = match cache_tag.split_once("-pytest-") {
@@ -167,20 +181,11 @@ fn has_matching_source(dir: &Path, filename: &OsStr) -> std::io::Result<bool> {
         None => (cache_tag, None),
     };
     let (version, opt) = cache_tag.split_once(".opt-").unwrap_or((cache_tag, "0"));
-    if module.is_empty()
-        || !digits(version)
-        || !digits(opt)
-        || pytest.is_some_and(|pytest| opt != "0" || !pytest_version(pytest))
-    {
-        return Ok(false);
-    }
-    let source = dir.join(format!("{module}.py"));
-    let metadata = match fs::symlink_metadata(source) {
-        Ok(metadata) => metadata,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
-        Err(error) => return Err(error),
-    };
-    Ok(metadata.file_type().is_file())
+    (!module.is_empty()
+        && digits(version)
+        && digits(opt)
+        && pytest.is_none_or(|pytest| opt == "0" && pytest_version(pytest)))
+    .then_some(module)
 }
 
 /// Tests for a pytest version: dot-separated alphanumeric parts with a leading
@@ -340,10 +345,16 @@ mod tests {
     #[test]
     fn bytecode_rejects_orphans_directories_and_symlinks() {
         let (_root, parent, output) = setup("__pycache__");
+        let protection = || {
+            let found = recognize(&output, &parent).unwrap().unwrap();
+            found.rule.protection
+        };
+        fs::write(parent.join("module.py"), "").unwrap();
+        fs::write(output.join("module.cpython-311.pyc"), "").unwrap();
         fs::write(output.join("orphan.cpython-311.pyc"), "").unwrap();
-        assert!(recognize(&output, &parent).unwrap().is_none());
+        assert_eq!(protection(), Some(Protection::MissingSource));
         fs::write(parent.join("orphan.py"), "").unwrap();
-        assert_build(&parent, &output);
+        assert_eq!(protection(), None);
         fs::create_dir(output.join("nested")).unwrap();
         assert!(recognize(&output, &parent).unwrap().is_none());
     }
@@ -368,7 +379,8 @@ mod tests {
             parent.join("module.py"),
         )
         .unwrap();
-        assert!(recognize(&output, &parent).unwrap().is_none());
+        let found = recognize(&output, &parent).unwrap().unwrap();
+        assert_eq!(found.rule.protection, Some(Protection::MissingSource));
     }
 
     #[test]
