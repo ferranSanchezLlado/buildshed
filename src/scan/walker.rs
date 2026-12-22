@@ -1,9 +1,11 @@
-//! Read-only discovery: a depth-first walk in name order that emits findings
-//! as it goes. Beneath a protected directory only review findings remain.
+//! Read-only discovery: a depth-first walk that returns findings in name
+//! order. Beneath a protected directory only review findings remain.
 //!
-//! The walk never enters an application bundle, reports a directory it cannot
-//! read instead of failing, and closes each directory before descending, so its
-//! open handles do not grow with depth.
+//! Sibling entries are visited in parallel; collecting their findings in name
+//! order keeps the result independent of how the threads ran.
+//!
+//! The walk never enters an application bundle, and reports a directory it
+//! cannot read instead of failing.
 
 use super::{
     display_path,
@@ -14,39 +16,30 @@ use super::{
 use crate::{
     Result,
     compression::{self, eligible::Stamp},
-    fs::{EntryKind, EntryMetadata, Identity, RelativePath, present, unreadable},
+    fs::{
+        EntryKind, EntryMetadata, Identity, RelativePath,
+        list::{Entry, list},
+        present, unreadable,
+    },
     protection::{self, KEEP_MARKER, Protection},
     rules::file as file_rules,
     rules::review::{self, ReviewFiles},
     rules::{ToolFilter, WORKTREE},
     vcs::{
         VerifiedWorktrees,
-        worktrees::{self, Inspection},
+        worktrees::{self, Inspection, inspect_registered},
     },
 };
+use rayon::prelude::*;
 use std::{
     collections::HashSet,
-    ffi::{OsStr, OsString},
-    fs::{self, FileType},
     io,
     path::{Path, PathBuf},
 };
 
 /// Attach `path` to an I/O error so a failed scan names what it could not read.
-fn at(path: &Path) -> impl FnOnce(io::Error) -> Box<dyn std::error::Error> + '_ {
+fn at(path: &Path) -> impl FnOnce(io::Error) -> Box<dyn std::error::Error + Send + Sync> + '_ {
     move |error| format!("{path:?}: {error}").into()
-}
-
-/// The names and types in `dir`, as owned data. On Unix a `DirEntry` keeps its
-/// directory open, so holding entries while recursing would use one file
-/// descriptor per level.
-fn read_entries(dir: &Path) -> io::Result<Vec<(OsString, FileType)>> {
-    fs::read_dir(dir)?
-        .map(|entry| {
-            let entry = entry?;
-            Ok((entry.file_name(), entry.file_type()?))
-        })
-        .collect()
 }
 
 /// What discovery makes of a file named like a generated build file.
@@ -60,12 +53,23 @@ enum FileDecision {
 }
 
 /// One discovery result. Protected and review paths are relative to the root.
-pub(super) enum Finding<'a> {
+pub(super) enum Finding {
     Candidate(Candidate),
     Compression(CompressionCandidate),
-    Protected { path: &'a Path, reason: Protection },
-    Review { path: &'a Path, bytes: u64 },
+    Protected { path: PathBuf, reason: Protection },
+    Review { path: PathBuf, bytes: u64 },
 }
+
+/// A finding, or one whose outcome depends on the rest of the walk.
+enum Found {
+    Finding(Finding),
+    /// A registered worktree, which more than one repository may list.
+    Registered(PathBuf, Finding),
+    /// A nested linked or submodule checkout the walk stopped at.
+    SeparateCheckout(PathBuf),
+}
+
+type Findings = Result<Vec<Found>>;
 
 /// Settings for review-only and compression findings; absent when cleaning a selection.
 #[derive(Clone, Copy)]
@@ -75,7 +79,7 @@ pub(super) struct ReviewOptions {
     pub(super) compress_level: Option<u8>,
 }
 
-/// Walk `scope.root` and emit each finding. With `allow_cleanup` false (the
+/// Walk `scope.root` and return its findings. With `allow_cleanup` false (the
 /// root is kept or inside a foreign checkout) only review findings remain.
 pub(super) fn discover(
     scope: &Scope,
@@ -83,25 +87,35 @@ pub(super) fn discover(
     root_metadata: &EntryMetadata,
     allow_cleanup: bool,
     review: Option<ReviewOptions>,
-    mut emit: impl FnMut(Finding<'_>) -> Result<()>,
-) -> Result<()> {
-    let mut walker = Walker {
+) -> Result<Vec<Finding>> {
+    let walker = Walker {
         scope,
         tools,
         review,
         verified: VerifiedWorktrees::default(),
-        seen_checkouts: HashSet::new(),
-        separate_checkouts: Vec::new(),
-        emit: &mut emit,
     };
-    walker.walk(&scope.root, root_metadata, allow_cleanup)?;
-    // A checkout reported as a worktree already explains itself.
-    for path in std::mem::take(&mut walker.separate_checkouts) {
-        if !walker.seen_checkouts.contains(&path) {
-            walker.protected(&path, Protection::SeparateCheckout)?;
+    let mut findings = Vec::new();
+    let mut registered = HashSet::new();
+    let mut separate = Vec::new();
+    for found in walker.walk(&scope.root, root_metadata, allow_cleanup)? {
+        match found {
+            Found::Finding(finding) => findings.push(finding),
+            Found::Registered(path, finding) => {
+                if registered.insert(path) {
+                    findings.push(finding);
+                }
+            }
+            Found::SeparateCheckout(path) => separate.push(path),
         }
     }
-    Ok(())
+    // A checkout reported as a worktree already explains itself.
+    separate.retain(|path| !registered.contains(path));
+    findings.extend(
+        separate
+            .iter()
+            .map(|path| walker.protection(path, Protection::SeparateCheckout)),
+    );
+    Ok(findings)
 }
 
 struct Walker<'a> {
@@ -110,96 +124,127 @@ struct Walker<'a> {
     review: Option<ReviewOptions>,
     /// Git snapshots reused across the walk.
     verified: VerifiedWorktrees,
-    /// Worktrees already reported, so each appears once.
-    seen_checkouts: HashSet<PathBuf>,
-    /// Nested linked or submodule checkouts the walk stopped at.
-    separate_checkouts: Vec<PathBuf>,
-    emit: &'a mut dyn FnMut(Finding<'_>) -> Result<()>,
 }
 
 impl Walker<'_> {
     /// Visit the entries of `dir`. A nested linked checkout or Git
     /// administrative directory is skipped whole; an unreadable one is protected.
-    fn walk(
-        &mut self,
-        dir: &Path,
-        metadata: &EntryMetadata,
-        mut allow_cleanup: bool,
-    ) -> Result<()> {
-        let entries = protection::administrative_dir(dir)
-            .and_then(|admin| (!admin).then(|| read_entries(dir)).transpose());
+    fn walk(&self, dir: &Path, metadata: &EntryMetadata, mut allow_cleanup: bool) -> Findings {
+        let entries = list(dir).and_then(|entries| {
+            Ok((!protection::holds_git_data(dir, &entries)?).then_some(entries))
+        });
         let mut entries = match entries {
             Ok(Some(entries)) => entries,
-            Ok(None) => return Ok(()),
+            Ok(None) => return Ok(Vec::new()),
             Err(error) if unreadable(&error) => {
-                return self.protected(dir, Protection::Unreadable);
+                return Ok(self.protected(dir, Protection::Unreadable));
             }
             Err(error) => return Err(at(dir)(error)),
         };
-        let is_main_project = match entries.iter().find(|(name, _)| name == ".git") {
-            Some((_, ty)) if ty.is_dir() => true,
+        let is_directory =
+            |entry: &Entry| matches!(&entry.metadata, Ok(found) if found.kind.is_dir());
+        let is_main_project = match entries.iter().find(|entry| entry.name == ".git") {
+            Some(entry) if is_directory(entry) => true,
             Some(_) if dir != self.scope.root => {
-                if allow_cleanup {
-                    self.separate_checkouts.push(dir.to_owned());
-                }
-                return Ok(());
+                return Ok(allow_cleanup
+                    .then(|| Found::SeparateCheckout(dir.to_owned()))
+                    .into_iter()
+                    .collect());
             }
-            Some(_) if self.scope.checkout.is_none() => return Ok(()),
+            Some(_) if self.scope.checkout.is_none() => return Ok(Vec::new()),
             _ => false,
         };
-        if allow_cleanup && entries.iter().any(|(name, _)| name == KEEP_MARKER) {
-            self.protected(dir, Protection::KeepMarker)?;
+        let mut findings = Vec::new();
+        if allow_cleanup && entries.iter().any(|entry| entry.name == KEEP_MARKER) {
+            findings = self.protected(dir, Protection::KeepMarker);
             allow_cleanup = false;
         }
         if !allow_cleanup && self.review.is_none() {
-            return Ok(());
+            return Ok(findings);
         }
-        entries.sort_unstable_by(|a, b| a.0.cmp(&b.0));
-        if is_main_project && allow_cleanup && !self.visit_project(dir)? {
-            return Ok(());
-        }
+        entries.sort_unstable_by(|a, b| a.name.cmp(&b.name));
         let review = self.review.map(|options| {
             let files =
-                review::for_directory(dir, entries.iter().map(|(name, _)| name.as_os_str()));
+                review::for_directory(dir, entries.iter().map(|entry| entry.name.as_os_str()));
             (options, files)
         });
-        for (name, ty) in entries {
-            if protection::metadata_name(&name) {
-                continue;
-            }
-            if ty.is_dir() {
-                self.visit_directory(&dir.join(&name), metadata, allow_cleanup)?;
-            } else if ty.is_file() {
-                self.visit_file(dir, &name, metadata, allow_cleanup, review.as_ref())?;
-            }
+        // Git confirms the project while its entries are visited; if it cannot,
+        // whatever they turned up is dropped.
+        let (project, visited) = rayon::join(
+            || {
+                if is_main_project && allow_cleanup {
+                    self.visit_project(dir)
+                } else {
+                    Ok(Some(Vec::new()))
+                }
+            },
+            || {
+                entries
+                    .into_par_iter()
+                    .filter(|entry| !protection::metadata_name(&entry.name))
+                    .map(|entry| self.visit(dir, entry, metadata, allow_cleanup, review.as_ref()))
+                    .collect::<Vec<Findings>>()
+            },
+        );
+        if is_main_project {
+            self.verified.forget(dir);
         }
-        Ok(())
+        let Some(worktrees) = project? else {
+            return Ok(self.protected(dir, Protection::VersionControlMetadata));
+        };
+        findings.extend(worktrees);
+        for found in visited {
+            findings.extend(found?);
+        }
+        Ok(findings)
+    }
+
+    fn visit(
+        &self,
+        dir: &Path,
+        entry: Entry,
+        parent_metadata: &EntryMetadata,
+        allow_cleanup: bool,
+        review: Option<&(ReviewOptions, ReviewFiles)>,
+    ) -> Findings {
+        let path = dir.join(&entry.name);
+        let metadata = match entry.metadata {
+            Ok(metadata) => metadata,
+            Err(error) if unreadable(&error) => {
+                return Ok(self.protected(&path, Protection::Unreadable));
+            }
+            Err(error) => return Err(at(&path)(error)),
+        };
+        let crosses = metadata.crosses_from(parent_metadata);
+        match metadata.kind {
+            EntryKind::Directory if !crosses => {
+                self.visit_directory(&path, &metadata, allow_cleanup)
+            }
+            EntryKind::File(bytes) => Ok(self
+                .visit_file(dir, &path, bytes, allow_cleanup && !crosses, review)?
+                .map(Found::Finding)
+                .into_iter()
+                .collect()),
+            _ => Ok(Vec::new()),
+        }
     }
 
     fn visit_directory(
-        &mut self,
+        &self,
         path: &Path,
-        parent_metadata: &EntryMetadata,
+        metadata: &EntryMetadata,
         allow_cleanup: bool,
-    ) -> Result<()> {
-        let metadata = match EntryMetadata::read_child(path, parent_metadata, EntryKind::is_dir) {
-            Ok(Some(metadata)) => metadata,
-            Ok(None) => return Ok(()),
-            Err(error) if unreadable(&error) => {
-                return self.protected(path, Protection::Unreadable);
-            }
-            Err(error) => return Err(at(path)(error)),
-        };
+    ) -> Findings {
         // A bundle is sealed by its signature and never entered. Recognized
         // outputs that contain built bundles were matched before descending.
         if protection::application_bundle(path) {
-            return self.protected(path, Protection::ApplicationBundle);
+            return Ok(self.protected(path, Protection::ApplicationBundle));
         }
         if allow_cleanup {
             let decision = removal::inspect(
                 &self.scope.root,
                 path,
-                &mut self.verified,
+                &self.verified,
                 self.tools,
                 self.scope.cutoff,
             )?;
@@ -212,82 +257,73 @@ impl Walker<'_> {
                         ),
                         removal,
                     };
-                    return (self.emit)(Finding::Candidate(Candidate::Directory(item)));
+                    let candidate = Candidate::Directory(item);
+                    return Ok(vec![Found::Finding(Finding::Candidate(candidate))]);
                 }
                 // A recognized output is generated content: whether it is kept
                 // or merely unselected, nothing inside it is a candidate, and
                 // reviewing its files would only list build artifacts.
-                Decision::Protected(reason) => return self.protected(path, reason),
-                Decision::Unselected => return Ok(()),
+                Decision::Protected(reason) => return Ok(self.protected(path, reason)),
+                Decision::Unselected => return Ok(Vec::new()),
                 Decision::Unrecognized => (),
             }
         }
-        self.walk(path, &metadata, allow_cleanup)
+        self.walk(path, metadata, allow_cleanup)
     }
 
     fn visit_file(
-        &mut self,
+        &self,
         dir: &Path,
-        name: &OsStr,
-        parent_metadata: &EntryMetadata,
+        path: &Path,
+        bytes: u64,
         allow_cleanup: bool,
         review: Option<&(ReviewOptions, ReviewFiles)>,
-    ) -> Result<()> {
-        let path = dir.join(name);
+    ) -> Result<Option<Finding>> {
+        let name = path.file_name().unwrap_or_default();
         let mut compressible = allow_cleanup;
         if allow_cleanup && file_rules::possible_name(Path::new(name)) {
-            match self.generated_file(dir, &path, parent_metadata)? {
+            match self.generated_file(dir, path)? {
                 FileDecision::Eligible(item) => {
-                    return (self.emit)(Finding::Candidate(Candidate::File(item)));
+                    return Ok(Some(Finding::Candidate(Candidate::File(item))));
                 }
-                FileDecision::Protected(reason) => return self.protected(&path, reason),
+                FileDecision::Protected(reason) => {
+                    return Ok(Some(self.protection(path, reason)));
+                }
                 // A generated file of another tool is not the user's data to archive.
                 FileDecision::Unselected => compressible = false,
                 FileDecision::Other => (),
             }
         }
         let Some((options, review)) = review else {
-            return Ok(());
+            return Ok(None);
         };
-        let bytes = path.symlink_metadata().map_err(at(&path))?.len();
         let large = bytes >= options.threshold;
         if !large && !review.matches(dir, name) {
-            return Ok(());
+            return Ok(None);
         }
         if compressible
             && large
             && bytes != 0
             && let Some(level) = options.compress_level
-            && let Some(item) = self.compression_candidate(&path, parent_metadata, level)?
+            && let Some(item) = self.compression_candidate(dir, path, level)?
         {
-            return (self.emit)(Finding::Compression(item));
+            return Ok(Some(Finding::Compression(item)));
         }
-        (self.emit)(Finding::Review {
-            path: path.strip_prefix(&self.scope.root)?,
+        Ok(Some(Finding::Review {
+            path: path.strip_prefix(&self.scope.root)?.to_owned(),
             bytes,
-        })
+        }))
     }
 
     /// Classify a file whose name suggests a generated build file.
-    fn generated_file(
-        &mut self,
-        dir: &Path,
-        path: &Path,
-        parent_metadata: &EntryMetadata,
-    ) -> Result<FileDecision> {
-        if EntryMetadata::read_child(path, parent_metadata, |_| true)
-            .map_err(at(path))?
-            .is_none()
-        {
-            return Ok(FileDecision::Other);
-        }
+    fn generated_file(&self, dir: &Path, path: &Path) -> Result<FileDecision> {
         let Some(hint) = file_rules::recognize(path, &self.scope.root) else {
             return Ok(FileDecision::Other);
         };
         if !self.tools.selects(hint.tool()) {
             return Ok(FileDecision::Unselected);
         }
-        if removal::protection_during_scan(&mut self.verified, dir, path).is_some() {
+        if removal::protection_during_scan(&self.verified, dir, path).is_some() {
             return Ok(FileDecision::Other);
         }
         let metadata = path.symlink_metadata().map_err(at(path))?;
@@ -304,27 +340,20 @@ impl Walker<'_> {
 
     /// Require both the source and destination names to be eligible in every enclosing repository.
     fn compression_candidate(
-        &mut self,
+        &self,
+        dir: &Path,
         path: &Path,
-        parent_metadata: &EntryMetadata,
         level: u8,
     ) -> Result<Option<CompressionCandidate>> {
         let destination = compression::destination(path);
         if compression::reserved(path) || present(&destination).map_err(at(&destination))? {
             return Ok(None);
         }
-        if EntryMetadata::read_child(path, parent_metadata, |_| true)
-            .map_err(at(path))?
-            .is_none()
-        {
-            return Ok(None);
-        }
         let Some(stamp) = Stamp::read(path).map_err(at(path))? else {
             return Ok(None);
         };
-        let parent = path.parent().ok_or("missing compression parent")?;
-        if removal::protection_during_scan(&mut self.verified, parent, path).is_some()
-            || removal::protection_during_scan(&mut self.verified, parent, &destination).is_some()
+        if removal::protection_during_scan(&self.verified, dir, path).is_some()
+            || removal::protection_during_scan(&self.verified, dir, &destination).is_some()
         {
             return Ok(None);
         }
@@ -335,45 +364,53 @@ impl Walker<'_> {
         }))
     }
 
-    /// Return whether independent cleanup may proceed in this directory.
-    fn visit_project(&mut self, dir: &Path) -> Result<bool> {
-        let Some(checkouts) = worktrees::checkouts(dir)? else {
-            self.protected(dir, Protection::VersionControlMetadata)?;
-            return Ok(false);
+    /// Inspect the linked worktrees registered in the main repository `owner`,
+    /// or return `None` if Git does not confirm it as one.
+    fn visit_project(&self, owner: &Path) -> Result<Option<Vec<Found>>> {
+        let Some(checkouts) = worktrees::checkouts(owner)? else {
+            return Ok(None);
         };
-        // Worktree candidates need `worktree` selected; the project check above still applies.
+        // The project check above applies even if worktrees are not selected.
         if !self.tools.selects(WORKTREE) {
-            return Ok(true);
+            return Ok(Some(Vec::new()));
         }
-        for registration in checkouts {
-            let path = &registration.path;
-            if self.seen_checkouts.contains(path) || !self.scope.checkout_route(path) {
-                continue;
-            }
-            match worktrees::inspect_registered(
-                &self.scope.root,
-                dir,
-                &registration,
-                self.scope.cutoff,
-            )? {
-                Inspection::Eligible(item) => {
-                    (self.emit)(Finding::Candidate(Candidate::Worktree(item)))?;
+        let inspected: Vec<Result<Option<Found>>> = checkouts
+            .par_iter()
+            .map(|registration| {
+                let path = &registration.path;
+                if !self.scope.checkout_route(path) {
+                    return Ok(None);
                 }
-                Inspection::Protected(reason) => self.protected(path, reason)?,
-                Inspection::Retained => continue,
-            }
-            self.seen_checkouts.insert(registration.path);
-        }
-        Ok(true)
+                let Scope { root, cutoff, .. } = self.scope;
+                let finding = match inspect_registered(root, owner, registration, *cutoff)? {
+                    Inspection::Eligible(item) => Finding::Candidate(Candidate::Worktree(item)),
+                    Inspection::Protected(reason) => self.protection(path, reason),
+                    Inspection::Retained => return Ok(None),
+                };
+                Ok(Some(Found::Registered(path.clone(), finding)))
+            })
+            .collect();
+        let found: Findings = inspected
+            .into_iter()
+            .filter_map(Result::transpose)
+            .collect();
+        found.map(Some)
     }
 
-    fn protected(&mut self, path: &Path, reason: Protection) -> Result<()> {
+    fn protected(&self, path: &Path, reason: Protection) -> Vec<Found> {
+        vec![Found::Finding(self.protection(path, reason))]
+    }
+
+    fn protection(&self, path: &Path, reason: Protection) -> Finding {
         let path = if path == self.scope.root {
             Path::new(".")
         } else {
             display_path(&self.scope.root, path)
         };
-        (self.emit)(Finding::Protected { path, reason })
+        Finding::Protected {
+            path: path.to_owned(),
+            reason,
+        }
     }
 
     fn relative(&self, path: &Path) -> Result<RelativePath> {

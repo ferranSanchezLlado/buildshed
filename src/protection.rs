@@ -1,7 +1,11 @@
 //! Why a path stays: the [`Protection`] reasons shown in previews and cleanup
 //! errors, and the keep-marker, metadata, and age checks that find them.
 
-use crate::{Result, fs::present, vcs::OTHER_VCS};
+use crate::{
+    Result,
+    fs::{list::Entry, present},
+    vcs::OTHER_VCS,
+};
 use std::{
     ffi::OsStr,
     fmt, io,
@@ -65,6 +69,18 @@ pub(crate) fn administrative_dir(dir: &Path) -> io::Result<bool> {
     Ok(present(&dir.join("HEAD"))?
         && present(&dir.join("objects"))?
         && (present(&dir.join("refs"))? || present(&dir.join("reftable"))?))
+}
+
+/// [`administrative_dir`] for a directory already listed as `entries`. Names
+/// rule out almost every directory; the filesystem decides the rest, because
+/// only it knows how names compare.
+pub(crate) fn holds_git_data(dir: &Path, entries: &[Entry]) -> io::Result<bool> {
+    let listed = |name: &str| {
+        entries
+            .iter()
+            .any(|entry| entry.name.eq_ignore_ascii_case(name))
+    };
+    Ok(listed("HEAD") && listed("objects") && administrative_dir(dir)?)
 }
 
 /// Directory extensions of macOS and iOS bundles: applications, frameworks,

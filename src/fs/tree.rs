@@ -1,7 +1,7 @@
-//! Tree sizing that stops at the first protected entry. Sizing also records the
+//! Tree sizing that refuses a tree with a protected entry. Sizing also records the
 //! newest modification time, from the metadata it already reads.
 //!
-//! Every entry is checked before it counts, and the first protection ends the walk:
+//! Every entry is checked before it counts:
 //!
 //! ```text
 //! entry ─▶ keep marker? ─▶ VCS metadata? ─▶ project manifest? ─▶ boundary or special?
@@ -12,25 +12,20 @@
 //! An entry that cannot be read protects the tree as [`Protection::Unreadable`]:
 //! a partially readable tree is never measured as complete.
 //!
-//! Each directory's names are read in full and the directory is closed before
-//! any entry is measured, so open handles do not grow with depth. The names
-//! are then measured in batches of 512. A batch of 48 or more is
-//! shared among up to four scoped threads, each streaming its whole subtree
-//! without splitting again; a smaller batch is measured inline and its
-//! subdirectories may still split. Narrow roots thus reach wide build trees:
-//!
-//! ```text
-//! target/ ─▶ debug/ ─▶ deps/ (530 entries)
-//!                       ├─ batch 1 (512) ─▶ workers 1‥4, no further splitting
-//!                       └─ batch 2 (18)  ─▶ inline
-//! ```
+//! Entries are measured in parallel. When several protect the tree, the one
+//! reported is the first in directory order, whatever the threads did.
 
 use crate::{
-    fs::{EntryKind, EntryMetadata, unreadable},
-    protection::{KEEP_MARKER, Protection, administrative_dir, metadata_name},
+    fs::{
+        EntryKind, EntryMetadata,
+        list::{Entry, list},
+        unreadable,
+    },
+    protection::{KEEP_MARKER, Protection, holds_git_data, metadata_name},
     rules,
 };
-use std::{ffi::OsString, fs, io, path::Path, time::SystemTime};
+use rayon::prelude::*;
+use std::{ffi::OsStr, io, path::Path, time::SystemTime};
 
 /// Selects how a tree is interpreted during sizing and protection checks.
 #[derive(Clone, Copy, PartialEq)]
@@ -91,169 +86,100 @@ pub(crate) fn tree_size(dir: &Path, kind: TreeKind) -> io::Result<Measurement> {
     if !matches!(metadata.kind, EntryKind::Directory) {
         return Ok(Protected(Protection::NotDirectory));
     }
-    directory_size(dir, &metadata, kind, true)
+    directory_size(dir, &metadata, kind)
 }
 
-/// The names in `dir`. Reading them in full closes the directory before
-/// recursion; a `DirEntry` would keep it open on Unix.
-fn read_names(dir: &Path) -> io::Result<Option<Vec<OsString>>> {
-    if administrative_dir(dir)? {
-        return Ok(None);
-    }
-    fs::read_dir(dir)?
-        .map(|entry| entry.map(|entry| entry.file_name()))
-        .collect::<io::Result<_>>()
-        .map(Some)
-}
-
-/// Measures a directory's entries, splitting them into parallel batches if allowed.
-fn directory_size(
-    dir: &Path,
-    metadata: &EntryMetadata,
-    kind: TreeKind,
-    may_split: bool,
-) -> io::Result<Measurement> {
-    let names = match read_names(dir) {
-        Ok(Some(names)) => names,
-        Ok(None) => return Ok(Protected(Protection::GitAdministrativeDirectory)),
+/// Measures the entries of a listed directory in parallel.
+fn directory_size(dir: &Path, metadata: &EntryMetadata, kind: TreeKind) -> io::Result<Measurement> {
+    let entries = match list(dir) {
+        Ok(entries) => entries,
         Err(error) => return read_error(dir, error),
     };
-    if !may_split {
-        return entry_sizes(dir, &names, metadata, kind, false);
+    match holds_git_data(dir, &entries) {
+        Ok(false) => (),
+        Ok(true) => return Ok(Protected(Protection::GitAdministrativeDirectory)),
+        Err(error) => return read_error(dir, error),
     }
-    const BATCH: usize = 512;
-    const PARALLEL_THRESHOLD: usize = 48;
     let mut total = Size {
         bytes: 0,
         newest: metadata.modified,
     };
-    for batch in names.chunks(BATCH) {
-        let result = if batch.len() < PARALLEL_THRESHOLD {
-            entry_sizes(dir, batch, metadata, kind, true)?
-        } else {
-            parallel_sizes(dir, batch, metadata, kind)?
-        };
-        let Bytes(size) = result else {
-            return Ok(result);
-        };
-        total = total.add(size)?;
+    let measured: Vec<_> = entries
+        .into_par_iter()
+        .map(|entry| entry_size(dir, entry, metadata, kind))
+        .collect();
+    for result in measured {
+        match result? {
+            Bytes(size) => total = total.add(size)?,
+            protected => return Ok(protected),
+        }
     }
     Ok(Bytes(total))
 }
 
-/// Measures a batch using a bounded number of scoped worker threads.
-fn parallel_sizes(
-    dir: &Path,
-    names: &[OsString],
-    parent: &EntryMetadata,
-    kind: TreeKind,
-) -> io::Result<Measurement> {
-    let workers = std::thread::available_parallelism().map_or(1, |n| n.get().min(4));
-    std::thread::scope(|scope| {
-        let mut chunks = names.chunks(names.len().div_ceil(workers));
-        let first = chunks.next().expect("nonempty parallel batch");
-        let handles = chunks
-            .map(|chunk| {
-                std::thread::Builder::new()
-                    .spawn_scoped(scope, move || entry_sizes(dir, chunk, parent, kind, false))
-            })
-            .collect::<io::Result<Vec<_>>>()?;
-        let first = entry_sizes(dir, first, parent, kind, false)?;
-        let Bytes(mut sum) = first else {
-            return Ok(first);
-        };
-        for handle in handles {
-            let result = handle
-                .join()
-                .map_err(|_| io::Error::other("size worker panicked"))??;
-            let Bytes(size) = result else {
-                return Ok(result);
-            };
-            sum = sum.add(size)?;
-        }
-        Ok(Bytes(sum))
-    })
-}
-
 /// CMake writes its own Makefiles into the build tree; they don't mark a nested project.
-fn generated_makefile(path: &Path) -> bool {
+fn generated_manifest(dir: &Path, name: &OsStr) -> bool {
     use std::io::Read;
-    if path.file_name().is_none_or(|name| name != "Makefile") {
-        return false;
-    }
-    let mut header = [0; b"# CMAKE generated file: DO NOT EDIT!".len()];
-    crate::fs::open_regular(path).is_ok_and(|mut file| {
-        file.read_exact(&mut header).is_ok() && &header == b"# CMAKE generated file: DO NOT EDIT!"
-    })
+    const HEADER: &[u8] = b"# CMAKE generated file: DO NOT EDIT!";
+    let mut start = [0; HEADER.len()];
+    name == "Makefile"
+        && crate::fs::open_regular(&dir.join(name))
+            .is_ok_and(|mut file| file.read_exact(&mut start).is_ok() && start == *HEADER)
 }
 
-/// Measures the named entries of `dir` and stops at the first protected or invalid entry.
-fn entry_sizes(
+/// Checks and measures one entry of `dir`.
+fn entry_size(
     dir: &Path,
-    names: &[OsString],
+    Entry { name, metadata }: Entry,
     parent: &EntryMetadata,
     kind: TreeKind,
-    may_split: bool,
 ) -> io::Result<Measurement> {
-    let nested_kind = if kind == TreeKind::LinkedCheckoutRoot {
-        TreeKind::Contents
-    } else {
-        kind
-    };
-    let mut size = Size {
-        bytes: 0,
-        newest: parent.modified,
-    };
-    for name in names {
-        let path = dir.join(name);
-        if name == KEEP_MARKER {
-            return Ok(Protected(Protection::KeepMarker));
-        }
-        let worktree_pointer = kind == TreeKind::LinkedCheckoutRoot && name == ".git";
-        if !worktree_pointer && metadata_name(name) {
-            return Ok(Protected(Protection::VersionControlMetadata));
-        }
-        if kind == TreeKind::BuildOutput
-            && rules::is_project_manifest(name)
-            && !generated_makefile(&path)
-        {
-            return Ok(Protected(Protection::ProjectManifest));
-        }
-        let metadata = match EntryMetadata::read_child(&path, parent, |_| true) {
-            Ok(Some(metadata)) => metadata,
-            Ok(None) => return Ok(Protected(Protection::FilesystemBoundary)),
-            Err(error) => return read_error(&path, error),
-        };
-        let entry_size = match metadata.kind {
-            EntryKind::File(bytes) => Size {
-                bytes,
-                newest: metadata.modified,
-            },
-            EntryKind::Directory if !worktree_pointer => {
-                let result = directory_size(&path, &metadata, nested_kind, may_split)?;
-                let Bytes(size) = result else {
-                    return Ok(result);
-                };
-                size
-            }
-            EntryKind::Symlink if !worktree_pointer => Size {
-                bytes: 0,
-                newest: metadata.modified,
-            },
-            _ if worktree_pointer => return Ok(Protected(Protection::InvalidWorktreePointer)),
-            _ => return Ok(Protected(Protection::SpecialEntry)),
-        };
-        size = size.add(entry_size)?;
+    if name == KEEP_MARKER {
+        return Ok(Protected(Protection::KeepMarker));
     }
-    Ok(Bytes(size))
+    let worktree_pointer = kind == TreeKind::LinkedCheckoutRoot && name == ".git";
+    if !worktree_pointer && metadata_name(&name) {
+        return Ok(Protected(Protection::VersionControlMetadata));
+    }
+    if kind == TreeKind::BuildOutput
+        && rules::is_project_manifest(&name)
+        && !generated_manifest(dir, &name)
+    {
+        return Ok(Protected(Protection::ProjectManifest));
+    }
+    let metadata = match metadata {
+        Ok(metadata) => metadata,
+        Err(error) => return read_error(&dir.join(name), error),
+    };
+    if metadata.crosses_from(parent) {
+        return Ok(Protected(Protection::FilesystemBoundary));
+    }
+    let bytes = match metadata.kind {
+        EntryKind::File(bytes) => bytes,
+        _ if worktree_pointer => return Ok(Protected(Protection::InvalidWorktreePointer)),
+        EntryKind::Directory => {
+            let kind = match kind {
+                TreeKind::LinkedCheckoutRoot => TreeKind::Contents,
+                kind => kind,
+            };
+            return directory_size(&dir.join(name), &metadata, kind);
+        }
+        EntryKind::Symlink => 0,
+        EntryKind::Special => return Ok(Protected(Protection::SpecialEntry)),
+    };
+    Ok(Bytes(Size {
+        bytes,
+        newest: metadata.modified,
+    }))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
 
     #[test]
-    fn wide_output_requires_all_batches_to_pass_protection_checks() {
+    fn wide_and_nested_directories_all_pass_protection_checks() {
         let temp = tempfile::tempdir().unwrap();
         // Cargo-like layout: the root is narrow; the wide directory is deeper.
         let wide = temp.path().join("debug/deps");
@@ -261,7 +187,6 @@ mod tests {
         for i in 0..530 {
             fs::write(wide.join(i.to_string()), [1]).unwrap();
         }
-        // The newest time in a later, parallel batch reaches the total.
         let newest = SystemTime::now() + std::time::Duration::from_secs(3600);
         fs::File::options()
             .write(true)
@@ -279,6 +204,28 @@ mod tests {
             tree_size(temp.path(), TreeKind::Contents).unwrap(),
             Protected(Protection::VersionControlMetadata)
         );
+    }
+
+    #[test]
+    fn the_first_protection_in_directory_order_is_reported() {
+        let temp = tempfile::tempdir().unwrap();
+        for index in 0..40 {
+            let (deep, marker) = (temp.path().join(format!("{index}/a/b")), index % 2 == 0);
+            fs::create_dir_all(&deep).unwrap();
+            fs::write(deep.join(if marker { KEEP_MARKER } else { ".hg" }), "").unwrap();
+        }
+        let first = fs::read_dir(temp.path()).unwrap().next().unwrap().unwrap();
+        let index: u32 = first.file_name().to_str().unwrap().parse().unwrap();
+        let expected = match index % 2 {
+            0 => Protection::KeepMarker,
+            _ => Protection::VersionControlMetadata,
+        };
+        for _ in 0..20 {
+            assert_eq!(
+                tree_size(temp.path(), TreeKind::Contents).unwrap(),
+                Protected(expected)
+            );
+        }
     }
 
     // Opening a directory to set its time needs extra flags on Windows.

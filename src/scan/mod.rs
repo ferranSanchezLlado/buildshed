@@ -121,24 +121,14 @@ pub(crate) fn scan(root: &Path, options: &Options, selection: Selection<'_>) -> 
             .protected
             .push((PathBuf::from("."), Protection::KeepMarker));
     }
-    walker::discover(
-        &scope,
-        &tools,
-        &root_metadata,
-        allow_cleanup,
-        review,
-        |finding| {
-            match finding {
-                Finding::Candidate(item) => candidates.push(item),
-                Finding::Compression(item) => compressions.push(item),
-                Finding::Protected { path, reason } => {
-                    preview.protected.push((path.to_owned(), reason));
-                }
-                Finding::Review { path, bytes } => preview.reviews.push((path.to_owned(), bytes)),
-            }
-            Ok(())
-        },
-    )?;
+    for finding in walker::discover(&scope, &tools, &root_metadata, allow_cleanup, review)? {
+        match finding {
+            Finding::Candidate(item) => candidates.push(item),
+            Finding::Compression(item) => compressions.push(item),
+            Finding::Protected { path, reason } => preview.protected.push((path, reason)),
+            Finding::Review { path, bytes } => preview.reviews.push((path, bytes)),
+        }
+    }
     let mut plan = Plan {
         scope,
         candidates,

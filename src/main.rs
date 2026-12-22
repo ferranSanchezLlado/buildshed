@@ -22,7 +22,7 @@
 //! | [`vcs`]               | Git index and ignore queries                          |
 //! | [`vcs::worktrees`]    | Stale linked Git checkouts                            |
 //! | [`fs`]                | Link-safe filesystem primitives                       |
-//! | [`fs::tree`]          | Tree sizing that stops at protected entries           |
+//! | [`fs::tree`]          | Tree sizing that refuses protected entries            |
 //! | [`compression`]       | Optional zstd archiving of large files                |
 //!
 //! To support a new tool, register a recognizer in [`rules`] (or
@@ -37,11 +37,20 @@ mod rules;
 mod scan;
 mod vcs;
 
-type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
+type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
+
+/// Threads recurse once per directory level, and may nest another subtree while
+/// waiting. Only the pages actually used take up memory.
+const THREAD_STACK: usize = 64 * 1024 * 1024;
 
 fn main() -> std::process::ExitCode {
     #[cfg(unix)]
     fs::raise_open_file_limit();
+    let threads = rayon::ThreadPoolBuilder::new().stack_size(THREAD_STACK);
+    if let Err(error) = threads.build_global() {
+        eprintln!("error: cannot start threads: {error}");
+        return std::process::ExitCode::FAILURE;
+    }
     match cli::run() {
         Ok(()) => std::process::ExitCode::SUCCESS,
         // A closed pipe (`buildshed | head`) is the reader's choice, not a failure.

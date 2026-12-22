@@ -37,7 +37,7 @@ pub(crate) struct Removal {
 pub(crate) fn inspect(
     root: &Path,
     path: &Path,
-    verified: &mut vcs::VerifiedWorktrees,
+    verified: &vcs::VerifiedWorktrees,
     tools: &ToolFilter,
     cutoff: Cutoff,
 ) -> Result<Decision> {
@@ -81,7 +81,7 @@ pub(crate) fn inspect(
 /// Treat a VCS query that fails as a protection, so one unreadable repository
 /// does not abort the whole scan.
 pub(crate) fn protection_during_scan(
-    verified: &mut vcs::VerifiedWorktrees,
+    verified: &vcs::VerifiedWorktrees,
     parent: &Path,
     path: &Path,
 ) -> Option<Protection> {

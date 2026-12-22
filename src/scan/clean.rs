@@ -187,7 +187,7 @@ impl Plan {
         let validate = || -> Result<()> {
             scope.recheck(&item.path, RouteTarget::File)?;
             let parent = path.parent().ok_or("missing compression parent")?;
-            let mut verified = VerifiedWorktrees::default();
+            let verified = VerifiedWorktrees::default();
             if verified.protection(parent, &path)?.is_some() {
                 return Err(format!("compression candidate is protected: {path:?}").into());
             }

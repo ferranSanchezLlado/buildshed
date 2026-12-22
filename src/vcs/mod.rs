@@ -7,14 +7,16 @@
 //! ```text
 //! path ─▶ each ancestor with .git, nearest first
 //!           │
-//!           ├─ tracked?  first query in a worktree: live `git ls-files`
-//!           │            next query: load the index once, if it fits the budget
-//!           │            (4 MiB per worktree, 16 MiB total), then look up ASCII
-//!           │            paths in memory; anything else stays a live query
+//!           ├─ tracked?  load the index once, if it fits the budget, and look
+//!           │            up ASCII paths in memory; anything else is a live
+//!           │            `git ls-files` query
 //!           │
 //!           └─ ignored?  owning worktree only, via one long-lived
 //!                        `git check-ignore --stdin` stream, restarted on failure
 //! ```
+//!
+//! Each worktree has its own lock, so threads scanning different repositories
+//! do not wait for each other.
 
 mod git;
 mod ignore;
@@ -23,17 +25,18 @@ pub(crate) mod worktrees;
 
 use crate::protection::Protection;
 use crate::{Result, fs::present};
+use git::git_command;
 pub(crate) use git::{
     canonical_absolute_path, git, git_marker, git_outputs, git_path, git_read, opaque_checkout,
 };
-use git::{git_command, join_git};
 use ignore::IgnoreProcess;
-use index::{INDEX_LIMIT, TOTAL_INDEX_LIMIT, TrackedPaths, git_tracked};
+use index::{INDEX_LIMIT, TrackedPaths, git_tracked};
 use std::{
     collections::HashMap,
     ffi::{OsStr, OsString},
     io,
     path::{Path, PathBuf},
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
 };
 
 /// Metadata directories of version control systems other than Git.
@@ -42,35 +45,56 @@ pub(crate) const OTHER_VCS: [&str; 5] = [".hg", ".svn", ".bzr", "_darcs", ".jj"]
 /// Caches repository checks while discovering paths that may be modified.
 #[derive(Default)]
 pub(crate) struct VerifiedWorktrees {
-    roots: HashMap<PathBuf, IndexCache>,
-    index_bytes: usize,
-    /// The ignore stream of the most recently queried owning worktree.
-    ignore: Option<(PathBuf, IgnoreProcess)>,
+    worktrees: Mutex<HashMap<PathBuf, Arc<Mutex<Worktree>>>>,
 }
 
-/// Per-worktree index state; a worktree has an entry once `git rev-parse` verified it.
+/// What is known about one worktree, and its running ignore stream.
+#[derive(Default)]
+struct Worktree {
+    index: IndexCache,
+    ignore: Option<IgnoreProcess>,
+}
+
+#[derive(Default)]
 enum IndexCache {
-    /// Verified; the next tracked query loads the index.
-    Pending,
+    /// Not yet confirmed as a worktree by `git rev-parse`.
+    #[default]
+    Unverified,
     Ready(TrackedPaths),
-    /// Too large or unreadable; every query asks Git.
+    /// Verified, but not loaded: every query asks Git.
     Unavailable,
 }
 
+/// A panic while holding a lock ends the scan anyway, so poison adds nothing.
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
 impl VerifiedWorktrees {
+    /// Drop what is known about the worktree at `root` and stop its ignore
+    /// stream, once every path beneath it was visited.
+    pub(crate) fn forget(&self, root: &Path) {
+        // Bound to a name so that the lock is released before Git is stopped.
+        let _forgotten = lock(&self.worktrees).remove(root);
+    }
+
+    fn worktree(&self, root: &Path) -> Arc<Mutex<Worktree>> {
+        let mut worktrees = lock(&self.worktrees);
+        Arc::clone(worktrees.entry(root.to_owned()).or_default())
+    }
+
     /// Find why `path` is protected, considering repositories at and above `parent`.
-    pub(crate) fn protection(&mut self, parent: &Path, path: &Path) -> Result<Option<Protection>> {
-        self.ancestor_protection(parent, path, true)
+    pub(crate) fn protection(&self, parent: &Path, path: &Path) -> Result<Option<Protection>> {
+        self.ancestor_protection(parent, path, !self_ignoring(path))
     }
 
     /// Check enclosing VCS markers and Git repositories for protection.
     fn ancestor_protection(
-        &mut self,
+        &self,
         parent: &Path,
         path: &Path,
         mut check_ignore: bool,
     ) -> Result<Option<Protection>> {
-        let self_ignored = self_ignoring(path);
         for ancestor in parent.ancestors() {
             for marker in OTHER_VCS {
                 if present(&ancestor.join(marker))? {
@@ -89,11 +113,7 @@ impl VerifiedWorktrees {
                 }
                 relative.push(component.as_os_str());
             }
-            let query = Query {
-                relative: &relative,
-                self_ignored,
-            };
-            if let Some(reason) = self.repository_protection(ancestor, query, check_ignore)? {
+            if let Some(reason) = self.repository_protection(ancestor, &relative, check_ignore)? {
                 return Ok(Some(reason));
             }
             // Only the owning worktree defines ignore rules; every enclosing index can protect it.
@@ -104,81 +124,67 @@ impl VerifiedWorktrees {
 
     /// Check whether a path is tracked or not ignored in one Git worktree.
     fn repository_protection(
-        &mut self,
-        ancestor: &Path,
-        query: Query<'_>,
+        &self,
+        root: &Path,
+        relative: &OsStr,
         check_ignore: bool,
     ) -> Result<Option<Protection>> {
-        let relative = query.relative;
-        // Leave non-ASCII pathspecs to Git, including platform-specific normalization.
-        let bytes = relative.as_encoded_bytes();
-        let key = (!bytes.is_empty() && bytes.is_ascii()).then_some(bytes);
-        let state = self.roots.get(ancestor);
-        if let (Some(IndexCache::Ready(index)), Some(key)) = (state, key) {
-            if index.contains(key) {
-                return Ok(Some(Protection::TrackedFiles));
-            }
-            return Ok(
-                (check_ignore && !ignored(&mut self.ignore, ancestor, query)?)
-                    .then_some(Protection::NotIgnored),
-            );
+        let worktree = self.worktree(root);
+        let Worktree { index, ignore } = &mut *lock(&worktree);
+        // Git starts up while the index is loaded.
+        if check_ignore && ignore.is_none() {
+            *ignore = Some(IgnoreProcess::start(root)?);
         }
-
-        // These checks are independent reads. Bound concurrency to three commands:
-        // root verification (when needed), index lookup, and owning ignore lookup.
-        let need_verify = state.is_none();
-        let Self {
-            roots,
-            index_bytes,
-            ignore,
-        } = self;
-        let (worktree, tracked, ignored) = std::thread::scope(|scope| {
-            let worktree = need_verify.then(|| {
-                scope.spawn(|| {
-                    git(
-                        ancestor,
-                        &[
-                            "rev-parse",
-                            "--is-inside-work-tree",
-                            "--show-prefix",
-                            "--path-format=absolute",
-                            "--git-path",
-                            "index",
-                        ],
-                        None,
-                    )
-                })
-            });
-            let ignored = check_ignore.then(|| scope.spawn(|| ignored(ignore, ancestor, query)));
-            let tracked = tracked(roots, index_bytes, ancestor, relative, key);
-            let worktree = worktree.map(join_git).transpose()?;
-            let ignored = ignored.map(join_git);
-            Ok::<_, Box<dyn std::error::Error>>((worktree, tracked?, ignored))
-        })?;
-
-        if let Some(worktree) = worktree {
-            let index = worktree
-                .stdout
-                .strip_prefix(b"true\n\n")
-                .and_then(|rest| rest.strip_suffix(b"\n"))
-                .and_then(git_path)
-                .filter(|_| worktree.status.success())
-                .ok_or_else(|| format!("could not verify Git worktree at {ancestor:?}"))?;
-            readable_index(index)?;
-            self.roots.insert(ancestor.to_owned(), IndexCache::Pending);
-        }
-        if tracked {
+        if index.tracks(root, relative)? {
             return Ok(Some(Protection::TrackedFiles));
         }
-        Ok((ignored.transpose()? == Some(false)).then_some(Protection::NotIgnored))
+        Ok((check_ignore && !ignored(ignore, root, relative)?).then_some(Protection::NotIgnored))
     }
 }
 
-/// A path relative to a worktree root, and whether it ignores itself.
-#[derive(Clone, Copy)]
-struct Query<'a> {
-    relative: &'a OsStr,
-    self_ignored: bool,
+impl IndexCache {
+    /// Whether the worktree at `root` tracks `relative` or anything beneath it.
+    fn tracks(&mut self, root: &Path, relative: &OsStr) -> Result<bool> {
+        if let Self::Unverified = self {
+            let paths = std::thread::scope(|scope| {
+                let verified = scope.spawn(|| verify(root));
+                let paths = TrackedPaths::read(root, INDEX_LIMIT);
+                verified.join().map_err(|_| "Git query worker panicked")??;
+                crate::Result::Ok(paths)
+            })?;
+            *self = paths.map_or(Self::Unavailable, Self::Ready);
+        }
+        // Leave non-ASCII pathspecs to Git, including platform-specific normalization.
+        let key = relative.as_encoded_bytes();
+        match self {
+            Self::Ready(paths) if !key.is_empty() && key.is_ascii() => Ok(paths.contains(key)),
+            _ => git_tracked(root, relative),
+        }
+    }
+}
+
+/// Confirm that `root` is the top level of a worktree with a readable index.
+fn verify(root: &Path) -> Result<()> {
+    let output = git(
+        root,
+        &[
+            "rev-parse",
+            "--is-inside-work-tree",
+            "--show-prefix",
+            "--path-format=absolute",
+            "--git-path",
+            "index",
+        ],
+        None,
+    )?;
+    let index = output
+        .stdout
+        .strip_prefix(b"true\n\n")
+        .and_then(|rest| rest.strip_suffix(b"\n"))
+        .and_then(git_path)
+        .filter(|_| output.status.success())
+        .ok_or_else(|| format!("could not verify Git worktree at {root:?}"))?;
+    readable_index(index)
 }
 
 /// Whether `dir` holds a `.gitignore` whose only rule is `*`, as pytest, mypy
@@ -208,52 +214,16 @@ fn readable_index(index: &Path) -> Result<()> {
     }
 }
 
-/// Check whether a path is tracked. The first lookup in a worktree is always live,
-/// including when apply uses a fresh verifier; the next one fills the bounded index cache.
-fn tracked(
-    roots: &mut HashMap<PathBuf, IndexCache>,
-    index_bytes: &mut usize,
-    root: &Path,
-    relative: &OsStr,
-    key: Option<&[u8]>,
-) -> Result<bool> {
-    if let Some(key) = key
-        && let Some(state @ IndexCache::Pending) = roots.get_mut(root)
-    {
-        let limit = INDEX_LIMIT.min(TOTAL_INDEX_LIMIT - *index_bytes);
-        if let Some(index) = TrackedPaths::read(root, limit) {
-            let tracked = index.contains(key);
-            *index_bytes += index.bytes_used();
-            *state = IndexCache::Ready(index);
-            return Ok(tracked);
-        }
-        *state = IndexCache::Unavailable;
-    }
-    git_tracked(root, relative)
-}
-
-/// Check ignore status with the owning worktree's reusable stream. A failed
-/// stream is an error and is discarded, so a later query starts a new one.
-fn ignored(
-    ignore: &mut Option<(PathBuf, IgnoreProcess)>,
-    root: &Path,
-    query: Query<'_>,
-) -> io::Result<bool> {
-    if query.self_ignored {
-        return Ok(true);
-    }
-    if !matches!(ignore, Some((owner, _)) if owner == root) {
-        // Stop the previous stream before starting another.
-        *ignore = None;
-        *ignore = Some((root.to_owned(), IgnoreProcess::start(root)?));
-    }
+/// Check ignore status with the worktree's reusable stream. A failed stream is
+/// an error and is discarded, so a later query starts a new one.
+fn ignored(ignore: &mut Option<IgnoreProcess>, root: &Path, relative: &OsStr) -> Result<bool> {
     let answer = ignore
         .as_mut()
-        .and_then(|(_, process)| process.query(query.relative.as_encoded_bytes()));
+        .and_then(|process| process.query(relative.as_encoded_bytes()));
     if answer.is_none() {
         *ignore = None;
     }
-    answer.ok_or_else(|| io::Error::other(format!("git check-ignore failed at {root:?}")))
+    answer.ok_or_else(|| format!("git check-ignore failed at {root:?}").into())
 }
 
 /// Return whether `path` has no protecting VCS ancestor.
@@ -380,25 +350,21 @@ mod tests {
         }
 
         run_git(&root, &["add", "--", ".gitignore"]);
-        let mut discovery = VerifiedWorktrees::default();
+        let discovery = VerifiedWorktrees::default();
         assert_eq!(
             discovery.protection(&root, &root.join("first")).unwrap(),
             None
         );
-        assert!(matches!(
-            discovery.roots.get(&root),
-            Some(IndexCache::Pending)
-        ));
         assert_eq!(
             discovery.protection(&root, &root.join("second")).unwrap(),
             None
         );
         assert!(matches!(
-            discovery.roots.get(&root),
-            Some(IndexCache::Ready(_))
+            lock(&discovery.worktree(&root)).index,
+            IndexCache::Ready(_)
         ));
         // Even the first lookups use the ignore stream.
-        assert!(discovery.ignore.is_some());
+        assert!(lock(&discovery.worktree(&root)).ignore.is_some());
         assert_eq!(
             discovery
                 .protection(&root, &root.join(".gitignore"))
@@ -414,7 +380,7 @@ mod tests {
             Some(Protection::NotIgnored)
         );
         fs::write(root.join(".gitignore"), "*/\n!third/\n").unwrap();
-        let mut fresh = VerifiedWorktrees::default();
+        let fresh = VerifiedWorktrees::default();
         assert_eq!(
             fresh.protection(&root, &root.join("third")).unwrap(),
             Some(Protection::NotIgnored)
@@ -445,24 +411,20 @@ mod tests {
         run_git(&root, &["init"]);
         fs::write(root.join(".gitignore"), "*\n!keep\n").unwrap();
         let index = TrackedPaths::read(&root, INDEX_LIMIT).unwrap();
-        let mut discovery = VerifiedWorktrees::default();
-        discovery
-            .roots
-            .insert(root.clone(), IndexCache::Ready(index));
+        let discovery = VerifiedWorktrees::default();
         // This Git command exits immediately without speaking the ignore protocol.
         let process = IgnoreProcess::spawn(git_command(&root, &["version"])).unwrap();
-        discovery.ignore = Some((root.clone(), process));
+        *lock(&discovery.worktree(&root)) = Worktree {
+            index: IndexCache::Ready(index),
+            ignore: Some(process),
+        };
 
         // A stream failure is an error, which discovery treats as protection.
         assert_eq!(
-            crate::scan::removal::protection_during_scan(
-                &mut discovery,
-                &root,
-                &root.join("ignored")
-            ),
+            crate::scan::removal::protection_during_scan(&discovery, &root, &root.join("ignored")),
             Some(Protection::VersionControlMetadata)
         );
-        assert!(discovery.ignore.is_none());
+        assert!(lock(&discovery.worktree(&root)).ignore.is_none());
         assert_eq!(
             discovery.protection(&root, &root.join("ignored")).unwrap(),
             None

@@ -15,6 +15,7 @@
 //!
 //! These path-based checks require a quiescent tree from validation through deletion.
 
+pub(crate) mod list;
 pub(crate) mod tree;
 
 #[cfg(unix)]
@@ -97,6 +98,7 @@ impl Identity {
 }
 
 /// What an entry is, without following a link.
+#[derive(Debug, PartialEq)]
 pub(crate) enum EntryKind {
     /// A directory entry.
     Directory,
@@ -119,6 +121,7 @@ impl EntryKind {
 }
 
 /// Entry type and platform-specific filesystem identity.
+#[derive(Debug, PartialEq)]
 pub(crate) struct EntryMetadata {
     pub(crate) kind: EntryKind,
     /// Last modification time of the entry itself.
@@ -378,22 +381,27 @@ fn mount_id(info: &libc::statx) -> io::Result<(u32, u32, u64)> {
 /// Returns the modification time, or an unsupported error if absent.
 #[cfg(target_os = "linux")]
 fn modified(info: &libc::statx) -> io::Result<SystemTime> {
-    use std::time::Duration;
-
     let unsupported = |message| io::Error::new(io::ErrorKind::Unsupported, message);
     if info.stx_mask & libc::STATX_MTIME == 0 {
         return Err(unsupported("statx did not report a modification time"));
     }
     let time = info.stx_mtime;
-    let seconds = Duration::from_secs(time.tv_sec.unsigned_abs());
-    let whole = if time.tv_sec >= 0 {
-        SystemTime::UNIX_EPOCH.checked_add(seconds)
-    } else {
-        SystemTime::UNIX_EPOCH.checked_sub(seconds)
-    };
-    whole
-        .and_then(|whole| whole.checked_add(Duration::from_nanos(u64::from(time.tv_nsec))))
+    timestamp(time.tv_sec, time.tv_nsec)
         .ok_or_else(|| unsupported("statx modification time is out of range"))
+}
+
+/// The time `seconds` from the Unix epoch plus `nanos`, if it can be represented.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn timestamp(seconds: i64, nanos: u32) -> Option<SystemTime> {
+    use std::time::Duration;
+
+    let whole = Duration::from_secs(seconds.unsigned_abs());
+    let whole = if seconds >= 0 {
+        SystemTime::UNIX_EPOCH.checked_add(whole)
+    } else {
+        SystemTime::UNIX_EPOCH.checked_sub(whole)
+    };
+    whole?.checked_add(Duration::from_nanos(nanos.into()))
 }
 
 /// Identifies directory reparse points, including junctions and mounted folders.

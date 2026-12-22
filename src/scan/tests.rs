@@ -55,15 +55,13 @@ fn findings(
     let tools = ToolFilter::new(&only);
     let mut found = Vec::new();
     let metadata = EntryMetadata::read(&root).unwrap();
-    walker::discover(&scope, &tools, &metadata, true, None, |finding| {
+    for finding in walker::discover(&scope, &tools, &metadata, true, None).unwrap() {
         match finding {
             Finding::Candidate(item) => found.push((item.path(&root).to_owned(), None)),
-            Finding::Protected { path, reason } => found.push((path.to_owned(), Some(reason))),
+            Finding::Protected { path, reason } => found.push((path, Some(reason))),
             Finding::Compression(_) | Finding::Review { .. } => (),
         }
-        Ok(())
-    })
-    .unwrap();
+    }
     found
 }
 

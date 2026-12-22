@@ -5,7 +5,7 @@ use std::{
     io::Read,
     path::{Path, PathBuf},
     process::{Child, Command, ExitStatus, Output, Stdio},
-    sync::{Mutex, OnceLock, PoisonError},
+    sync::{Mutex, OnceLock},
 };
 
 /// Run Git in `root` with repository hooks and inherited Git overrides disabled.
@@ -26,7 +26,7 @@ pub(crate) fn git(root: &Path, args: &[&str], path: Option<&OsStr>) -> io::Resul
 /// of the other command never sees EOF.
 pub(super) fn spawn(cmd: &mut Command) -> io::Result<Child> {
     static SPAWN: Mutex<()> = Mutex::new(());
-    let _guard = SPAWN.lock().unwrap_or_else(PoisonError::into_inner);
+    let _guard = super::lock(&SPAWN);
     cmd.spawn().map_err(|error| match error.kind() {
         // Buildshed cannot verify Git state without Git; say so instead of a bare ENOENT.
         io::ErrorKind::NotFound => io::Error::new(
@@ -142,15 +142,6 @@ fn resolve_git() -> Option<OsString> {
 const DISABLED_HOOKS_CONFIG: &str = "core.hooksPath=/dev/null";
 #[cfg(windows)]
 const DISABLED_HOOKS_CONFIG: &str = "core.hooksPath=NUL";
-
-/// Join a scoped Git query worker and convert a panic into an I/O error.
-pub(super) fn join_git<T>(
-    worker: std::thread::ScopedJoinHandle<'_, io::Result<T>>,
-) -> io::Result<T> {
-    worker
-        .join()
-        .map_err(|_| io::Error::other("Git query worker panicked"))?
-}
 
 /// Convert bytes to a canonical absolute path, rejecting invalid or missing paths.
 pub(crate) fn canonical_absolute_path(bytes: &[u8]) -> Option<PathBuf> {

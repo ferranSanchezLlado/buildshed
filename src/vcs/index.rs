@@ -7,10 +7,9 @@ use std::{
     path::Path,
 };
 
-/// Memory budget for one worktree's cached index.
-pub(super) const INDEX_LIMIT: usize = 4 * 1024 * 1024;
-/// Memory budget for all cached indexes together.
-pub(super) const TOTAL_INDEX_LIMIT: usize = 16 * 1024 * 1024;
+/// Memory budget for one worktree's cached index: over 500,000 typical paths.
+/// Beyond it every query starts a Git process that reads the whole index.
+pub(super) const INDEX_LIMIT: usize = 64 * 1024 * 1024;
 
 /// Tracked paths, ASCII-lowercased and sorted, packed into one buffer.
 pub(super) struct TrackedPaths {
@@ -21,9 +20,6 @@ pub(super) struct TrackedPaths {
 impl TrackedPaths {
     /// Read and sort the tracked paths if their storage fits within `limit`.
     pub(super) fn read(root: &Path, limit: usize) -> Option<Self> {
-        if limit == 0 {
-            return None;
-        }
         let args = ["ls-files", "--cached", "--deduplicate", "-z"];
         let (status, Some(mut names)) = git_read(root, &args, None, limit).ok()? else {
             return None;
@@ -51,11 +47,6 @@ impl TrackedPaths {
             names: names.into_boxed_slice(),
             paths: paths.into_boxed_slice(),
         })
-    }
-
-    /// Return the memory occupied by the cached path bytes and range table.
-    pub(super) fn bytes_used(&self) -> usize {
-        self.names.len() + size_of_val(self.paths.as_ref())
     }
 
     /// Test whether `key` exactly matches a tracked path or is its directory prefix.
