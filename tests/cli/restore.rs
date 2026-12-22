@@ -54,6 +54,9 @@ fn restore_undoes_several_runs_in_a_moved_tree() {
     run_ok("clean", &old, &[COMPRESS, &["--json"]].concat());
     assert!(!old.join("a.csv").exists() && old.join("keep/c.csv").exists());
     assert!(!old.join("wt/topic").exists());
+    // Written the same way everywhere, to be restored on any system.
+    let recorded = fs::read_to_string(log(&old)).unwrap();
+    assert!(recorded.contains(r#""b/b.csv""#), "{recorded}");
     fs::rename(&old, &root).unwrap();
     cargo_project(&root.join("cli"));
 
@@ -306,7 +309,8 @@ fn the_log_is_invisible_to_git_and_to_later_scans() {
     git(&owner, &["add", "."]);
     git(&owner, &["commit", "-m", "project"]);
     linked(&owner, &checkout, "topic");
-    cargo_project(&checkout);
+    // Only the output: rewriting a tracked file makes it dirty where Git converts line ends.
+    write(&checkout.join("target/.rustc_info.json"), "{}");
 
     // Scanned directly, the checkout holds its own log, yet it still counts as clean.
     for root in [&checkout, &owner] {

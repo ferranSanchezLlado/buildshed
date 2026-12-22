@@ -65,6 +65,28 @@ pub(crate) enum Record<'a> {
     },
 }
 
+#[cfg(windows)]
+impl Record<'_> {
+    /// Separate with `/`, so that the tree can be restored on another system.
+    fn portable(mut self) -> Self {
+        let (path, owner) = match &mut self {
+            Self::Deleted { path, .. } | Self::Compressed { path } | Self::Restored { path } => {
+                (path, None)
+            }
+            Self::Worktree { path, owner, .. } => (path, Some(owner)),
+        };
+        for path in std::iter::once(path).chain(owner) {
+            // A verbatim path, of a worktree outside the root, allows only `\`.
+            if let PathRecord::Text(text) = path
+                && !text.starts_with(r"\\")
+            {
+                *text = text.replace('\\', "/").into();
+            }
+        }
+        self
+    }
+}
+
 /// Durably append `records` to the log of `root`, creating it if needed.
 ///
 /// # Errors
@@ -99,6 +121,8 @@ pub(crate) fn append<'a>(root: &Path, records: impl Iterator<Item = Record<'a>>)
             lines.push(b'\n');
         }
         for record in records {
+            #[cfg(windows)]
+            let record = record.portable();
             serde_json::to_writer(&mut lines, &record)?;
             lines.push(b'\n');
         }

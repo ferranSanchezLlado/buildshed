@@ -93,6 +93,10 @@ impl<'a> From<&'a Path> for PathRecord<'a> {
 impl From<PathRecord<'_>> for PathBuf {
     fn from(record: PathRecord<'_>) -> Self {
         match record {
+            // `/` separates on Windows too: spell it as Windows does.
+            #[cfg(windows)]
+            PathRecord::Text(text) => Path::new(&*text).components().collect(),
+            #[cfg(unix)]
             PathRecord::Text(text) => text.into_owned().into(),
             #[cfg(unix)]
             PathRecord::UnixBytes(bytes) => {
