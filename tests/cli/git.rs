@@ -1,7 +1,7 @@
 //! Git protection: outputs must be ignored and untracked, and repository
 //! metadata is never a candidate.
 
-use crate::common::{buildshed, cargo_project, git, ok, run, run_ok, scan_json, write};
+use crate::common::{buildshed, cargo_project, git, ok, repo, run, run_ok, scan_json, write};
 use std::fs;
 use tempfile::tempdir;
 
@@ -79,4 +79,19 @@ fn colocated_jujutsu_workspace_protects_ignored_outputs_and_metadata() {
     assert!(report.contains("PROTECTED") && report.contains("Nothing to clean."));
     assert!(root.join("target/release/app").exists());
     assert!(root.join(".jj/target/release/app").exists());
+}
+
+#[test]
+fn a_commit_without_an_index_protects_ignored_outputs() {
+    let tmp = tempdir().unwrap();
+    let root = tmp.path();
+    repo(root);
+    cargo_project(root);
+    fs::write(root.join(".gitignore"), "/target/\n").unwrap();
+    assert!(run_ok("scan", root, &[]).contains("1 candidate,"));
+    git(root, &["add", "-f", "target"]);
+    git(root, &["commit", "-m", "target"]);
+    fs::remove_file(root.join(".git/index")).unwrap();
+    assert!(run_ok("clean", root, &[]).contains("Nothing to clean."));
+    assert!(root.join("target/release/app").exists());
 }

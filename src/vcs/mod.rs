@@ -184,7 +184,17 @@ fn verify(root: &Path) -> Result<()> {
         .and_then(git_path)
         .filter(|_| output.status.success())
         .ok_or_else(|| format!("could not verify Git worktree at {root:?}"))?;
-    readable_index(index)
+    readable_index(index)?;
+    // Without an index nothing looks tracked; only a repository that never had
+    // a commit is known to track nothing.
+    if !present(index)?
+        && git(root, &["rev-parse", "--verify", "HEAD"], None)?
+            .status
+            .success()
+    {
+        return Err(format!("the Git index is missing: {index:?}").into());
+    }
+    Ok(())
 }
 
 /// Whether `dir` holds a `.gitignore` whose only rule is `*`, as pytest, mypy
