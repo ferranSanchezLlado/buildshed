@@ -3,7 +3,7 @@
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 use crate::common::git;
 #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
-use crate::common::{buildshed, ok, scan_json};
+use crate::common::{buildshed, jsonl, ok, scan_json};
 use crate::common::{run_ok, scan_accepts};
 use std::{fs, path::Path};
 use tempfile::tempdir;
@@ -114,7 +114,9 @@ fn incompressible_files_and_existing_outputs_are_preserved() {
     incompressible(&noise);
     let original = seeded(&collision);
     fs::write(root.join("collision.zst"), b"pre-existing").unwrap();
-    run_ok("clean", root, COMPRESS);
+    let rows = jsonl(&run_ok("clean", root, &[COMPRESS, &["--json"]].concat()));
+    let kept = serde_json::json!({"v": 1, "type": "not_compressed", "path": {"text": "noise"}});
+    assert!(rows.contains(&kept), "{rows:?}");
     assert!(noise.exists());
     assert_eq!(fs::read(&collision).unwrap(), original);
     assert_eq!(

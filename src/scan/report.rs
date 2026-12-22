@@ -174,8 +174,12 @@ pub(super) enum Event<'a> {
     Compressed {
         #[serde(serialize_with = "path_record")]
         path: &'a Path,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        saved: Option<u64>,
+        saved: u64,
+    },
+    /// The archive was not worthwhile, so the file stays.
+    NotCompressed {
+        #[serde(serialize_with = "path_record")]
+        path: &'a Path,
     },
     CleanSummary {
         deleted: usize,
@@ -267,14 +271,11 @@ impl fmt::Display for Event<'_> {
                     None => Ok(()),
                 }
             }
-            Self::Compressed {
-                path,
-                saved: Some(saved),
-            } => {
+            Self::Compressed { path, saved } => {
                 sized(f, "COMPRESSED", *saved, path)?;
                 write!(f, "  [saved]")
             }
-            Self::Compressed { path, saved: None } => write!(f, "NOT COMPRESSED  {path:?}"),
+            Self::NotCompressed { path } => write!(f, "NOT COMPRESSED  {path:?}"),
             Self::CleanSummary {
                 deleted,
                 bytes,
@@ -542,7 +543,7 @@ mod tests {
         // The widest size and widest label still keep a separating space.
         let widest = Event::Compressed {
             path: Path::new("x"),
-            saved: Some(1023 * (1 << 20) + 900 * 1024),
+            saved: 1023 * (1 << 20) + 900 * 1024,
         };
         assert_eq!(widest.to_string(), r#"COMPRESSED 1023.9 MiB  "x"  [saved]"#);
     }
@@ -582,9 +583,9 @@ mod tests {
             },
             Event::Compressed {
                 path,
-                saved: Some(12 << 20),
+                saved: 12 << 20,
             },
-            Event::Compressed { path, saved: None },
+            Event::NotCompressed { path },
         ]
         .map(|event| event.to_string());
         assert_eq!(

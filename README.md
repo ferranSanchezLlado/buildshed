@@ -177,6 +177,9 @@ a `clean_summary`. After an error, which goes to stderr, there is no summary:
 {"v":1,"type":"clean_summary","deleted":1,"bytes":5000003}
 ```
 
+With `--compress`, a file is reported as `compressed` with the bytes `saved`, or as
+`not_compressed` if it stays: its archive would not be smaller or would lose metadata.
+
 Compression is opt-in and cannot be combined with `--candidate`. Buildshed keeps
 the original unless the archive is smaller and decodes byte-for-byte. `unpack`
 never overwrites an existing file and leaves the `.zst` in place:

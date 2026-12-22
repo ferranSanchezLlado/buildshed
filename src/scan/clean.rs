@@ -175,16 +175,15 @@ impl Plan {
         let mut compressed = 0usize;
         let mut reduced = 0_u128;
         for item in &self.compressions {
-            let saved = self
-                .compress(item)?
-                .map(|archive_bytes| item.stamp.bytes.saturating_sub(archive_bytes));
-            if let Some(saved) = saved {
-                compressed += 1;
-                reduced += u128::from(saved);
-            }
-            report.emit(Event::Compressed {
-                path: item.path.as_path(),
-                saved,
+            let path = item.path.as_path();
+            report.emit(match self.compress(item)? {
+                Some(archive_bytes) => {
+                    let saved = item.stamp.bytes.saturating_sub(archive_bytes);
+                    compressed += 1;
+                    reduced += u128::from(saved);
+                    Event::Compressed { path, saved }
+                }
+                None => Event::NotCompressed { path },
             })?;
         }
         report.emit(Event::CleanSummary {
