@@ -276,7 +276,9 @@ fn worktree_activity_is_revalidated_after_planning() {
         plan.candidates.as_slice(),
         [Candidate::Worktree(_)]
     ));
-    fs::File::open(checkout.join(".git"))
+    fs::File::options()
+        .write(true) // Windows needs write access to change timestamps.
+        .open(checkout.join(".git"))
         .unwrap()
         .set_modified(std::time::SystemTime::now() + std::time::Duration::from_secs(60))
         .unwrap();
