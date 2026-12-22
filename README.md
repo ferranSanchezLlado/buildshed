@@ -189,6 +189,9 @@ $ buildshed unpack projects/logs/server.log.zst
 error: "projects/logs/server.log.zst": output already exists: "projects/logs/server.log"
 ```
 
+A killed run can leave a `.buildshed-compress-*` file behind. Previews list it as
+`REVIEW` whatever its size; delete it once no buildshed is running.
+
 ## Development
 
 | Task | Command |

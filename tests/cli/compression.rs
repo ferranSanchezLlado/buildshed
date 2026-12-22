@@ -291,3 +291,12 @@ fn a_file_whose_archive_cannot_be_named_does_not_stop_the_scan() {
     assert!(report.contains("Compressed 1 file"), "{report}");
     assert!(tmp.path().join(long).exists());
 }
+
+#[test]
+fn a_file_left_by_a_killed_run_is_listed_whatever_its_size() {
+    let tmp = tempdir().unwrap();
+    fs::write(tmp.path().join(".buildshed-compress-abc"), "x").unwrap();
+    let report = run_ok("clean", tmp.path(), &[]);
+    assert!(report.contains("\".buildshed-compress-abc\"  [left by an interrupted run]"));
+    assert!(report.ends_with("Nothing to clean.\n"));
+}

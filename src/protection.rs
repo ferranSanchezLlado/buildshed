@@ -159,6 +159,7 @@ pub(crate) enum Protection {
     // Why a file is only listed for review.
     LargeFile,
     LooksGenerated,
+    InterruptedRun,
     ExcludedFromCleanup,
     AlreadyArchived,
     ArchiveNameUnavailable,
@@ -189,6 +190,7 @@ impl fmt::Display for Protection {
             Self::SeparateCheckout => "separate Git checkout; scan it directly",
             Self::LargeFile => "large file",
             Self::LooksGenerated => "looks generated",
+            Self::InterruptedRun => "left by an interrupted run",
             Self::ExcludedFromCleanup => "excluded from cleanup",
             Self::AlreadyArchived => "already an archive",
             Self::ArchiveNameUnavailable => "its .zst name is taken or invalid",

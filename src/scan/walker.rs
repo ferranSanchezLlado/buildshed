@@ -334,10 +334,12 @@ impl Walker<'_> {
             return Ok(None);
         };
         let large = bytes >= options.threshold;
-        if !large && !review.matches(dir, name) {
+        let temporary = compression::temporary(path);
+        if !large && !temporary && !review.matches(dir, name) {
             return Ok(None);
         }
         let reason = match options.compress_level {
+            _ if temporary => Protection::InterruptedRun,
             _ if !large => Protection::LooksGenerated,
             Some(_) if !compressible => Protection::ExcludedFromCleanup,
             Some(level) if bytes != 0 => match self.compression_stamp(dir, path) {

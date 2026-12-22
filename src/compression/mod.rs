@@ -47,10 +47,16 @@ const TEMP_PREFIX: &str = ".buildshed-compress-";
 pub(crate) fn reserved(path: &Path) -> bool {
     path.extension()
         .is_some_and(|ext| ext.eq_ignore_ascii_case("zst"))
-        || path.file_name().is_some_and(|name| {
-            name == crate::protection::KEEP_MARKER
-                || name.as_encoded_bytes().starts_with(TEMP_PREFIX.as_bytes())
-        })
+        || path
+            .file_name()
+            .is_some_and(|name| name == crate::protection::KEEP_MARKER)
+        || temporary(path)
+}
+
+/// Whether `path` is named like a file that an interrupted run left behind.
+pub(crate) fn temporary(path: &Path) -> bool {
+    path.file_name()
+        .is_some_and(|name| name.as_encoded_bytes().starts_with(TEMP_PREFIX.as_bytes()))
 }
 
 /// The archive path for `path`: its full name plus `.zst`.
