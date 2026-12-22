@@ -1,5 +1,5 @@
-//! Composer dependency installs and PHPUnit result caches.
-use super::{Context, Match, any, file, owner, read_json};
+//! Composer dependency installs, PHPUnit result caches and Symfony's cache.
+use super::{Context, Match, all, any, file, holds, owner, read_json};
 use crate::protection::Protection;
 use std::{
     collections::HashSet,
@@ -84,6 +84,25 @@ pub(super) fn phpunit(ctx: &Context<'_>) -> Option<Match> {
         && any(ctx.parent, &["phpunit.xml", "phpunit.xml.dist"])
         && file(ctx.output, "test-results"))
     .then(|| Match::build("rerun the PHPUnit test suite"))
+}
+
+const SYMFONY_CACHE: &[&str] = &[
+    "CACHEDIR.TAG=Signature: 8a477f597d28d172789f06886806bc55\n\
+     # This file is a cache directory tag created by Symfony",
+    "*Container.php",
+];
+
+/// Matches the cache of one Symfony environment, `var/cache/<env>`. Only Symfony
+/// 8.2 and later tag it. Sessions and application pools in it are the user's.
+pub(super) fn symfony(ctx: &Context<'_>) -> Option<Match> {
+    let project = ctx.project(&["var", "cache"])?;
+    let stored = |dir: &&str| holds(&ctx.output.join(dir), |_| true, u8::MAX);
+    (file(project, "composer.json") && all(ctx.output, SYMFONY_CACHE)).then(|| {
+        Match::cache("php bin/console cache:warmup --env=<env>").protected_if(
+            ["sessions", "pools/app"].iter().any(stored),
+            Protection::UnexpectedEntry,
+        )
+    })
 }
 
 /// Detects Composer's install record, which claims the candidate for [`vendor`].
@@ -201,6 +220,28 @@ mod tests {
         fs::remove_file(output.join("test-results")).unwrap();
         fs::create_dir(output.join("test-results")).unwrap();
         assert_eq!(phpunit(&ctx), None);
+    }
+
+    #[test]
+    fn symfony_cache_needs_its_tag_and_no_application_data() {
+        let project = tempfile::tempdir().unwrap();
+        let parent = project.path();
+        let output = parent.join("var/cache/dev");
+        fs::create_dir_all(output.join("pools/app/x")).unwrap();
+        fs::write(parent.join("composer.json"), "{}").unwrap();
+        fs::write(output.join("App_KernelDevDebugContainer.php"), "").unwrap();
+        let found = || recognize(&output, parent).unwrap().map(|found| found.rule);
+        let tag = |by: &str| {
+            let text = SYMFONY_CACHE[0].split_once('=').unwrap().1;
+            fs::write(output.join("CACHEDIR.TAG"), text.replace("Symfony", by)).unwrap();
+        };
+        tag("hand");
+        assert_eq!(found(), None);
+        tag("Symfony");
+        assert_eq!(found().unwrap().protection, None);
+        fs::write(output.join("pools/app/x/data"), "").unwrap();
+        let kept = found().unwrap().protection;
+        assert_eq!(kept, Some(Protection::UnexpectedEntry));
     }
 
     #[test]

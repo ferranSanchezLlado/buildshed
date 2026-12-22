@@ -296,6 +296,7 @@ const RULES: &[(&str, Rule)] = &[
         ),
     ),
     ("php", Rule::Check(composer::phpunit)),
+    ("php", Rule::Holding(&["CACHEDIR.TAG"], composer::symfony)),
     ("node", Rule::Check(javascript::node::tool_cache)),
     ("node", Rule::Check(javascript::npm_cache::recognize)),
     (

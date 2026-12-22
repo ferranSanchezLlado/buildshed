@@ -15,6 +15,7 @@
 | Zig | `zig` | `.zig-cache/`, `zig-cache/` | `build.zig`, hash manifests and a cached build runner of the same release line: `h/<hash>.txt` with `o/<hash>/build` (Zig 0.16 and earlier), or bare `h/<hash>` with `o/<hash>/configurer` (Zig 0.17). Mixed global caches and installed `zig-out/` binaries stay |
 | Mix / rebar3 | `mix`, `rebar3` | One compiled app (Mix) or one `ebin/` (rebar3) under `_build/` | Generated `.app` and BEAM files plus a Mix compiler manifest or corresponding local Erlang sources; the shared `_build/` stays, and so does a Mix app whose `priv` is a real directory instead of a link, because the application may have stored files there |
 | Hex | `mix` | One `deps/<package>/` | `mix.exs`, and a `.hex` record in the package with the checksum that `mix.lock` has for it. A file changed or built there since Mix fetched it keeps the package. Git and path dependencies stay |
+| Symfony | `php` | One `var/cache/<env>/` | `composer.json`, the compiled `*Container.php`, and the `CACHEDIR.TAG` that Symfony 8.2 and later write; older ones stay. Files in its `sessions/` or `pools/app/` keep it. The rest of `var/` stays |
 | tox | `python` | One `.tox/<env>/` | `tox.ini`, `tox.toml` or `[tool.tox]` in `pyproject.toml`; virtualenv metadata and a matching tox runner identity (virtualenv or tox-uv); sibling environments stay |
 | nox | `python` | One `.nox/<session>/` | `noxfile.py` and `pyvenv.cfg`. An entry that no installer creates keeps it, and so does a `tmp/` in which the session left something |
 | Snakemake | `snakemake` | One Conda environment, `.snakemake/conda/<hash>_/` | `Snakefile` or `workflow/Snakefile`, and a hash that is the MD5 of where the environment is and of the `<hash>_.yaml` beside it. It differs, and the environment stays, once the tree has moved, or if a container, pinned versions or a post-deploy script had a part in it. Versions that the workflow leaves open may come back newer. Results, metadata and logs stay |
@@ -76,7 +77,7 @@
 | `rustup`, `vscode` | Rust toolchains and VS Code downloads inside a project |
 | `mix`, `rebar3` | Elixir and Erlang compiled apps, and Hex packages in `deps/` |
 | `node` | `node_modules/` (npm, pnpm, Bun, Deno, and Yarn including `nodeLinker: pnpm` since 4.17), project npm caches, Turborepo, Angular, Parcel, Next.js, Vite and bundler caches |
-| `php` | Composer `vendor/` and the PHPUnit cache |
+| `php` | Composer `vendor/`, the PHPUnit cache and Symfony's |
 | `python` | Virtualenvs, `__pycache__/`, pytest, mypy and Ruff caches, pip wheel caches, tox and nox environments |
 | `r` | `*.Rcheck/` |
 | `ruby` | Installed bundles, Jekyll and Bootsnap caches |
