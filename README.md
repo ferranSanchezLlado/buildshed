@@ -92,7 +92,8 @@ flowchart TD
   Configured output paths say where to look, not what to delete. Buildshed never
   runs build scripts.
 - **Git decides ownership.** Inside a repository, an output must be ignored
-  and untracked. Paths in non-Git repositories stay.
+  and untracked: the directory itself, or every entry in it, as with `*.pyc`.
+  Paths in non-Git repositories stay.
 - **`.buildshedkeep` wins.** An empty `.buildshedkeep` protects its directory and
   everything below. A marker inside a candidate protects the whole candidate.
 - **Age gate.** Anything modified within `--older-than` (default `7d`) stays.

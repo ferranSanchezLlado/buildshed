@@ -11,8 +11,9 @@
 //!           │            up ASCII paths in memory; anything else is a live
 //!           │            `git ls-files` query
 //!           │
-//!           └─ ignored?  owning worktree only, via one long-lived
-//!                        `git check-ignore --stdin` stream, restarted on failure
+//!           └─ ignored?  owning worktree only: the path or all its direct entries,
+//!                        via one long-lived `git check-ignore --stdin` stream,
+//!                        restarted on failure
 //! ```
 //!
 //! Each worktree has its own lock, so threads scanning different repositories
@@ -96,7 +97,7 @@ impl VerifiedWorktrees {
 
     /// Find why `path` is protected, considering repositories at and above `parent`.
     pub(crate) fn protection(&self, parent: &Path, path: &Path) -> Result<Option<Protection>> {
-        self.ancestor_protection(parent, path, !self_ignoring(path))
+        self.ancestor_protection(parent, path, true)
     }
 
     /// Check enclosing VCS markers and Git repositories for protection.
@@ -208,22 +209,6 @@ fn verify(root: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Whether `dir` holds a `.gitignore` whose only rule is `*`, as pytest, mypy
-/// and Ruff write into their caches. Git gives a nested `.gitignore`
-/// precedence over its parents, so every untracked entry inside is ignored
-/// whatever the parents say. `git check-ignore` does not report the directory
-/// itself as ignored, and asking for `dir/` instead mishandles negations.
-fn self_ignoring(dir: &Path) -> bool {
-    let Some(bytes) = crate::fs::read_regular(&dir.join(".gitignore"), 4096) else {
-        return false;
-    };
-    let mut rules = bytes
-        .split(|&byte| byte == b'\n')
-        .map(|line| line.trim_ascii_end())
-        .filter(|line| !line.is_empty() && !line.starts_with(b"#"));
-    rules.next() == Some(b"*") && rules.next().is_none()
-}
-
 /// Git reports nothing tracked when it cannot read the index, which would make
 /// tracked files look deletable. A missing index is a repository with nothing
 /// staged; an index that exists but cannot be opened is an error.
@@ -235,9 +220,32 @@ fn readable_index(index: &Path) -> Result<()> {
     }
 }
 
-/// Check ignore status with the worktree's reusable stream. A failed stream is
-/// an error and is discarded, so a later query starts a new one.
+/// Whether Git ignores `relative`, or else every entry directly inside it.
+///
+/// The second case covers `*.pyc`, `build/*` and the `.gitignore` holding `*`
+/// that pytest, mypy and Ruff write into their caches. An ignored directory
+/// cannot hold an entry that is not, so one level is enough.
 fn ignored(ignore: &mut Option<IgnoreProcess>, root: &Path, relative: &OsStr) -> Result<bool> {
+    if query(ignore, root, relative)? {
+        return Ok(true);
+    }
+    let Ok(entries) = std::fs::read_dir(root.join(relative)) else {
+        return Ok(false);
+    };
+    for entry in entries {
+        let mut path = relative.to_owned();
+        path.push("/");
+        path.push(entry?.file_name());
+        if !query(ignore, root, &path)? {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+/// Ask the worktree's reusable ignore stream. A failed stream is an error and
+/// is discarded, so a later query starts a new one.
+fn query(ignore: &mut Option<IgnoreProcess>, root: &Path, relative: &OsStr) -> Result<bool> {
     let answer = ignore
         .as_mut()
         .and_then(|process| process.query(relative.as_encoded_bytes()));
@@ -299,6 +307,35 @@ mod tests {
 
         fs::write(cache.join(".gitignore"), "*\n").unwrap();
         run_git(&root, &["add", "--force", "--", ".pytest_cache/README.md"]);
+        assert_eq!(check(), Some(Protection::TrackedFiles));
+    }
+
+    #[test]
+    fn a_directory_is_ignored_when_all_its_entries_are() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        run_git(&root, &["init"]);
+        fs::write(root.join(".gitignore"), "*.pyc\ncache/\n!keep.pyc\n").unwrap();
+        let output = root.join("__pycache__");
+        fs::create_dir_all(output.join("cache")).unwrap();
+        fs::write(output.join("cache/any"), "").unwrap();
+        fs::write(output.join("a.pyc"), "").unwrap();
+        let check = || {
+            VerifiedWorktrees::default()
+                .protection(&root, &output)
+                .unwrap()
+        };
+        assert_eq!(check(), None);
+        for near_miss in ["notes.txt", "keep.pyc", "sub/a.pyc"] {
+            let path = output.join(near_miss);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(&path, "").unwrap();
+            assert_eq!(check(), Some(Protection::NotIgnored), "{near_miss}");
+            fs::remove_file(&path).unwrap();
+        }
+        fs::remove_dir(output.join("sub")).unwrap();
+        assert_eq!(check(), None);
+        run_git(&root, &["add", "--force", "--", "__pycache__/a.pyc"]);
         assert_eq!(check(), Some(Protection::TrackedFiles));
     }
 
