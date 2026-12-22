@@ -22,6 +22,7 @@ use crate::{
         list::{Entry, list},
         present, unreadable,
     },
+    log,
     protection::{self, KEEP_MARKER, Protection},
     rules::file as file_rules,
     rules::review::{self, ReviewFiles},
@@ -217,7 +218,9 @@ impl Walker<'_> {
             || {
                 entries
                     .into_par_iter()
-                    .filter(|entry| !protection::metadata_name(&entry.name))
+                    .filter(|entry| {
+                        !protection::metadata_name(&entry.name) && entry.name != log::DIR
+                    })
                     .map(|entry| self.visit(dir, entry, metadata, allow_cleanup, review.as_ref()))
                     .collect::<Vec<Findings>>()
             },

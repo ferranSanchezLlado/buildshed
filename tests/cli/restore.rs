@@ -1,0 +1,215 @@
+//! `restore`: unpacking what `clean` recorded, from a log that may lie.
+
+use crate::common::{
+    bin, cargo_project, clean, git, linked, node_output, ok, repo, run, run_ok, scan_json, write,
+};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    process::Output,
+};
+use tempfile::tempdir;
+
+const COMPRESS: &[&str] = &["--large=100KiB", "--compress"];
+
+fn data() -> Vec<u8> {
+    b"1,2,3\n".repeat(50_000)
+}
+
+fn log(root: &Path) -> PathBuf {
+    root.join(".buildshed/log.jsonl")
+}
+
+fn restore(root: &Path) -> Output {
+    bin().args(["restore", "--yes"]).arg(root).output().unwrap()
+}
+
+fn text(bytes: &[u8]) -> &str {
+    std::str::from_utf8(bytes).unwrap()
+}
+
+#[test]
+fn restore_undoes_several_runs_in_a_moved_tree() {
+    let tmp = tempdir().unwrap();
+    let (old, root) = (tmp.path().join("old"), tmp.path().join("it's new"));
+    for name in ["a.csv", "b/b.csv", "keep/c.csv"] {
+        write(&old.join(name), data());
+    }
+    fs::write(old.join("keep/.buildshedkeep"), "").unwrap();
+    cargo_project(&old.join("api"));
+    cargo_project(&old.join("cli"));
+    node_output(&old.join("web"), 100);
+    let lib = old.join("lib");
+    repo(&lib);
+    write(&lib.join(".gitignore"), "target\n");
+    write(&lib.join("Cargo.toml"), "");
+    git(&lib, &["add", "."]);
+    git(&lib, &["commit", "-m", "project"]);
+    linked(&lib, &old.join("wt/topic"), "topic");
+    cargo_project(&old.join("wt/topic"));
+    git(&old.join("wt/topic"), &["checkout", "Cargo.toml"]);
+    // The first run takes the output of the worktree, the second the worktree.
+    clean(&old);
+    assert!(old.join("wt/topic/tracked").exists() && !old.join("wt/topic/target").exists());
+    run_ok("clean", &old, &[COMPRESS, &["--json"]].concat());
+    assert!(!old.join("a.csv").exists() && old.join("keep/c.csv").exists());
+    assert!(!old.join("wt/topic").exists());
+    fs::rename(&old, &root).unwrap();
+    cargo_project(&root.join("cli"));
+
+    // Like `clean`, it previews and then needs an answer.
+    let refused = bin().arg("restore").arg(&root).output().unwrap();
+    assert!(!refused.status.success() && !root.join("a.csv").exists());
+    assert!(text(&refused.stdout).starts_with("UNPACK    \"a.csv\"\n"));
+    assert!(text(&refused.stderr).contains("rerun with --yes"));
+
+    let report = ok(bin().args(["restore", "--yes"]).arg(&root));
+    for name in ["a.csv", "b/b.csv"] {
+        assert_eq!(fs::read(root.join(name)).unwrap(), data());
+        assert!(!root.join(format!("{name}.zst")).exists());
+    }
+    let left = &report[report.find("WORKTREE").unwrap()..];
+    let (command, rebuild) = left.split_once('\n').unwrap();
+    let line = |parts: [&str; 2]| format!("          {:?}\n", parts.iter().collect::<PathBuf>());
+    let expected = [
+        "REBUILD   \"cargo build [--release]\"\n",
+        &line(["api", "target"]),
+        "REBUILD   \"npm ci\"\n",
+        &line(["web", "node_modules"]),
+    ];
+    assert_eq!(rebuild, expected.concat());
+    // A second run finds nothing to unpack, so it needs no answer.
+    assert_eq!(ok(bin().arg("restore").arg(&root)), left);
+
+    #[cfg(unix)]
+    {
+        // Once the worktree is back, so is the output to rebuild inside it.
+        let command = command.strip_prefix("WORKTREE  ").unwrap();
+        ok(std::process::Command::new("sh").arg("-c").arg(command));
+        assert!(root.join("wt/topic/tracked").exists());
+        let report = ok(bin().arg("restore").arg(&root));
+        assert!(!report.contains("WORKTREE"), "{report}");
+        assert!(report.contains("\"wt/topic/target\""), "{report}");
+    }
+    #[cfg(not(unix))]
+    assert!(command.starts_with("WORKTREE  git -C "));
+}
+
+#[test]
+fn a_hostile_or_damaged_log_cannot_reach_outside_or_stop_the_rest() {
+    let tmp = tempdir().unwrap();
+    let root = tmp.path().join("root");
+    let packed = zstd::encode_all(&b"data"[..], 1).unwrap();
+    for name in ["outside.zst", "real/linked.zst", "root/good.zst"] {
+        write(&tmp.path().join(name), &packed);
+    }
+    write(&root.join("bad.zst"), "not zstd");
+    write(&root.join("empty.zst"), "");
+    write(&root.join("cut.zst"), &packed[..packed.len() - 1]);
+    write(&root.join("both.zst"), &packed);
+    write(&root.join("both"), "newer");
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(tmp.path().join("real"), root.join("link")).unwrap();
+    let absolute = serde_json::to_string(&tmp.path().join("outside")).unwrap();
+    let mut lines = vec![
+        r#"{"type":"compressed","path":{"text":"../outside"}}"#.to_owned(),
+        format!(r#"{{"type":"compressed","path":{{"text":{absolute}}}}}"#),
+        r#"{"type":"deleted","path":{"text":"a/../../x"},"hint":"x"}"#.to_owned(),
+        r#"{"type":"worktree","path":{"text":"w"},"owner":{"text":".."},"branch":"b","head":""}"#
+            .to_owned(),
+        r#"{"type":"future","path":{"text":"good"}}"#.to_owned(),
+        r#"{"type":"compr"#.to_owned(),
+        "\u{0}\u{1b}[2J".to_owned(),
+    ];
+    for name in ["bad", "both", "cut", "empty", "gone", "good", "link/linked"] {
+        lines.push(format!(
+            r#"{{"type":"compressed","path":{{"text":"{name}"}}}}"#
+        ));
+    }
+    lines.push(r#"{"type":"deleted","path":{"text":"t"},"hint":"\u001b[2J\nmake"}"#.to_owned());
+    write(&log(&root), lines.join("\n"));
+
+    let output = restore(&root);
+    let (stdout, stderr) = (text(&output.stdout), text(&output.stderr));
+    assert!(!output.status.success());
+    assert!(stderr.contains("ignored 7 invalid lines"), "{stderr}");
+    assert!(stdout.contains("UNPACKED  \"good\"\n"), "{stdout}");
+    assert!(stdout.ends_with("REBUILD   \"\\u{1b}[2J\\nmake\"\n          \"t\"\n"));
+    assert_eq!(fs::read(root.join("good")).unwrap(), b"data");
+    assert_eq!(fs::read(root.join("both")).unwrap(), b"newer");
+    for kept in ["bad.zst", "cut.zst", "empty.zst", "both.zst"] {
+        assert!(root.join(kept).exists(), "{kept}");
+    }
+    for absent in [
+        "outside",
+        "real/linked",
+        "root/bad",
+        "root/cut",
+        "root/empty",
+    ] {
+        assert!(!tmp.path().join(absent).exists(), "{absent}");
+    }
+}
+
+#[test]
+fn an_unusable_log_stops_clean_before_any_change() {
+    let tmp = tempdir().unwrap();
+    let outside = tmp.path().join("outside");
+    fs::create_dir(&outside).unwrap();
+    let blocks: &[fn(&Path, &Path)] = &[
+        |root, _| fs::write(root.join(".buildshed"), "").unwrap(),
+        |root, _| fs::create_dir_all(log(root)).unwrap(),
+        #[cfg(unix)]
+        |root, outside| std::os::unix::fs::symlink(outside, root.join(".buildshed")).unwrap(),
+        #[cfg(unix)]
+        |root, outside| {
+            fs::create_dir(root.join(".buildshed")).unwrap();
+            std::os::unix::fs::symlink(outside.join("log"), log(root)).unwrap();
+        },
+    ];
+    for (i, block) in blocks.iter().enumerate() {
+        let root = tmp.path().join(i.to_string());
+        cargo_project(&root);
+        block(&root, &outside);
+        let output = run("clean", &root, &[]);
+        assert!(!output.status.success(), "{i}");
+        assert!(text(&output.stderr).contains("nothing changed: cannot record"));
+        assert!(root.join("target/release/app").exists(), "{i}");
+        assert!(!restore(&root).status.success(), "{i}");
+    }
+    assert_eq!(fs::read_dir(&outside).unwrap().count(), 0);
+    // Without a change there is nothing to record.
+    run_ok("clean", &outside, &["--json"]);
+    assert_eq!(fs::read_dir(&outside).unwrap().count(), 0);
+}
+
+#[test]
+fn the_log_is_invisible_to_git_and_to_later_scans() {
+    let tmp = tempdir().unwrap();
+    let owner = tmp.path().join("owner");
+    let checkout = tmp.path().join("checkout");
+    repo(&owner);
+    fs::write(owner.join(".gitignore"), "target\n").unwrap();
+    cargo_project(&owner);
+    git(&owner, &["add", "."]);
+    git(&owner, &["commit", "-m", "project"]);
+    linked(&owner, &checkout, "topic");
+    cargo_project(&checkout);
+
+    // Scanned directly, the checkout holds its own log, yet it still counts as clean.
+    for root in [&checkout, &owner] {
+        clean(root);
+        assert!(log(root).exists());
+        assert!(!root.join("target").exists());
+        assert_eq!(git(&owner, &["status", "--porcelain"]), "");
+    }
+    assert!(!checkout.exists());
+    let report = ok(bin().arg("restore").arg(&owner));
+    assert!(report.contains(" 'topic'\n"), "{report}");
+    let rows = scan_json(&owner, &["--large=0", "--compress"]);
+    assert!(!format!("{rows:?}").contains(".buildshed"), "{rows:?}");
+    // Nor does the log of the owner keep its worktrees.
+    linked(&owner, &checkout, "later");
+    clean(&owner);
+    assert!(!checkout.exists());
+}

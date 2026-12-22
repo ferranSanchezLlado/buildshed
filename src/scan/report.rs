@@ -2,8 +2,9 @@
 
 use super::{Plan, plan::Candidate};
 use crate::{Result, protection::Protection};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::{
+    borrow::Cow,
     cmp::Reverse,
     collections::BTreeMap,
     fmt,
@@ -55,17 +56,17 @@ impl fmt::Display for Size {
     }
 }
 
-pub(super) fn plural(count: usize, singular: &str, plural: &str) -> String {
+pub(crate) fn plural(count: usize, singular: &str, plural: &str) -> String {
     format!("{count} {}", if count == 1 { singular } else { plural })
 }
 
 /// Preserve native path units when a path cannot be represented as Unicode.
-#[derive(Serialize)]
+#[derive(Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-enum PathRecord<'a> {
-    Text(&'a str),
+pub(crate) enum PathRecord<'a> {
+    Text(Cow<'a, str>),
     #[cfg(unix)]
-    UnixBytes(&'a [u8]),
+    UnixBytes(Cow<'a, [u8]>),
     #[cfg(windows)]
     WindowsWide(Vec<u16>),
 }
@@ -74,17 +75,35 @@ impl<'a> From<&'a Path> for PathRecord<'a> {
     /// Borrow Unicode text or Unix bytes; preserve unpaired Windows surrogates as code units.
     fn from(path: &'a Path) -> Self {
         if let Some(text) = path.to_str() {
-            return Self::Text(text);
+            return Self::Text(text.into());
         }
         #[cfg(unix)]
         {
             use std::os::unix::ffi::OsStrExt;
-            Self::UnixBytes(path.as_os_str().as_bytes())
+            Self::UnixBytes(path.as_os_str().as_bytes().into())
         }
         #[cfg(windows)]
         {
             use std::os::windows::ffi::OsStrExt;
             Self::WindowsWide(path.as_os_str().encode_wide().collect())
+        }
+    }
+}
+
+impl From<PathRecord<'_>> for PathBuf {
+    fn from(record: PathRecord<'_>) -> Self {
+        match record {
+            PathRecord::Text(text) => text.into_owned().into(),
+            #[cfg(unix)]
+            PathRecord::UnixBytes(bytes) => {
+                use std::os::unix::ffi::OsStringExt;
+                std::ffi::OsString::from_vec(bytes.into_owned()).into()
+            }
+            #[cfg(windows)]
+            PathRecord::WindowsWide(units) => {
+                use std::os::windows::ffi::OsStringExt;
+                std::ffi::OsString::from_wide(&units).into()
+            }
         }
     }
 }

@@ -12,6 +12,7 @@ mod json;
 mod output_dirs;
 mod preview;
 mod protection;
+mod restore;
 mod robustness;
 mod selection;
 mod staleness;

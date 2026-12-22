@@ -1,11 +1,11 @@
 //! Command-line arguments and dispatch. A bare `buildshed` previews; `clean`
 //! previews, confirms, then applies.
 
-use crate::{Result, compression::unpack, scan};
+use crate::{Result, compression::unpack, log, scan};
 use clap::{Args, CommandFactory, Parser, Subcommand};
 use std::{
     io::{IsTerminal, Write},
-    path::PathBuf,
+    path::{Path, PathBuf},
     time::Duration,
 };
 
@@ -23,6 +23,7 @@ pub(crate) fn run() -> Result<()> {
             writeln!(std::io::stdout(), "UNPACKED  {restored:?}")?;
             Ok(())
         }
+        Action::Restore { root, yes } => restore(&root, yes),
         Action::Completions { shell } => {
             let mut command = Cli::command();
             let name = command.get_name().to_owned();
@@ -32,6 +33,34 @@ pub(crate) fn run() -> Result<()> {
             Ok(())
         }
     }
+}
+
+/// Preview, confirm, then unpack what `clean` compressed beneath `root`.
+fn restore(root: &Path, yes: bool) -> Result<()> {
+    let restore = log::Restore::read(root)?;
+    let mut stdout = std::io::stdout();
+    for path in &restore.archived {
+        writeln!(stdout, "UNPACK    {path:?}")?;
+    }
+    let files = scan::plural(restore.archived.len(), "file", "files");
+    let question = format!("Unpack {files} and remove the archives?");
+    if !restore.archived.is_empty() && !agreed(yes, &question)? {
+        return Ok(());
+    }
+    restore
+        .apply(stdout)
+        .map_err(|error| error.to_string().into())
+}
+
+/// Ask `question` on the terminal unless `yes` already answers it.
+fn agreed(yes: bool, question: &str) -> Result<bool> {
+    let stdin = std::io::stdin();
+    let is_terminal = stdin.is_terminal();
+    let agreed = yes || scan::confirm(question, stdin.lock(), std::io::stderr(), is_terminal)?;
+    if !agreed {
+        writeln!(std::io::stdout(), "Nothing changed.")?;
+    }
+    Ok(agreed)
 }
 
 #[derive(Parser)]
@@ -58,6 +87,14 @@ enum Action {
     Clean(Clean),
     /// Restore a `.zst` archive beside itself; never replaces an existing file.
     Unpack { file: PathBuf },
+    /// Unpack what `clean` compressed in DIR, then list what is left to rebuild.
+    Restore {
+        #[arg(default_value = ".", value_name = "DIR")]
+        root: PathBuf,
+        /// Skip the confirmation prompt.
+        #[arg(short, long)]
+        yes: bool,
+    },
     /// Print a shell completion script.
     Completions { shell: clap_complete::Shell },
 }
@@ -91,13 +128,8 @@ impl Clean {
             writeln!(std::io::stdout(), "Nothing to clean.")?;
             return Ok(());
         }
-        if !self.yes {
-            let stdin = std::io::stdin();
-            let is_terminal = stdin.is_terminal();
-            if !plan.confirm(stdin.lock(), std::io::stderr().lock(), is_terminal)? {
-                writeln!(std::io::stdout(), "Nothing changed.")?;
-                return Ok(());
-            }
+        if !agreed(self.yes, &plan.question())? {
+            return Ok(());
         }
         // Unlike a preview's, this error must not pass for a reader that closed
         // the pipe: outputs may be left.

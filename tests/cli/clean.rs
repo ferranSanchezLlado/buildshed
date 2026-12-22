@@ -23,7 +23,7 @@ fn clean_without_yes_refuses_piped_confirmation() {
     assert!(!out.status.success());
     assert!(
         String::from_utf8_lossy(&out.stderr)
-            .contains("refusing to delete without confirmation; rerun with --yes"),
+            .contains("refusing to change files without confirmation; rerun with --yes"),
         "{}",
         String::from_utf8_lossy(&out.stderr)
     );
@@ -84,7 +84,7 @@ fn bare_invocation_previews_and_clean_previews_confirms_then_deletes() {
         assert!(!refused.status.success());
         assert!(
             String::from_utf8_lossy(&refused.stderr)
-                .contains("refusing to delete without confirmation; rerun with --yes")
+                .contains("refusing to change files without confirmation; rerun with --yes")
         );
         assert_eq!(String::from_utf8(refused.stdout).unwrap(), bare);
         assert!(target.is_dir());

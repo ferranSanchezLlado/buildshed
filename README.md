@@ -2,7 +2,8 @@
 
 **Keep the source. Lose the build.** Buildshed prepares source trees for archival.
 It deletes rebuildable build outputs and stale Git worktrees, and can compress
-large files with zstd. It runs on Linux, macOS and Windows.
+large files with zstd. `restore` unpacks them again and says what to rebuild. It
+runs on Linux, macOS and Windows.
 
 ## Quick start
 
@@ -143,7 +144,8 @@ During `clean`, `DELETED` and `COMPRESSED` lines report each change.
 | Stream JSON Lines for scripts | `buildshed ~/projects --json`, `buildshed clean ~/projects --yes --json` |
 | Review files of 1 GiB or more | `buildshed ~/projects --large 1GiB` |
 | Compress large files with zstd (level 1–10, default 3) | `buildshed clean ~/projects --compress=7` |
-| Restore an archive beside itself | `buildshed unpack logs/server.log.zst` |
+| Unpack what `clean` compressed and list what to rebuild | `buildshed restore ~/projects` |
+| Unpack one archive beside itself | `buildshed unpack logs/server.log.zst` |
 | Print a shell completion script (bash, zsh, fish, …) | `buildshed completions zsh` |
 
 `--reclaim SIZE` works for both preview and `clean`. It takes the largest
@@ -191,6 +193,34 @@ error: "projects/logs/server.log.zst": output already exists: "projects/logs/ser
 
 A killed run can leave a `.buildshed-compress-*` file behind. Previews list it as
 `REVIEW` whatever its size; delete it once no buildshed is running.
+
+## Restoring
+
+`clean DIR` first records what it is about to change in `DIR/.buildshed/log.jsonl`,
+which Git ignores, and changes nothing if it cannot. `restore DIR` reads that log,
+also after the tree has moved:
+
+```console
+$ buildshed restore projects
+UNPACK    "logs/server.log"
+Unpack 1 file and remove the archives? [y/N] y
+UNPACKED  "logs/server.log"
+WORKTREE  git -C '/home/me/projects/lib' worktree add -- '/home/me/projects/wt/topic' 'topic'
+REBUILD   "cargo build [--release]"
+          "api/target"
+REBUILD   "npm ci"
+          "web/node_modules"
+```
+
+- An archive is removed once its file is unpacked and on disk. A file that exists is
+  never replaced, and a damaged archive stays, with an error, while the rest go on.
+- `restore` prints commands and never runs them. They come from the log, so read
+  them first if the tree came from someone else.
+- Outputs of a removed worktree are listed once it exists again, so run `restore`
+  again after adding it.
+- The log belongs to the directory you clean: run `clean` on the directory you
+  will archive, and restore that same directory.
+- `.buildshedkeep` stops `clean`, not `restore`.
 
 ## Development
 

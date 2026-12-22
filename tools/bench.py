@@ -247,6 +247,8 @@ def snapshot(root):
         directory = pending.pop()
         with os.scandir(root / directory) as children:
             for entry in children:
+                if entry.name == ".buildshed":
+                    continue  # The log of a clean, absent from older versions.
                 relative = directory / entry.name
                 mode = entry.stat(follow_symlinks=False).st_mode
                 content = None

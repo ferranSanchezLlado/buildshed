@@ -20,7 +20,7 @@
 //! The first failure stops cleanup; earlier changes stand.
 
 use super::{
-    Plan,
+    Plan, display_path,
     plan::{Candidate, CompressionCandidate, DirectoryCandidate, FileCandidate},
     removal,
     report::{Event, Reporter, Size, plural},
@@ -29,6 +29,7 @@ use super::{
 use crate::{
     Result, compression,
     fs::Identity,
+    log::{self, Record},
     protection::{self, Protection},
     rules,
     vcs::{self, VerifiedWorktrees, worktrees::Measured},
@@ -52,14 +53,14 @@ const DELETE_THREADS: usize = 4;
 /// # Errors
 /// Refuses to ask when the input is not a terminal, so piped or scripted runs
 /// must opt in with `--yes`.
-fn confirm(
+pub(crate) fn confirm(
     question: &str,
     mut input: impl BufRead,
     mut output: impl Write,
     is_terminal: bool,
 ) -> Result<bool> {
     if !is_terminal {
-        return Err("refusing to delete without confirmation; rerun with --yes".into());
+        return Err("refusing to change files without confirmation; rerun with --yes".into());
     }
     write!(output, "{question} [y/N] ")?;
     output.flush()?;
@@ -83,13 +84,8 @@ fn batch_len(items: &[Candidate]) -> usize {
 }
 
 impl Plan {
-    /// Ask whether to apply this plan, describing what it deletes and compresses.
-    pub(crate) fn confirm(
-        &self,
-        input: impl BufRead,
-        output: impl Write,
-        is_terminal: bool,
-    ) -> Result<bool> {
+    /// What to ask before applying this plan: what it deletes and compresses.
+    pub(crate) fn question(&self) -> String {
         let outputs = plural(self.candidates.len(), "output", "outputs");
         let mut question = format!("Delete {outputs} ({})", Size(self.bytes()));
         if !self.compressions.is_empty() {
@@ -97,17 +93,50 @@ impl Plan {
             question.push_str(&format!(" and compress {files}"));
         }
         question.push('?');
-        confirm(&question, input, output, is_terminal)
+        question
     }
 
-    /// Revalidate and apply the candidates batch by batch, then compress.
-    /// Reports each change as text, or as JSON Lines ending with a summary.
+    /// Everything this plan is about to change, for the log.
+    fn records(&self) -> impl Iterator<Item = Record> {
+        let root = &self.scope.root;
+        let deleted = move |item: &Candidate| {
+            let path = item.path(root).to_owned();
+            let hint = match item {
+                Candidate::Directory(item) => item.removal.hint(),
+                Candidate::File(item) => item.hint.label(),
+                Candidate::Worktree(item) => {
+                    return Record::Worktree {
+                        path,
+                        owner: display_path(root, item.owner()).to_owned(),
+                        branch: item.branch().to_owned(),
+                        head: item.head().into_owned(),
+                    };
+                }
+            };
+            Record::Deleted {
+                path,
+                hint: hint.to_owned(),
+            }
+        };
+        let compressed = |item: &CompressionCandidate| Record::Compressed {
+            path: item.path.as_path().to_owned(),
+        };
+        let deleted = self.candidates.iter().map(deleted);
+        deleted.chain(self.compressions.iter().map(compressed))
+    }
+
+    /// Record the plan, then revalidate and apply the candidates batch by
+    /// batch, then compress. Reports each change as text, or as JSON Lines
+    /// ending with a summary.
     ///
     /// # Errors
     /// Stops at the first failed check or deletion. Earlier deletions stand;
     /// a failed directory removal may itself be partial.
     pub(crate) fn delete(mut self) -> Result<()> {
         self.order_candidates();
+        if !self.is_empty() {
+            log::append(&self.scope.root, self.records())?;
+        }
         let mut report = Reporter::new(std::io::stdout().lock(), self.json, false);
         let deleters = rayon::ThreadPoolBuilder::new()
             .num_threads(DELETE_THREADS)
@@ -291,7 +320,7 @@ mod tests {
         assert_eq!(
             ask("y\n", false),
             (
-                Err("refusing to delete without confirmation; rerun with --yes".into()),
+                Err("refusing to change files without confirmation; rerun with --yes".into()),
                 String::new()
             )
         );

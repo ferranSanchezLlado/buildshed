@@ -20,7 +20,11 @@ mod scope;
 mod tests;
 mod walker;
 
-pub(crate) use self::plan::Plan;
+pub(crate) use self::{
+    clean::confirm,
+    plan::Plan,
+    report::{PathRecord, plural},
+};
 use self::{
     report::{Preview, Reporter},
     scope::Scope,

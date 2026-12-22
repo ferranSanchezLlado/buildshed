@@ -137,9 +137,11 @@ fn nul_fields(bytes: &[u8]) -> impl Iterator<Item = &[u8]> {
         .filter(|field| !field.is_empty())
 }
 
-/// Require no changes to tracked files and no untracked or ignored entries.
+/// Require no changes to tracked files and no untracked or ignored entries,
+/// except buildshed's own log of outputs that go with the checkout.
 fn clean_status(checkout: &Path) -> Result<bool> {
-    git_outputs(
+    const LOG: &[u8] = b"!! .buildshed/.gitignore\0!! .buildshed/log.jsonl\0";
+    let (status, output) = git_read(
         checkout,
         &[
             "status",
@@ -149,8 +151,10 @@ fn clean_status(checkout: &Path) -> Result<bool> {
             "--ignored",
             "--ignore-submodules=none",
         ],
-        b"",
-    )
+        None,
+        LOG.len(),
+    )?;
+    Ok(status.success() && output.is_some_and(|output| output.is_empty() || output == LOG))
 }
 
 /// Reject private refs or reflog-only commits that removal would discard.
