@@ -121,6 +121,7 @@ than times.
 | Cap the scan at 6 or 8 threads | Drop | No difference from 12 beyond noise. |
 | Load the Git index on the first query; allow 64 MiB | Keep | One process fewer per repository, and large repositories no longer start one per candidate. |
 | Query Git for up to 16 small outputs at once | Keep | Starting Git for each output dominated cleanup. Everything else is checked in full right before each deletion; a batch ends at 64 MiB. |
+| Compress up to 16 files in parallel, then check them against one reading of Git | Keep | 300 ignored files of 1 MiB, medians of three: 62 to 5.9 s in a repository, 7.1 to 3.9 s outside one. Most of the time went to starting Git nine times per file, and to one sync after another. Peak memory at level 10, with 15 files of 4 MiB beside one of 500 MB: 327 to 610 MB. |
 | Check a whole batch in full, then delete it | Drop | Deleting one output can remove the evidence for the next. |
 | Remember which directories hold version control markers | Drop | No measurable gain. |
 | Run one worktree's Git checks in parallel | Drop | About 20 ms per deleted worktree, for harder code. |

@@ -25,6 +25,7 @@ pub(crate) fn unpack(archive: &Path) -> crate::Result<(PathBuf, bool)> {
     let complete = super::sys::copy_metadata(&source, temp.as_file())?;
     temp.as_file().sync_all()?;
     super::sys::publish(temp, &dest)?;
+    super::sys::sync_parent_dir(super::parent_dir(&dest))?;
     Ok((dest, complete))
 }
 

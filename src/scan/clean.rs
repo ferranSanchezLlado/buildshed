@@ -10,12 +10,14 @@
 //!  directory        not a checkout; same identity, rule, VCS status, size,
 //!                   and age (Removal::revalidate)
 //!  file             same identity, size, and rule; not recent; not protected
-//!  compression      same stamp; neither name protected, at each commit point
+//!  compression      same stamp; neither name protected, before the archive gets
+//!                   its name and again before the source goes
 //! ```
 //!
 //! Only what Git says is shared, because starting Git is slow: a batch of outputs
 //! asks about all its members at once. Batches stay small so that little time
-//! passes before the last of them is deleted.
+//! passes before the last of them is deleted. A batch of files is compressed in
+//! parallel first, and only then asks Git.
 //!
 //! The first failure stops cleanup; earlier changes stand.
 
@@ -36,7 +38,7 @@ use crate::{
 };
 use rayon::prelude::*;
 
-/// Most outputs that share one view of their repositories.
+/// Most outputs or compressed files that share one view of their repositories.
 const BATCH: usize = 16;
 
 /// A batch ends once it holds this many bytes, so that its view is no older
@@ -47,15 +49,18 @@ const BATCH_BYTES: u64 = 64 << 20;
 /// more processor time.
 const DELETE_THREADS: usize = 4;
 
-/// The length of the next batch of `items`.
-fn batch_len(items: &[Candidate]) -> usize {
+/// A file and the size of its archive, or `None` if it stays.
+type Compressed<'a> = (&'a CompressionCandidate, Option<u64>);
+
+/// The length of the next batch of items with these `sizes`.
+fn batch_len(sizes: impl ExactSizeIterator<Item = u64>) -> usize {
+    let count = sizes.len();
     let mut bytes = 0_u64;
-    let full = items.iter().take(BATCH).position(|item| {
-        bytes = bytes.saturating_add(item.bytes());
-        // Removing a worktree changes its repository.
-        bytes >= BATCH_BYTES || matches!(item, Candidate::Worktree(_))
+    let full = sizes.take(BATCH).position(|size| {
+        bytes = bytes.saturating_add(size);
+        bytes >= BATCH_BYTES
     });
-    full.map_or(items.len().min(BATCH), |last| last + 1)
+    full.map_or(count.min(BATCH), |last| last + 1)
 }
 
 impl Plan {
@@ -121,7 +126,12 @@ impl Plan {
         let mut bytes = 0_u128;
         let mut rest = self.candidates.as_slice();
         while !rest.is_empty() {
-            let (batch, tail) = rest.split_at(batch_len(rest));
+            let sizes = rest.iter().map(|item| match item {
+                // Removing a worktree changes its repository.
+                Candidate::Worktree(_) => u64::MAX,
+                _ => item.bytes(),
+            });
+            let (batch, tail) = rest.split_at(batch_len(sizes));
             rest = tail;
             let verified = self.ask_git(batch);
             for item in batch {
@@ -149,17 +159,25 @@ impl Plan {
         }
         let mut compressed = 0usize;
         let mut reduced = 0_u128;
-        for item in &self.compressions {
-            let path = item.path.as_path();
-            report.emit(match self.compress(item)? {
-                Some(archive_bytes) => {
-                    let saved = item.stamp.bytes.saturating_sub(archive_bytes);
-                    compressed += 1;
-                    reduced += u128::from(saved);
-                    Event::Compressed { path, saved }
-                }
-                None => Event::NotCompressed { path },
-            })?;
+        let mut rest = self.compressions.as_slice();
+        while !rest.is_empty() {
+            let sizes = rest.iter().map(|item| item.stamp.bytes);
+            let (batch, tail) = rest.split_at(batch_len(sizes));
+            rest = tail;
+            let (done, result) = self.compress(batch);
+            for (item, archive_bytes) in done {
+                let path = item.path.as_path();
+                report.emit(match archive_bytes {
+                    Some(archive_bytes) => {
+                        let saved = item.stamp.bytes.saturating_sub(archive_bytes);
+                        compressed += 1;
+                        reduced += u128::from(saved);
+                        Event::Compressed { path, saved }
+                    }
+                    None => Event::NotCompressed { path },
+                })?;
+            }
+            result?;
         }
         report.emit(Event::CleanSummary {
             deleted,
@@ -240,26 +258,75 @@ impl Plan {
         Ok(())
     }
 
-    /// Returns the archive size, or `None` when compression did not pay off.
-    fn compress(&self, item: &CompressionCandidate) -> Result<Option<u64>> {
-        let scope = &self.scope;
-        let path = scope.root.join(item.path.as_path());
-        let validate = || -> Result<()> {
-            scope.recheck(&item.path, RouteTarget::File)?;
-            let verified = VerifiedWorktrees::default();
-            if verified.protection(&path)?.is_some() {
-                return Err(format!("compression candidate is protected: {path:?}").into());
+    /// Compress `batch`. Returns the archive size of each file dealt with, or `None`
+    /// when it did not pay off, and the first failure. After one, no other archive
+    /// gets its name, but the sources of those that have it still go.
+    fn compress<'a>(&self, batch: &'a [CompressionCandidate]) -> (Vec<Compressed<'a>>, Result<()>) {
+        let at = |item: &CompressionCandidate| self.scope.root.join(item.path.as_path());
+        let packed: Vec<Result<_>> = batch
+            .par_iter()
+            .map(|item| {
+                let path = self.scope.recheck(&item.path, RouteTarget::File)?;
+                compression::pack(&path, item.level, &item.stamp)
+            })
+            .collect();
+        // Asked only now, so that no time passes between the answers and the changes.
+        let verified = VerifiedWorktrees::default();
+        let mut result = Ok(());
+        let mut keep_first = |item, error: Box<dyn std::error::Error + Send + Sync>| {
+            if result.is_ok() {
+                result = Err(format!("compressing {:?}: {error}", at(item)).into());
             }
-            let dest = compression::destination(&path);
-            if verified.protection(&dest)?.is_some() {
-                return Err(format!("compression destination is protected: {dest:?}").into());
-            }
-            if compression::eligible::Stamp::read(&path)?.as_ref() != Some(&item.stamp) {
-                return Err(format!("compression candidate changed: {path:?}").into());
-            }
-            Ok(())
         };
-        compression::archive(&path, item.level, &item.stamp, validate)
-            .map_err(|error| format!("compressing {path:?}: {error}").into())
+        let mut published = Vec::new();
+        for (item, packed) in batch.iter().zip(packed) {
+            let publish = |packed: compression::Packed| {
+                self.check_compression(item, &verified)?;
+                packed.publish()
+            };
+            match packed.and_then(|packed| packed.map(publish).transpose()) {
+                Ok(file) => published.push((item, file)),
+                Err(error) => {
+                    keep_first(item, error);
+                    break;
+                }
+            }
+        }
+        let mut done = Vec::new();
+        let sync =
+            || compression::sync_dirs(published.iter().filter_map(|(_, file)| file.as_ref()));
+        if let Err(error) = sync() {
+            return (done, Err(format!("syncing archives: {error}").into()));
+        }
+        for (item, file) in &published {
+            let finish = |file: &compression::Published| {
+                self.check_compression(item, &verified)?;
+                file.finish()
+            };
+            match file.as_ref().map(finish).transpose() {
+                Ok(bytes) => done.push((*item, bytes)),
+                Err(error) => keep_first(item, error),
+            }
+        }
+        (done, result.and_then(|()| Ok(sync()?)))
+    }
+
+    fn check_compression(
+        &self,
+        item: &CompressionCandidate,
+        verified: &VerifiedWorktrees,
+    ) -> Result<()> {
+        let path = self.scope.recheck(&item.path, RouteTarget::File)?;
+        if verified.protection(&path)?.is_some() {
+            return Err("compression candidate is protected".into());
+        }
+        let dest = compression::destination(&path);
+        if verified.protection(&dest)?.is_some() {
+            return Err(format!("compression destination is protected: {dest:?}").into());
+        }
+        if compression::eligible::Stamp::read(&path)?.as_ref() != Some(&item.stamp) {
+            return Err("compression candidate changed".into());
+        }
+        Ok(())
     }
 }

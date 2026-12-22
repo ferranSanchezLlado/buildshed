@@ -1,22 +1,19 @@
 //! Safe, optional zstd archiving for individual files.
 //!
-//! [`archive`] writes `NAME.zst` beside its source and removes the source only
-//! once the archive is verified, durable, and provably the file it wrote:
+//! An archive `NAME.zst` replaces its source in three steps, so that several files
+//! can share the slow parts: [`pack`] runs in parallel, and one sync of a directory
+//! covers all its files.
 //!
 //! ```text
-//! validate ─▶ open source, match scan stamp ─▶ compress into a sibling temp file
+//! pack     open source, match scan stamp ─▶ compress into a sibling temp file
 //!                                                   │ under 5% saved, metadata lost? ▶ keep source
 //!                                                   ▼
-//!       verify: decode and compare every byte with the open source, then fsync
-//!                                                   │
-//!                                                   ▼
-//! validate ─▶ publish without replacing anything, fsync directory ─▶ validate
-//!                                                   │
-//!                                                   ▼
-//!   recheck: archive and source paths still name the files we hold open
-//!                                                   │
-//!                                                   ▼
-//!                        unlink source, fsync directory
+//!          verify: decode and compare every byte with the open source, then fsync
+//!
+//! publish  caller validates ─▶ rename without replacing anything ─▶ caller syncs directory
+//!
+//! finish   caller validates ─▶ archive and source paths still name the files we
+//!          hold open ─▶ unlink source ─▶ caller syncs directory
 //! ```
 //!
 //! Platform specifics (stamps, ownership and security metadata, publication)
@@ -34,7 +31,9 @@ mod windows;
 #[cfg(windows)]
 use windows as sys;
 
+use rayon::prelude::*;
 use std::{
+    collections::BTreeSet,
     fs::{self, File},
     io::{self, BufReader, Read, Seek, SeekFrom},
     path::{Path, PathBuf},
@@ -70,24 +69,32 @@ pub(crate) fn destination(path: &Path) -> PathBuf {
     PathBuf::from(name)
 }
 
-/// Compress a regular file beside itself, removing it only after a verified,
-/// collision-safe archive has been durably published.
+/// A verified, durable archive that still has a temporary name.
+pub(crate) struct Packed {
+    path: PathBuf,
+    source: File,
+    original: fs::Metadata,
+    archive: NamedTempFile,
+}
+
+/// An archive that has its name, beside its source.
+pub(crate) struct Published {
+    path: PathBuf,
+    source: File,
+    original: fs::Metadata,
+    archive: File,
+    packed: fs::Metadata,
+}
+
+/// Compress a regular file into a temporary file beside it, and verify that.
 ///
-/// Returns the archive's byte length, or `None` when the source stays because
-/// that saves less than 5% or loses metadata. `validate` must confirm the source
-/// is still eligible; it is called immediately before publication and before unlinking.
-pub(crate) fn archive(
+/// Returns `None` when the source stays because that saves less than 5% or loses
+/// metadata.
+pub(crate) fn pack(
     path: &Path,
     level: u8,
     stamp: &eligible::Stamp,
-    validate: impl Fn() -> crate::Result<()>,
-) -> crate::Result<Option<u64>> {
-    validate()?;
-    let dest = destination(path);
-    if crate::fs::present(&dest)? {
-        return Err(format!("archive already exists: {dest:?}").into());
-    }
-    let parent = path.parent().ok_or("missing archive parent")?;
+) -> crate::Result<Option<Packed>> {
     let mut source = crate::fs::open_regular(path)?;
     let original = source.metadata()?;
     if original.len() != stamp.bytes {
@@ -97,7 +104,7 @@ pub(crate) fn archive(
         return Err("opened source changed since scan".into());
     }
 
-    let mut compressed = NamedTempFile::with_prefix_in(TEMP_PREFIX, parent)?;
+    let mut compressed = NamedTempFile::with_prefix_in(TEMP_PREFIX, parent_dir(path))?;
     if !sys::security_matches(&source, compressed.as_file())? {
         return Ok(None);
     }
@@ -128,35 +135,66 @@ pub(crate) fn archive(
     }
     verify(&mut source, compressed.as_file_mut())?;
     compressed.as_file().sync_all()?;
-    validate()?;
-    let published = sys::publish(compressed, &dest)?;
-    validate()?;
-    // Do not discard the source if its verified archive was replaced during revalidation.
-    let current = fs::symlink_metadata(&dest)?;
-    if !current.is_file()
-        || current.len() != packed.len()
-        || current.modified()? != packed.modified()?
-        || crate::fs::Identity::from_metadata(&current)
-            != crate::fs::Identity::from_metadata(&published.metadata()?)
-    {
-        return Err(format!("published archive changed: {dest:?}").into());
+    Ok(Some(Packed {
+        path: path.to_owned(),
+        source,
+        original,
+        archive: compressed,
+    }))
+}
+
+impl Packed {
+    /// Give the archive its name, without replacing anything. Not durable before
+    /// [`sync_dirs`]. The caller must have confirmed that the source is still eligible.
+    pub(crate) fn publish(self) -> crate::Result<Published> {
+        let packed = self.archive.as_file().metadata()?;
+        Ok(Published {
+            archive: sys::publish(self.archive, &destination(&self.path))?,
+            path: self.path,
+            source: self.source,
+            original: self.original,
+            packed,
+        })
     }
-    let source_path_metadata = fs::symlink_metadata(path)?;
-    if !source_path_metadata.is_file()
-        || crate::fs::Identity::from_metadata(&source_path_metadata)
-            != crate::fs::Identity::from_metadata(&original)
-    {
-        return Err(format!("source path changed before unlink: {path:?}").into());
+}
+
+impl Published {
+    /// Remove the source and return the archive's byte length. The caller must have
+    /// called [`sync_dirs`] and confirmed again that the source is still eligible.
+    pub(crate) fn finish(&self) -> crate::Result<u64> {
+        let (path, dest) = (&self.path, destination(&self.path));
+        // Do not discard the source if its verified archive was replaced meanwhile.
+        let current = fs::symlink_metadata(&dest)?;
+        if !current.is_file()
+            || current.len() != self.packed.len()
+            || current.modified()? != self.packed.modified()?
+            || crate::fs::Identity::from_metadata(&current)
+                != crate::fs::Identity::from_metadata(&self.archive.metadata()?)
+        {
+            return Err(format!("published archive changed: {dest:?}").into());
+        }
+        let source_path_metadata = fs::symlink_metadata(path)?;
+        if !source_path_metadata.is_file()
+            || crate::fs::Identity::from_metadata(&source_path_metadata)
+                != crate::fs::Identity::from_metadata(&self.original)
+        {
+            return Err(format!("source path changed before unlink: {path:?}").into());
+        }
+        if !sys::same_file(&self.archive, &dest)?
+            || !sys::same_file(&self.source, path)?
+            || !sys::security_matches(&self.source, &self.archive)?
+        {
+            return Err(format!("source or published archive changed: {dest:?}").into());
+        }
+        fs::remove_file(path)?;
+        Ok(self.packed.len())
     }
-    if !sys::same_file(&published, &dest)?
-        || !sys::same_file(&source, path)?
-        || !sys::security_matches(&source, &published)?
-    {
-        return Err(format!("source or published archive changed: {dest:?}").into());
-    }
-    fs::remove_file(path)?;
-    sys::sync_parent_dir(parent)?;
-    Ok(Some(packed.len()))
+}
+
+/// Make the names in the directories of `files` durable.
+pub(crate) fn sync_dirs<'a>(files: impl Iterator<Item = &'a Published>) -> io::Result<()> {
+    let dirs: BTreeSet<_> = files.map(|file| parent_dir(&file.path)).collect();
+    dirs.into_par_iter().try_for_each(sys::sync_parent_dir)
 }
 
 /// The directory containing `path`, using `.` for a bare relative name.

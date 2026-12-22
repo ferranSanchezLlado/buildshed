@@ -219,8 +219,8 @@ links from elsewhere dangle until `restore`.
 
 In a Git repository, both the file and its `.zst` must be ignored. Neither the archive
 nor the unpacked file may be open to more people: where a new file inherits other
-access rights (ACLs) from its directory, the original stays. A killed run can leave a
-`.buildshed-compress-*` file, which previews list as `REVIEW`; delete it once no
+access rights (ACLs) from its directory, the original stays. A killed run can leave
+`.buildshed-compress-*` files, which previews list as `REVIEW`; delete them once no
 buildshed is running.
 
 `clean DIR` first records what it is about to change in `DIR/.buildshed/log.jsonl`,

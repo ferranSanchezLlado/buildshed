@@ -115,15 +115,14 @@ pub(super) fn same_file(_: &File, _: &Path) -> io::Result<bool> {
     Ok(true)
 }
 
-/// Durably publish a flushed sibling temporary file at `dest` without
-/// replacing any existing path, returning a handle to the file published.
+/// Publish a flushed sibling temporary file at `dest` without replacing any
+/// existing path, returning a handle to the file published. Durable only after
+/// [`sync_parent_dir`].
 pub(super) fn publish(temp: NamedTempFile, dest: &Path) -> io::Result<File> {
-    let published = temp.persist_noclobber(dest).map_err(|error| error.error)?;
-    sync_parent_dir(super::parent_dir(dest))?;
-    Ok(published)
+    temp.persist_noclobber(dest).map_err(|error| error.error)
 }
 
-/// Persist publication before unlinking the original; propagate directory-open and sync errors.
+/// Persist the names in a directory; propagate directory-open and sync errors.
 pub(super) fn sync_parent_dir(parent: &Path) -> io::Result<()> {
     File::open(parent)?.sync_all()
 }
