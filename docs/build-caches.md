@@ -16,6 +16,7 @@
 | Terraform / OpenTofu | `terraform` | One installed provider version and platform | Project configuration and a matching `h1:` package hash in `.terraform.lock.hcl`, for packages up to 2 GiB. Other providers, backend metadata and state stay |
 | Julia | `julia` | `.julia/compiled/vX.Y/<package>/` inside a project | Package UUID, Julia cache filename and binary precompile header agree. Mixed directories, native package images and the user's default depot stay |
 | Dune / Cabal | `dune`, `cabal` | `_build/`, `dist-newstyle/` | Dune's `.db` and `.digest-db`, or Cabal's build plan and compiler cache |
+| Lean (Lake) | `lean` | `.lake/build/` | `lakefile.lean` or `lakefile.toml` above `.lake/`, plus the compiled `lib/` and `ir/`. Dependency checkouts in `.lake/packages/` stay; each one's own `.lake/build/` can match. A custom `buildDir` is not recognized |
 | Maven / sbt / Gradle | `maven`, `sbt`, `gradle` | `target/`, `build/` | Project manifest and tool-specific compiler or build metadata. Kotlin-only Gradle builds qualify with `classes/kotlin/main/` plus either `tmp/compileKotlin/previous-compilation-data.bin` or `kotlin/compileKotlin/cacheable/last-build.bin` with `shrunk-classpath-snapshot.bin` in `classpath-snapshot/` (Kotlin 2.4) or `cacheable/` (Kotlin 2.5) |
 | sbt meta-build | `sbt` | `project/target/` | `project/build.properties`, `build.sbt` in the project above, and the meta-build's `config-classes/` and `streams/` |
 | Gradle | `gradle` | `.gradle/buildOutputCleanup/` | Settings file plus `cache.properties`; the rest of `.gradle` stays |
@@ -28,7 +29,7 @@
 | `--only` | Covers |
 |---|---|
 | `autoconf` | `autom4te.cache/` |
-| `bazel`, `cabal`, `cmake`, `dune`, `meson`, `xcode`, `msbuild`, `zig` | The build outputs above |
+| `bazel`, `cabal`, `cmake`, `dune`, `lean`, `meson`, `xcode`, `msbuild`, `zig` | The build outputs above |
 | `cargo` | `target/`, a configured target directory, or the intermediate cache of a split build |
 | `dart` | `.dart_tool/`, build_runner and Flutter test caches |
 | `dotnet` | Restored `obj/` |

@@ -36,6 +36,7 @@ pub(crate) mod file;
 mod javascript;
 mod julia;
 mod jvm;
+mod lean;
 pub(crate) mod native;
 mod platform;
 mod python;
@@ -70,6 +71,7 @@ pub(crate) const TOOLS: &[&str] = &[
     "gradle",
     "java",
     "julia",
+    "lean",
     "maven",
     "meson",
     "mix",
@@ -248,6 +250,7 @@ const RULES: &[(&str, Rule)] = &[
     ("mix", Rule::Check(beam::mix)),
     ("rebar3", Rule::Check(beam::rebar)),
     ("gradle", Rule::Check(jvm::gradle_cleanup)),
+    ("lean", Rule::Check(lean::recognize)),
     (
         "meson",
         Rule::build(
@@ -408,13 +411,15 @@ const PROJECT_MANIFESTS: &[&str] = &[
     "build.zig.zon",
     "project.pbxproj",
     "contents.xcworkspacedata",
-    // Meson, OCaml, Gradle, Haskell, Elixir/Erlang, Clojure, SCons, Ant, Waf
+    // Meson, OCaml, Gradle, Haskell, Lean, Elixir/Erlang, Clojure, SCons, Ant, Waf
     "meson.build",
     "dune-project",
     "settings.gradle",
     "settings.gradle.kts",
     "cabal.project",
     "stack.yaml",
+    "lakefile.lean",
+    "lakefile.toml",
     "mix.exs",
     "rebar.config",
     "deps.edn",

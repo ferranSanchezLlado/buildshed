@@ -100,6 +100,32 @@ fn sbt_meta_build_target_needs_build_properties_and_a_build_sbt_project() {
 }
 
 #[test]
+fn lake_build_needs_a_lakefile_above_and_leaves_packages() {
+    let root = tempdir().unwrap();
+    let project = root.path().join("demo");
+    let lake = project.join(".lake");
+    let output = lake.join("build");
+    let lakefile = project.join("lakefile.toml");
+    let decide = |output: &std::path::Path, scope: &std::path::Path| {
+        recognize(output, scope).unwrap().map(|found| found.rule)
+    };
+    fs::create_dir_all(output.join("lib/lean")).unwrap();
+    fs::write(&lakefile, "").unwrap();
+    assert_eq!(decide(&output, &project), None);
+    fs::create_dir(output.join("ir")).unwrap();
+    assert_eq!(decide(&output, &project), Some(Match::build("lake build")));
+    // The lakefile is out of scope when scanning only `.lake`.
+    assert_eq!(decide(&output, &lake), None);
+
+    let packages = lake.join("packages");
+    fs::rename(&output, &packages).unwrap();
+    assert_eq!(decide(&packages, &project), None);
+    fs::rename(&packages, &output).unwrap();
+    fs::remove_file(&lakefile).unwrap();
+    assert_eq!(decide(&output, &project), None);
+}
+
+#[test]
 fn composer_markers_block_phpunit_fallback_without_a_locked_install() {
     let root = tempdir().unwrap();
     let project = root.path();
