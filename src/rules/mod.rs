@@ -287,25 +287,7 @@ const RULES: &[(&str, Rule)] = &[
     ),
     ("sbt", Rule::Check(jvm::sbt_meta_build)),
     ("gradle", Rule::Check(jvm::gradle)),
-    (
-        "cmake",
-        Rule::build(
-            "build",
-            &["CMakeLists.txt"],
-            &["CMakeCache.txt"],
-            native::cmake::HINT,
-        ),
-    ),
-    (
-        "cmake",
-        Rule::build(
-            "out",
-            &["CMakeLists.txt"],
-            &["CMakeCache.txt"],
-            native::cmake::HINT,
-        ),
-    ),
-    ("cmake", Rule::Check(native::cmake::installed)),
+    ("cmake", Rule::Check(native::cmake::conventional)),
     ("dotnet", Rule::Fallible(platform::dotnet::recognize)),
     // SwiftPM: a build database marks a cache, before the build-output check.
     (

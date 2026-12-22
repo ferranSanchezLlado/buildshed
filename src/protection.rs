@@ -158,6 +158,7 @@ pub(crate) enum Protection {
     SeparateCheckout,
     Virtualenv,
     ReleaseBuild,
+    SavedSettings,
     // Why a file is only listed for review.
     LargeFile,
     LooksGenerated,
@@ -192,6 +193,7 @@ impl fmt::Display for Protection {
             Self::SeparateCheckout => "separate Git checkout; scan it directly",
             Self::Virtualenv => "virtualenv without a known way to recreate it",
             Self::ReleaseBuild => "holds an Android release or its mapping.txt",
+            Self::SavedSettings => "may hold settings saved by menuconfig",
             Self::LargeFile => "large file",
             Self::LooksGenerated => "looks generated",
             Self::InterruptedRun => "left by an interrupted run",

@@ -1,18 +1,30 @@
 //! CMake build directories, by name or by what their cache records.
+use crate::protection::Protection;
 use crate::rules::{Context, Match, file, owner};
 use std::path::Path;
 
-pub(crate) const HINT: &str = "configure and build with the project's CMake options";
-
-/// Matches a conventional build directory holding generated install metadata.
-/// Catalog entries match those holding a `CMakeCache.txt`.
-pub(crate) fn installed(ctx: &Context<'_>) -> Option<Match> {
+/// Matches `build` or `out` beside a `CMakeLists.txt`, holding CMake's cache or
+/// its generated install metadata.
+pub(crate) fn conventional(ctx: &Context<'_>) -> Option<Match> {
     (matches!(ctx.name, "build" | "out")
         && file(ctx.parent, "CMakeLists.txt")
-        && file(ctx.output, "cmake_install.cmake")
-        && (file(ctx.output, "CMakeFiles/cmake.check_cache")
-            || file(ctx.output, "CMakeFiles/TargetDirectories.txt")))
-    .then(|| Match::build(HINT))
+        && (file(ctx.output, "CMakeCache.txt")
+            || file(ctx.output, "cmake_install.cmake")
+                && (file(ctx.output, "CMakeFiles/cmake.check_cache")
+                    || file(ctx.output, "CMakeFiles/TargetDirectories.txt"))))
+    .then(|| build(ctx.output))
+}
+
+/// Claims `output`, but keeps a Zephyr build: `menuconfig` saves the user's
+/// settings to `zephyr/.config` inside it. Every build writes that file, and
+/// nothing beside it tells whether it was edited since.
+fn build(output: &Path) -> Match {
+    let build = Match::build("configure and build with the project's CMake options");
+    if file(output, "zephyr/.config") {
+        build.protected(Protection::SavedSettings)
+    } else {
+        build
+    }
 }
 
 /// Matches any build directory whose cache records it and its in-scope source.
@@ -35,12 +47,12 @@ pub(crate) fn configured(ctx: &Context<'_>) -> Option<Match> {
     }
     let source = cached("CMAKE_HOME_DIRECTORY:INTERNAL=")?;
     let owner = owner(ctx.parent, ctx.scope, &["CMakeLists.txt"])?;
-    (source == owner).then(|| Match::build(HINT))
+    (source == owner).then(|| build(ctx.output))
 }
 
 #[cfg(test)]
 mod tests {
-    use super::installed;
+    use super::{Protection, conventional};
     use crate::rules::Context;
     use std::fs;
     use tempfile::tempdir;
@@ -67,7 +79,12 @@ mod tests {
             name: "debug",
             scope,
         };
-        assert!(super::configured(&context(owner)).is_some());
+        let protection = || super::configured(&context(owner)).unwrap().protection;
+        assert_eq!(protection(), None);
+        fs::create_dir(output.join("zephyr")).unwrap();
+        assert_eq!(protection(), None);
+        fs::write(output.join("zephyr/.config"), "CONFIG_GPIO=y\n").unwrap();
+        assert_eq!(protection(), Some(Protection::SavedSettings));
         assert!(super::configured(&context(&parent)).is_none());
         fs::write(&cache, text.replace("debug", "release")).unwrap();
         assert!(super::configured(&context(owner)).is_none());
@@ -91,19 +108,23 @@ mod tests {
             name: "build",
             scope: project,
         };
-        assert!(installed(&ctx).is_some());
+        assert_eq!(conventional(&ctx).unwrap().protection, None);
+        fs::create_dir(output.join("zephyr")).unwrap();
+        fs::write(output.join("zephyr/.config"), "").unwrap();
+        let kept = conventional(&ctx).unwrap().protection;
+        assert_eq!(kept, Some(Protection::SavedSettings));
 
         fs::remove_file(output.join("CMakeFiles/cmake.check_cache")).unwrap();
-        assert!(installed(&ctx).is_none());
+        assert!(conventional(&ctx).is_none());
         fs::write(output.join("Makefile"), "").unwrap();
         fs::write(output.join("build.ninja"), "").unwrap();
-        assert!(installed(&ctx).is_none());
+        assert!(conventional(&ctx).is_none());
         fs::write(output.join("CMakeFiles/TargetDirectories.txt"), "").unwrap();
-        assert!(installed(&ctx).is_some());
+        assert!(conventional(&ctx).is_some());
 
         fs::remove_file(output.join("CMakeFiles/TargetDirectories.txt")).unwrap();
         fs::remove_file(output.join("cmake_install.cmake")).unwrap();
         fs::write(output.join("Makefile"), "").unwrap();
-        assert!(installed(&ctx).is_none());
+        assert!(conventional(&ctx).is_none());
     }
 }
