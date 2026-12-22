@@ -50,6 +50,8 @@ const INSTALLS: &[(&str, &[&str], &str)] = &[
     ),
 ];
 
+const RUSH: &str = "rush install";
+
 /// Where package managers keep the tools a user installed globally. Each is an
 /// ordinary project with a lockfile, but deleting its packages breaks commands.
 const GLOBAL_PROJECTS: &[&[&str]] = &[
@@ -109,6 +111,13 @@ pub(crate) fn recognize(ctx: &Context<'_>) -> crate::Result<Option<Match>> {
         {
             return Ok(Some(Match::build("rerun the Next.js webpack build")));
         }
+        "temp"
+            if ctx
+                .project(&["common"])
+                .is_some_and(|project| rush_installed(project, output)) =>
+        {
+            return Ok(Some(install(RUSH, &output.join("node_modules"))));
+        }
         _ => {}
     }
 
@@ -125,16 +134,32 @@ pub(crate) fn recognize(ctx: &Context<'_>) -> crate::Result<Option<Match>> {
     }
     for (lockfile, markers, hint) in INSTALLS {
         if file(parent, lockfile) && all(output, markers) {
-            // `pnpm patch` unpacks the package to edit here until `patch-commit`.
-            let patching = directory(output, ".pnpm_patches");
-            let install = Match::cache(hint);
-            return Ok(Some(
-                install.protected_if(patching, Protection::UnexpectedEntry),
-            ));
+            // Rush installs with a lockfile that it generates. A subspace has its own.
+            let rush = [&["common", "temp"][..], &["common", "temp", "*"]]
+                .iter()
+                .any(|names| layout(parent, names).is_some_and(|dir| file(dir, "rush.json")));
+            return Ok(Some(install(if rush { RUSH } else { hint }, output)));
         }
     }
     let bun = file(parent, "bun.lock") && directory(output, ".bun/node_modules");
     Ok((bun && bun_install(output)?).then(|| Match::cache("bun install --frozen-lockfile")))
+}
+
+/// The `node_modules` directory `modules`, or an output that holds it.
+fn install(hint: &'static str, modules: &Path) -> Match {
+    // `pnpm patch` unpacks the package to edit here until `patch-commit`.
+    let patching = directory(modules, ".pnpm_patches");
+    Match::cache(hint).protected_if(patching, Protection::UnexpectedEntry)
+}
+
+/// Tests for the `common/temp` that `rush install` filled for this very `project`,
+/// and that `rush purge` empties: package manager, store and `node_modules`.
+fn rush_installed(project: &Path, output: &Path) -> bool {
+    file(project, "rush.json")
+        && read_json(&output.join("last-install.flag"), 64 * 1024).is_some_and(|flag| {
+            let installed = flag["rushJsonFolder"].as_str().map(Path::new);
+            installed.is_some_and(|dir| dir.canonicalize().is_ok_and(|dir| dir == project))
+        })
 }
 
 /// Tests for a nonempty directory of nothing but Turborepo's cached task
