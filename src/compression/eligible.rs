@@ -1,8 +1,8 @@
 //! File eligibility for compression, recorded as a [`Stamp`] at discovery.
 //!
-//! The checks themselves are platform code: Unix checks use path metadata and
-//! xattrs; Windows checks use the opened handle and conservatively reject
-//! metadata that cannot round-trip.
+//! The checks themselves are platform code: Unix checks use path metadata,
+//! xattrs and, for executables, the first bytes; Windows checks use the opened
+//! handle and conservatively reject metadata that cannot round-trip.
 
 use super::sys;
 use std::{io, path::Path, time::SystemTime};
@@ -17,8 +17,8 @@ pub(crate) struct Stamp {
 }
 
 impl Stamp {
-    /// Reject links, executables, sparse or protected files, and metadata a
-    /// byte stream cannot carry; otherwise capture the file's stamp.
+    /// Reject links, programs, sparse or protected files, and metadata an
+    /// archive cannot carry; otherwise capture the file's stamp.
     pub(crate) fn read(path: &Path) -> io::Result<Option<Self>> {
         sys::eligible_stamp(path)
     }

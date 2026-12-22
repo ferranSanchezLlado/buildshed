@@ -5,7 +5,7 @@
 //!
 //! ```text
 //! validate ─▶ open source, match scan stamp ─▶ compress into a sibling temp file
-//!                                                   │ saves under 5%? ▶ keep source
+//!                                                   │ under 5% saved, metadata lost? ▶ keep source
 //!                                                   ▼
 //!       verify: decode and compare every byte with the open source, then fsync
 //!                                                   │
@@ -69,9 +69,9 @@ pub(crate) fn destination(path: &Path) -> PathBuf {
 /// Compress a regular file beside itself, removing it only after a verified,
 /// collision-safe archive has been durably published.
 ///
-/// Returns the archive's byte length, or `None` when it saves less than 5% and
-/// the source stays. `validate` must confirm the source is still
-/// eligible; it is called immediately before publication and before unlinking.
+/// Returns the archive's byte length, or `None` when the source stays because
+/// that saves less than 5% or loses metadata. `validate` must confirm the source
+/// is still eligible; it is called immediately before publication and before unlinking.
 pub(crate) fn archive(
     path: &Path,
     level: u8,
@@ -94,9 +94,6 @@ pub(crate) fn archive(
     }
 
     let mut compressed = NamedTempFile::with_prefix_in(TEMP_PREFIX, parent)?;
-    if !sys::provenance_matches(path, compressed.path())? {
-        return Ok(None);
-    }
     if !sys::security_matches(&source, compressed.as_file())? {
         return Ok(None);
     }
@@ -107,7 +104,9 @@ pub(crate) fn archive(
     encoder.multithread(rayon::current_num_threads().min(4) as u32)?;
     io::copy(&mut source, &mut encoder)?;
     encoder.finish()?;
-    sys::copy_metadata(&source, compressed.as_file())?;
+    if !sys::copy_metadata(&source, compressed.as_file())? {
+        return Ok(None);
+    }
 
     let packed = compressed.as_file().metadata()?;
     // For less, it is not worth losing direct access to the file.
@@ -125,7 +124,6 @@ pub(crate) fn archive(
     // Do not discard the source if its verified archive was replaced during revalidation.
     let current = fs::symlink_metadata(&dest)?;
     if !current.is_file()
-        || !sys::provenance_matches(path, &dest)?
         || current.len() != packed.len()
         || current.modified()? != packed.modified()?
         || crate::fs::Identity::from_metadata(&current)

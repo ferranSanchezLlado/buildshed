@@ -19,8 +19,12 @@ pub(crate) fn run() -> Result<()> {
     match command {
         Action::Clean(clean) => clean.run(),
         Action::Unpack { file } => {
-            let restored = unpack::unpack(&file).map_err(|error| format!("{file:?}: {error}"))?;
+            let (restored, complete) =
+                unpack::unpack(&file).map_err(|error| format!("{file:?}: {error}"))?;
             writeln!(std::io::stdout(), "UNPACKED  {restored:?}")?;
+            if !complete {
+                eprintln!("warning: it lacks permissions or attributes that its archive has");
+            }
             Ok(())
         }
         Action::Restore { root, yes } => restore(&root, yes),

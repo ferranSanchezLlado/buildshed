@@ -1,17 +1,17 @@
 //! Unix (macOS and Linux) implementations of the compression platform functions.
 //!
-//! Eligibility conservatively excludes files whose metadata may be semantically
-//! significant: xattrs (including macOS resource forks), extended macOS ACLs,
-//! executables, read-only files, files not owned by the current user, special
-//! permission bits, sparse files, and multiply-linked files. macOS
-//! `com.apple.provenance` is allowed only when the caller verifies it on the
-//! archive with [`provenance_matches`]. ACLs other than macOS extended ACLs
-//! (or ACLs represented as xattrs) are not inspected.
+//! Eligibility conservatively excludes programs, macOS ACLs and file flags, files not
+//! owned by the current user, special permission bits, sparse files, and
+//! multiply-linked files. [`copy_metadata`] carries permissions, the modification
+//! time and extended attributes. ACLs other than macOS extended ACLs and those
+//! that Linux lists as `system.*` attributes are not inspected.
 
 use super::eligible::Stamp;
 use std::{
+    collections::BTreeMap,
+    ffi::{CStr, CString},
     fs::{self, File},
-    io,
+    io::{self, Read},
     os::unix::fs::MetadataExt,
     path::Path,
 };
@@ -22,30 +22,44 @@ pub(super) type FileId = (u64, u64);
 /// A change time: `(seconds, nanoseconds)`.
 pub(super) type Time = (i64, i64);
 
-/// Reject links, executables, sparse or protected files, and metadata a byte stream cannot carry.
+/// Reject links, programs, sparse or protected files, and metadata an archive cannot carry.
 pub(super) fn eligible_stamp(path: &Path) -> io::Result<Option<Stamp>> {
     let meta = fs::symlink_metadata(path)?;
     // SAFETY: geteuid has no preconditions.
     if !meta.is_file()
         || meta.nlink() != 1
         || meta.uid() != unsafe { libc::geteuid() }
-        || meta.mode() & 0o7111 != 0
-        || meta.mode() & 0o200 == 0
+        || meta.mode() & 0o7000 != 0
         || meta.blocks().saturating_mul(512) < meta.len()
     {
         return Ok(None);
     }
     #[cfg(target_os = "macos")]
-    {
-        use std::os::macos::fs::MetadataExt as MacMetadataExt;
-        if meta.st_flags() != 0 || has_acl(&crate::fs::open_regular(path)?)? {
-            return Ok(None);
-        }
-    }
-    if has_unsafe_xattrs(path)? {
+    if std::os::macos::fs::MetadataExt::st_flags(&meta) != 0 {
         return Ok(None);
     }
+    let file = crate::fs::open_regular(path)?;
+    if has_acl(&file)? || meta.mode() & 0o111 != 0 && is_program(&file)? {
+        return Ok(None);
+    }
+    xattrs(&file)?;
     snapshot(&meta).map(Some)
+}
+
+/// Whether a file with an executable bit is a program (ELF, Mach-O, PE or a script),
+/// not data that got the bit from an archive or another filesystem.
+fn is_program(file: &File) -> io::Result<bool> {
+    let mut start = Vec::new();
+    file.take(4).read_to_end(&mut start)?;
+    Ok(matches!(
+        start[..],
+        [b'#', b'!', ..]
+            | [b'M', b'Z', ..]
+            | [0x7f, b'E', b'L', b'F']
+            | [0xfe, 0xed, 0xfa, 0xce | 0xcf]
+            | [0xce | 0xcf, 0xfa, 0xed, 0xfe]
+            | [0xca, 0xfe, 0xba, 0xbe | 0xbf]
+    ))
 }
 
 /// Capture the same identity fields from a path lookup or an open descriptor.
@@ -63,10 +77,13 @@ pub(super) fn matches_stamp(_: &File, opened: &fs::Metadata, stamp: &Stamp) -> i
     Ok(&snapshot(opened)? == stamp)
 }
 
-/// Give `to` the modification time, group and permissions of `from`. If the
-/// group cannot be set, its permissions are dropped rather than granted to another.
-pub(super) fn copy_metadata(from: &File, to: &File) -> io::Result<()> {
+/// Give `to` the extended attributes, modification time, group and permissions of
+/// `from`. If the group cannot be set, its permissions are dropped rather than
+/// granted to another. Returns whether `to` now has everything but the group.
+pub(super) fn copy_metadata(from: &File, to: &File) -> io::Result<bool> {
     use std::os::unix::fs::PermissionsExt;
+    // Before the permissions: a read-only file accepts no attributes.
+    let attributes = copy_xattrs(from, to).unwrap_or(false);
     let metadata = from.metadata()?;
     let mut mode = metadata.mode() & 0o777;
     if to.metadata()?.gid() != metadata.gid()
@@ -75,7 +92,11 @@ pub(super) fn copy_metadata(from: &File, to: &File) -> io::Result<()> {
         mode &= !0o070;
     }
     to.set_permissions(fs::Permissions::from_mode(mode))?;
-    to.set_modified(metadata.modified()?)
+    to.set_modified(metadata.modified()?)?;
+    let copied = to.metadata()?;
+    Ok(attributes
+        && copied.mode() == metadata.mode()
+        && copied.modified()? == metadata.modified()?)
 }
 
 /// Allocated size in 512-byte blocks, from metadata already read for the file.
@@ -107,47 +128,47 @@ pub(super) fn sync_parent_dir(parent: &Path) -> io::Result<()> {
     File::open(parent)?.sync_all()
 }
 
-/// Query extended attributes without following symlinks. Any Linux xattr is a blocker.
-#[cfg(target_os = "linux")]
-fn has_unsafe_xattrs(path: &Path) -> io::Result<bool> {
-    let path = std::ffi::CString::new(path.as_os_str().as_encoded_bytes())?;
-    // SAFETY: null output buffer requests only the size of the list.
-    let size = unsafe { libc::llistxattr(path.as_ptr(), std::ptr::null_mut(), 0) };
-    if size < 0 {
-        return Err(io::Error::last_os_error());
+/// Give `to` the extended attributes of `from`. Returns whether they are now the same.
+fn copy_xattrs(from: &File, to: &File) -> io::Result<bool> {
+    let (wanted, existing) = (xattrs(from)?, xattrs(to)?);
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    for (name, value) in &wanted {
+        if existing.get(name) != Some(value) {
+            // The comparison below tells, also where the system ignores the change.
+            let _ = rustix::fs::fsetxattr(to, name, value, rustix::fs::XattrFlags::empty());
+        }
     }
-    Ok(size != 0)
+    Ok(xattrs(to)? == wanted)
 }
 
-/// Darwin also attaches process provenance to newly created files. Permit that name only.
-#[cfg(target_os = "macos")]
-fn has_unsafe_xattrs(path: &Path) -> io::Result<bool> {
-    let path = std::ffi::CString::new(path.as_os_str().as_encoded_bytes())?;
-    // One permitted name plus terminator; ERANGE proves other names are present.
-    let allowed = b"com.apple.provenance\0";
-    let mut names = [0; b"com.apple.provenance\0".len()];
-    // SAFETY: the buffer is writable for names.len() bytes.
-    let count = unsafe {
-        libc::listxattr(
-            path.as_ptr(),
-            names.as_mut_ptr().cast(),
-            names.len(),
-            libc::XATTR_NOFOLLOW,
-        )
-    };
-    if count < 0 {
-        let err = io::Error::last_os_error();
-        if err.raw_os_error() == Some(libc::ERANGE) {
-            return Ok(true);
+/// The extended attributes of an open file; an error if one of them is an ACL.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn xattrs(file: &File) -> io::Result<BTreeMap<CString, Vec<u8>>> {
+    use rustix::fs::{fgetxattr, fgetxattr_query, flistxattr, flistxattr_query};
+    let mut names = vec![0; flistxattr_query(file)?];
+    let length = flistxattr(file, &mut names[..])?;
+    names.truncate(length);
+    let mut found = BTreeMap::new();
+    for name in names.split_inclusive(|&byte| byte == 0) {
+        let name = CStr::from_bytes_with_nul(name).map_err(io::Error::other)?;
+        // Darwin records there which program created a file, and ignores other writes.
+        if name == c"com.apple.provenance" {
+            continue;
         }
-        return Err(err);
+        if name.to_bytes().starts_with(b"system.") {
+            return Err(io::Error::other("the file has an ACL"));
+        }
+        let mut value = vec![0; fgetxattr_query(file, name)?];
+        let length = fgetxattr(file, name, &mut value[..])?;
+        value.truncate(length);
+        found.insert(name.to_owned(), value);
     }
-    Ok(count != 0 && &names[..count as usize] != allowed)
+    Ok(found)
 }
 
 #[cfg(not(any(target_os = "macos", target_os = "linux")))]
-fn has_unsafe_xattrs(_: &Path) -> io::Result<bool> {
-    Ok(true)
+fn xattrs(_: &File) -> io::Result<BTreeMap<CString, Vec<u8>>> {
+    Err(io::ErrorKind::Unsupported.into())
 }
 
 /// Whether an open file has an ACL that grants or denies more than its mode.
@@ -190,59 +211,6 @@ fn has_acl(_: &File) -> io::Result<bool> {
     Ok(false)
 }
 
-/// Check that the archive has exactly the same OS-assigned provenance as source.
-/// Non-macOS platforms have no provenance policy here.
-#[cfg(not(target_os = "macos"))]
-pub(super) fn provenance_matches(_source: &Path, _archive: &Path) -> io::Result<bool> {
-    Ok(true)
-}
-
-#[cfg(target_os = "macos")]
-pub(super) fn provenance_matches(source: &Path, archive: &Path) -> io::Result<bool> {
-    fn provenance(path: &Path) -> io::Result<Option<Vec<u8>>> {
-        use std::{ffi::CString, os::unix::ffi::OsStrExt};
-        let path = CString::new(path.as_os_str().as_bytes())
-            .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "path contains NUL"))?;
-        let name = c"com.apple.provenance";
-        // SAFETY: path/name are NUL-terminated; null buffer queries value size.
-        let size = unsafe {
-            libc::getxattr(
-                path.as_ptr(),
-                name.as_ptr(),
-                std::ptr::null_mut(),
-                0,
-                0,
-                libc::XATTR_NOFOLLOW,
-            )
-        };
-        if size < 0 {
-            let error = io::Error::last_os_error();
-            if error.raw_os_error() == Some(libc::ENOATTR) {
-                return Ok(None);
-            }
-            return Err(error);
-        }
-        let mut value = vec![0_u8; size as usize];
-        // SAFETY: value has the queried capacity and path/name are valid.
-        let actual = unsafe {
-            libc::getxattr(
-                path.as_ptr(),
-                name.as_ptr(),
-                value.as_mut_ptr().cast(),
-                value.len(),
-                0,
-                libc::XATTR_NOFOLLOW,
-            )
-        };
-        if actual < 0 {
-            return Err(io::Error::last_os_error());
-        }
-        value.truncate(actual as usize);
-        Ok(Some(value))
-    }
-    Ok(provenance(source)? == provenance(archive)?)
-}
-
 #[cfg(test)]
 mod tests {
     use super::Stamp;
@@ -271,25 +239,27 @@ mod tests {
         assert!(Stamp::read(&path).unwrap().is_none());
     }
 
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
     #[test]
-    fn rejects_files_with_xattrs_when_supported() {
+    fn an_executable_bit_excludes_programs_only() {
+        use std::os::unix::fs::PermissionsExt;
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("file");
-        fs::write(&path, "payload").unwrap();
-        if set_xattr(&path).is_ok() {
-            assert!(Stamp::read(&path).unwrap().is_none());
+        for (start, program) in [
+            (&b"#!/bin/sh\n"[..], true),
+            (b"MZ\x90\0", true),
+            (b"\x7fELF\x02", true),
+            (b"\xcf\xfa\xed\xfe\x0c", true),
+            (b"\xca\xfe\xba\xbe\0", true),
+            (b"1,2,3\n", false),
+            (b"#", false),
+        ] {
+            fs::write(&path, start).unwrap();
+            for (mode, eligible) in [(0o755, !program), (0o644, true)] {
+                fs::set_permissions(&path, fs::Permissions::from_mode(mode)).unwrap();
+                let stamp = Stamp::read(&path).unwrap();
+                assert_eq!(stamp.is_some(), eligible, "{start:?} {mode:o}");
+            }
         }
-    }
-
-    #[cfg(target_os = "macos")]
-    #[test]
-    fn ordinary_file_is_eligible_and_provenance_matches_itself() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("ordinary");
-        fs::write(&path, "payload").unwrap();
-        assert!(Stamp::read(&path).unwrap().is_some());
-        assert!(super::provenance_matches(&path, &path).unwrap());
     }
 
     #[cfg(target_os = "macos")]
@@ -343,31 +313,5 @@ mod tests {
         };
         // Not every Linux filesystem has ACLs.
         assert!(inherits() || cfg!(target_os = "linux") && !set);
-    }
-
-    #[cfg(target_os = "linux")]
-    fn set_xattr(path: &std::path::Path) -> std::io::Result<()> {
-        use std::{ffi::CString, os::unix::ffi::OsStrExt};
-        let path = CString::new(path.as_os_str().as_bytes()).unwrap();
-        let name = c"user.test";
-        // SAFETY: valid path/name and one-byte value pointers.
-        if unsafe { libc::setxattr(path.as_ptr(), name.as_ptr(), b"x".as_ptr().cast(), 1, 0) } < 0 {
-            return Err(std::io::Error::last_os_error());
-        }
-        Ok(())
-    }
-
-    #[cfg(target_os = "macos")]
-    fn set_xattr(path: &std::path::Path) -> std::io::Result<()> {
-        use std::{ffi::CString, os::unix::ffi::OsStrExt};
-        let path = CString::new(path.as_os_str().as_bytes()).unwrap();
-        let name = c"user.test";
-        // SAFETY: valid path/name and one-byte value pointers.
-        if unsafe { libc::setxattr(path.as_ptr(), name.as_ptr(), b"x".as_ptr().cast(), 1, 0, 0) }
-            < 0
-        {
-            return Err(std::io::Error::last_os_error());
-        }
-        Ok(())
     }
 }

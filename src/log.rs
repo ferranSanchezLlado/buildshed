@@ -324,12 +324,12 @@ fn extract(archive: &Path) -> Result<Result<()>> {
         Ok(Stamp::read(archive)?)
     };
     let before = stamp()?;
-    unpack(archive)?;
+    let (_, complete) = unpack(archive)?;
     Ok(stamp().and_then(|now| {
         if now != before {
             return Err("it changed meanwhile".into());
         }
-        if now.is_none() {
+        if now.is_none() || !complete {
             return Err("it has links, permissions or attributes that would be lost".into());
         }
         Ok(fs::remove_file(archive)?)

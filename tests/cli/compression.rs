@@ -253,25 +253,61 @@ fn recently_modified_files_are_not_compressed() {
 }
 
 #[test]
-#[cfg(unix)]
-fn a_round_trip_keeps_permissions_and_modification_time() {
-    use crate::common::age;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn a_round_trip_keeps_permissions_times_and_extended_attributes() {
+    use crate::common::{age, bin};
+    use rustix::fs::{XattrFlags, getxattr, setxattr};
     use std::os::unix::fs::PermissionsExt;
+    #[cfg(target_os = "macos")]
+    let names = [
+        "com.apple.quarantine",
+        "com.apple.metadata:kMDItemWhereFroms",
+        "com.apple.ResourceFork",
+        "user.empty",
+    ];
+    #[cfg(target_os = "linux")]
+    let names = ["user.origin", "user.empty"];
+    let value = |name: &str| match name {
+        "user.empty" => Vec::new(),
+        "com.apple.quarantine" => b"0081;5f000000;Safari;".to_vec(),
+        _ => b"\0value\n".repeat(300),
+    };
     let tmp = tempdir().unwrap();
-    let path = tmp.path().join("data.csv");
-    seeded(&path);
-    fs::set_permissions(&path, fs::Permissions::from_mode(0o664)).unwrap();
-    age(&path, 400);
+    let modes = [0o644, 0o664, 0o444, 0o755, 0o400];
+    let files = modes.map(|mode| tmp.path().join(format!("{mode:o}.csv")));
+    for (path, mode) in files.iter().zip(modes) {
+        seeded(path);
+        for name in names {
+            setxattr(path, name, &value(name), XattrFlags::empty()).unwrap();
+        }
+        fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
+        age(path, 400);
+    }
     let facts = |path: &Path| {
         let metadata = fs::metadata(path).unwrap();
-        (metadata.permissions().mode(), metadata.modified().unwrap())
+        let attributes = names.map(|name| {
+            let mut value = vec![0; 4096];
+            let length = getxattr(path, name, &mut value[..]).unwrap();
+            value.truncate(length);
+            value
+        });
+        assert_eq!(attributes, names.map(value));
+        (
+            metadata.permissions().mode(),
+            metadata.modified().unwrap(),
+            attributes,
+        )
     };
-    let expected = facts(&path);
-    let archive = tmp.path().join("data.csv.zst");
+    let archives = files
+        .each_ref()
+        .map(|path| path.with_added_extension("zst"));
+    let expected = files.each_ref().map(|path| facts(path));
     run_ok("clean", tmp.path(), COMPRESS);
-    assert_eq!(facts(&archive), expected);
-    run_ok("unpack", &archive, &[]);
-    assert_eq!(facts(&path), expected);
+    assert!(files.iter().all(|path| !path.exists()));
+    assert_eq!(archives.each_ref().map(|path| facts(path)), expected);
+    ok(bin().args(["restore", "--yes"]).arg(tmp.path()));
+    assert!(archives.iter().all(|path| !path.exists()));
+    assert_eq!(files.each_ref().map(|path| facts(path)), expected);
 }
 
 #[test]

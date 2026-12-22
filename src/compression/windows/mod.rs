@@ -43,11 +43,6 @@ pub(super) fn eligible_stamp(path: &Path) -> io::Result<Option<Stamp>> {
     Ok(read_stamp(path).unwrap_or(None))
 }
 
-/// Windows has no provenance policy here.
-pub(super) fn provenance_matches(_source: &Path, _archive: &Path) -> io::Result<bool> {
-    Ok(true)
-}
-
 /// No portable directory sync on Windows; publication relies on write-through.
 pub(super) fn sync_parent_dir(_: &Path) -> io::Result<()> {
     Ok(())
@@ -174,8 +169,10 @@ fn stamp(file: &File, standard: FILE_STANDARD_INFO, basic: FILE_BASIC_INFO) -> i
 }
 
 /// Give `to` the modification time of `from`; [`security_matches`] covers the rest.
-pub(super) fn copy_metadata(from: &File, to: &File) -> io::Result<()> {
-    to.set_modified(from.metadata()?.modified()?)
+/// Returns whether `to` now has everything.
+pub(super) fn copy_metadata(from: &File, to: &File) -> io::Result<bool> {
+    to.set_modified(from.metadata()?.modified()?)?;
+    Ok(true)
 }
 
 /// Allocated size in bytes, read from the handle.
