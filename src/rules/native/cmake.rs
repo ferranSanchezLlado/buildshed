@@ -20,7 +20,7 @@ pub(crate) fn conventional(ctx: &Context<'_>) -> Option<Match> {
 /// the file, and nothing beside it tells whether it was edited since. Zephyr's
 /// sysbuild configures each image in a directory of its own.
 fn build(output: &Path) -> Match {
-    let settings = any(output, &[".config", "sdkconfig"])
+    let settings = any(output, &["zephyr/.config", ".config", "sdkconfig"])
         || holds(output, |path| path.ends_with("zephyr/.config"), 2);
     Match::build("configure and build with the project's CMake options")
         .protected_if(settings, Protection::SavedSettings)
