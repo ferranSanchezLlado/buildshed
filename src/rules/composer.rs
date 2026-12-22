@@ -52,6 +52,8 @@ const PLUGIN_FILES: &[(&str, &[&str])] = &[
         "php-http/discovery",
         &["composer/GeneratedDiscoveryStrategy.php"],
     ),
+    // Without a configuration file, PHPUnit writes beside its own command.
+    ("phpunit/phpunit", &["bin/.phpunit.result.cache"]),
     // `simple-phpunit` installs PHPUnit there.
     ("symfony/phpunit-bridge", &["bin/.phpunit"]),
     ("symfony/runtime", &["autoload_runtime.php"]),
@@ -224,6 +226,7 @@ mod tests {
         );
         for installed in [
             "autoload.php",
+            "bin/.phpunit.result.cache",
             "bin/PHPUnit",
             "bin/PHPUnit.bat",
             "composer/ClassLoader.php",
