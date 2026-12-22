@@ -32,15 +32,17 @@ beside the sources:
 ```
 
 Purgo considers **only `cache/build.tsbuildinfo`** under this configuration.
-The TypeScript 5 metadata must name that output and a local root source whose
+The TypeScript 5 or 6 metadata must name that output and a local root source whose
 SHA-256 matches. `cache/` itself, adjacent cache files from older configurations,
 and emitted JavaScript are not authorized by this rule.
 
-The simple adjacent default (such as `tsconfig.tsbuildinfo` beside
-`tsconfig.json`) is also supported. Purgo does not execute TypeScript, resolve
-`extends`, or guess an implicit path relocated by `outDir` or `outFile`. Use
-strict JSON and a project-relative literal for the explicit setting. An
-unmatched file stays in place, even if its extension looks right.
+Purgo reads JSONC configs (comments and trailing commas) and strict JSON
+build info. Without `tsBuildInfoFile`, it checks TypeScript's default location:
+beside the config, or under `outDir` with the relative path from `rootDir` back
+to the config. For example, `outDir: "dist"` puts `tsconfig.tsbuildinfo` in
+`dist/`; adding `rootDir: "src"` moves it back beside the config. The directories
+recorded in the metadata must agree. Use project-relative literals. Purgo
+does not execute TypeScript, resolve `extends`, or infer an `outFile` layout.
 
 For a nested cache path, put the setting in the nearest `tsconfig.json`
 inside the scan root. Purgo does not enumerate every named config or look

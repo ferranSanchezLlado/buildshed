@@ -1,4 +1,4 @@
-//! TypeScript 5 incremental state (`.tsbuildinfo`) where the owning
+//! TypeScript 5/6 incremental state (`.tsbuildinfo`) where the owning
 //! `tsconfig.json` puts it, still matching the hash of a local root source.
 use crate::{
     fs::read_regular,
@@ -82,8 +82,11 @@ enum FileInfo {
 
 /// Where a config puts its build info.
 enum Layout {
-    /// Beside the config, as `NAME.tsbuildinfo`.
-    AdjacentDefault,
+    /// The compiler's default, with the expected directories relative to the project.
+    Default {
+        out_dir: Option<PathBuf>,
+        root_dir: Option<PathBuf>,
+    },
     /// At `compilerOptions.tsBuildInfoFile`.
     Explicit,
 }
@@ -105,27 +108,51 @@ fn config_claim(config: &Path, candidate: &Path) -> Option<Claim> {
         _ => return None,
     }
 
-    let config_json: Config = serde_json::from_slice(&read_regular(config, 256 * 1024)?).ok()?;
+    // tsconfig is JSONC (comments and trailing commas); generated metadata
+    // remains strict JSON. Deserialize directly so duplicate options still fail.
+    let bytes = read_regular(config, 256 * 1024)?;
+    let text = std::str::from_utf8(&bytes)
+        .ok()?
+        .trim_start_matches('\u{feff}');
+    let config_json: Config = serde_json_lenient::from_str(text).ok()?;
     if config_json.extends {
         return None;
     }
     let options = config_json.compiler_options;
     let (target, layout) = if let Some(literal) = options.ts_build_info_file {
-        let relative = literal_path(&literal)?;
-        if !relative
-            .components()
-            .all(|part| matches!(part, Component::Normal(_) | Component::CurDir))
-        {
-            return None;
-        }
+        let relative = resolve(Path::new(""), literal_file(&literal)?)?;
         (project.join(relative), Layout::Explicit)
     } else {
-        if redirects_default(&options) {
+        if options.out_file.is_some() {
             return None;
         }
+        let config_dir =
+            |text: &str| resolve(Path::new(""), literal_path(text).ok_or(())?).ok_or(());
+        let out_dir = options
+            .out_dir
+            .as_deref()
+            .map(config_dir)
+            .transpose()
+            .ok()?;
+        let root_dir = options
+            .root_dir
+            .as_deref()
+            .map(config_dir)
+            .transpose()
+            .ok()?;
+        // tsc places the config's name under outDir, preserving the path
+        // from rootDir back to the config. Never climb above the project.
+        let dir = match (&out_dir, &root_dir) {
+            (Some(out), Some(root)) => out.ancestors().nth(root.components().count())?,
+            (Some(out), None) => out.as_path(),
+            (None, _) => Path::new(""),
+        };
         (
-            config.with_extension("tsbuildinfo"),
-            Layout::AdjacentDefault,
+            project
+                .join(dir)
+                .join(config.file_name()?)
+                .with_extension("tsbuildinfo"),
+            Layout::Default { out_dir, root_dir },
         )
     };
     Some(
@@ -137,9 +164,16 @@ fn config_claim(config: &Path, candidate: &Path) -> Option<Claim> {
     )
 }
 
-/// These options move the default build-info location away from the config.
-fn redirects_default(options: &CompilerOptions) -> bool {
-    options.out_dir.is_some() || options.out_file.is_some() || options.root_dir.is_some()
+/// tsc records directories relative to the build-info file (e.g. `./`
+/// for outDir, `../src` for rootDir). Compare without following any links.
+fn agrees(expected: Option<&Path>, recorded: Option<&str>, info_dir: &Path) -> bool {
+    match (expected, recorded) {
+        (None, None) => true,
+        (Some(expected), Some(recorded)) => literal_path(recorded)
+            .and_then(|path| resolve(info_dir, path))
+            .is_some_and(|path| path == expected),
+        _ => false,
+    }
 }
 
 /// Finds the single config in scope that claims `candidate`: a same-named
@@ -167,14 +201,20 @@ fn owning_project<'a>(candidate: &'a Path, scope: &Path) -> Option<(&'a Path, La
     named
 }
 
+fn literal_file(value: &str) -> Option<&Path> {
+    match value.rsplit('/').next()? {
+        "" | "." | ".." => None,
+        _ => literal_path(value),
+    }
+}
+
 fn literal_path(value: &str) -> Option<&Path> {
     // Accept only forward-slash literals, with no template syntax or
     // platform-dependent roots (drive, UNC, URL).
-    let leaf = value.rsplit('/').next()?;
-    if value.contains(['\\', ':', '\0'])
+    if value.is_empty()
+        || value.contains(['\\', ':', '\0'])
         || value.starts_with('/')
         || value.contains("${")
-        || matches!(leaf, "" | "." | "..")
         || cfg!(windows)
             && value
                 .split('/')
@@ -185,21 +225,11 @@ fn literal_path(value: &str) -> Option<&Path> {
     Some(Path::new(value))
 }
 
-/// Resolves a recorded source name to a regular file inside `project`,
-/// without crossing a link or filesystem boundary.
-fn local_source(project: &Path, info_dir: &Path, source: &str) -> Option<PathBuf> {
-    let source = literal_path(source)?;
-    if !matches!(
-        source.extension().and_then(|e| e.to_str()),
-        Some("ts" | "tsx" | "mts" | "cts" | "js" | "jsx")
-    ) {
-        return None;
-    }
-
-    // tsc writes normalized paths relative to the build-info directory.
-    // Only leading parents are needed; never collapse a possible symlink detour.
-    let mut relative = info_dir.strip_prefix(project).ok()?.to_owned();
-    let mut parts = source.components().peekable();
+/// Resolve from a project-relative base without escaping it or collapsing
+/// symlink detours. Only tsc's leading `..` components can move up.
+fn resolve(base: &Path, path: &Path) -> Option<PathBuf> {
+    let mut relative = base.to_owned();
+    let mut parts = path.components().peekable();
     parts.next_if_eq(&Component::CurDir);
     while parts.next_if_eq(&Component::ParentDir).is_some() {
         if !relative.pop() {
@@ -212,7 +242,20 @@ fn local_source(project: &Path, info_dir: &Path, source: &str) -> Option<PathBuf
         };
         relative.push(name);
     }
+    Some(relative)
+}
 
+/// Resolves a recorded source name to a regular file inside `project`,
+/// without crossing a link or filesystem boundary.
+fn local_source(project: &Path, info_dir: &Path, source: &str) -> Option<PathBuf> {
+    let source = literal_file(source)?;
+    if !matches!(
+        source.extension().and_then(|e| e.to_str()),
+        Some("ts" | "tsx" | "mts" | "cts" | "js" | "jsx")
+    ) {
+        return None;
+    }
+    let relative = resolve(info_dir.strip_prefix(project).ok()?, source)?;
     let mut path = project.to_owned();
     let mut parent = EntryMetadata::read(project).ok()?;
     let mut parts = relative.iter().peekable();
@@ -228,7 +271,7 @@ fn local_source(project: &Path, info_dir: &Path, source: &str) -> Option<PathBuf
     Some(path)
 }
 
-/// Matches build info its owning config claims, recorded consistently by TypeScript 5,
+/// Matches build info its owning config claims, recorded consistently by TypeScript,
 /// whose first readable local root source still has the recorded hash.
 pub(crate) fn matches(path: &Path, scope: &Path) -> bool {
     let Some((project, layout)) = owning_project(path, scope) else {
@@ -248,27 +291,30 @@ pub(crate) fn matches(path: &Path, scope: &Path) -> bool {
     let Ok(info) = serde_json::from_slice::<BuildInfo>(&bytes) else {
         return false;
     };
-    let type_script_5 = info
-        .version
-        .strip_prefix("5.")
-        .and_then(|version| version.split_once('.'))
-        .is_some_and(|(minor, patch)| {
-            [minor, patch]
-                .iter()
-                .all(|part| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit()))
-        });
-    if !type_script_5 || info.file_names.len() != info.file_infos.len() {
+    let version = info.version.split_once('.').is_some_and(|(major, rest)| {
+        matches!(major, "5" | "6")
+            && rest.split_once('.').is_some_and(|(minor, patch)| {
+                crate::rules::digits(minor) && crate::rules::digits(patch)
+            })
+    });
+    if !version || info.file_names.len() != info.file_infos.len() {
         return false;
     }
     let consistent_options = match layout {
-        Layout::AdjacentDefault => {
-            info.options.ts_build_info_file.is_none() && !redirects_default(&info.options)
+        Layout::Default { out_dir, root_dir } => {
+            let Ok(dir) = parent.strip_prefix(project) else {
+                return false;
+            };
+            info.options.ts_build_info_file.is_none()
+                && info.options.out_file.is_none()
+                && agrees(out_dir.as_deref(), info.options.out_dir.as_deref(), dir)
+                && agrees(root_dir.as_deref(), info.options.root_dir.as_deref(), dir)
         }
         Layout::Explicit => info
             .options
             .ts_build_info_file
             .as_deref()
-            .and_then(literal_path)
+            .and_then(literal_file)
             .is_some_and(|recorded| parent.join(recorded) == path),
     };
     if !consistent_options {

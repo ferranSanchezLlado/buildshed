@@ -96,6 +96,91 @@ fn adjacent_default_is_removed_when_config_and_hash_still_match() {
 }
 
 #[test]
+fn typescript_6_jsonc_and_default_output_layouts_only_remove_matching_metadata() {
+    let tmp = tempdir().unwrap();
+    let root = tmp.path();
+    let cases = [
+        (
+            "out",
+            "dist/tsconfig.tsbuildinfo",
+            json!({"outDir":"./"}),
+            "",
+        ),
+        (
+            "dot",
+            "dist/tsconfig.tsbuildinfo",
+            json!({"outDir":"./","rootDir":".."}),
+            r#""rootDir":".","#,
+        ),
+        (
+            "src",
+            "tsconfig.tsbuildinfo",
+            json!({"outDir":"./dist","rootDir":"./src"}),
+            r#""rootDir":"src","#,
+        ),
+    ];
+    let mut expected = Vec::new();
+    for (name, candidate, recorded, root_dir) in cases {
+        let dir = root.join(name);
+        let config = format!(
+            r#"{{
+            // "extends": "ignored",
+            "compilerOptions": {{ "incremental": true, /* build */ {root_dir} "outDir": "./dist/", }},
+            "include": ["src/**/*.ts",],
+        }}"#
+        );
+        project(&dir, &config, candidate, None);
+        let path = dir.join(candidate);
+        let mut info: serde_json::Value =
+            serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        info["options"] = recorded;
+        info["version"] = json!("6.0.3");
+        write(&path, info.to_string());
+        write(&dir.join("dist/a.js"), b"keep");
+        expected.push(Path::new(name).join(candidate));
+    }
+    let mut found = candidates(root);
+    found.sort();
+    expected.sort();
+    assert_eq!(found, expected);
+    clean(root);
+    for path in expected {
+        assert!(!root.join(&path).exists());
+        let project = root.join(path.components().next().unwrap());
+        assert!(project.join("dist/a.js").exists());
+        assert!(project.join("src/a.ts").exists());
+    }
+}
+
+#[test]
+fn relocated_info_requires_consistent_directories_and_strict_generated_json() {
+    let candidate = "build/tsconfig.tsbuildinfo";
+    let tmp = fixture(
+        r#"{"compilerOptions":{"incremental":true,"outDir":"build/js","rootDir":"src"}}"#,
+        candidate,
+        None,
+    );
+    let root = tmp.path();
+    let path = root.join(candidate);
+    let mut info: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    for options in [
+        json!({}),
+        json!({"outDir":"./js","rootDir":"../../src"}),
+        json!({"outDir":"./other","rootDir":"../src"}),
+        json!({"outDir":"./js","rootDir":"../src","tsBuildInfoFile":"./tsconfig.tsbuildinfo"}),
+    ] {
+        info["options"] = options;
+        write(&path, info.to_string());
+        assert!(candidates(root).is_empty());
+    }
+    info["options"] = json!({"outDir":"./js","rootDir":"../src"});
+    write(&path, format!("// not generated\n{info}"));
+    preserves(root, candidate);
+    write(&path, info.to_string());
+    assert_eq!(candidates(root), [Path::new(candidate)]);
+}
+
+#[test]
 fn stale_or_mismatched_build_info_is_preserved() {
     let cases = [
         (
