@@ -38,6 +38,7 @@ mod composer;
 mod dart;
 pub(crate) mod file;
 mod go;
+mod godot;
 mod javascript;
 mod julia;
 mod jvm;
@@ -90,6 +91,7 @@ pub(crate) const TOOLS: &[&str] = &[
     "fpm",
     "gleam",
     "go",
+    "godot",
     "gradle",
     "java",
     "julia",
@@ -432,6 +434,7 @@ const RULES: &[(&str, Rule)] = &[
     ("sphinx", Rule::Check(sphinx::recognize)),
     ("ruby", Rule::Check(bundler::recognize)),
     ("dart", Rule::Check(dart::recognize)),
+    ("godot", Rule::Check(godot::recognize)),
     (
         "stack",
         Rule::build(

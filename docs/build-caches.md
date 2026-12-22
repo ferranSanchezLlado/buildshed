@@ -34,6 +34,7 @@
 | sbt meta-build | `sbt` | `project/target/` | `project/build.properties`, `build.sbt` in the project above, and the meta-build's `config-classes/` and `streams/` |
 | Gradle | `gradle` | `.gradle/buildOutputCleanup/` | Settings file plus `cache.properties`; the rest of `.gradle` stays |
 | Flutter | `dart` | `build/` | `pubspec.yaml`, and the `.last_build_id` that Flutter writes where it assembles an app. A release for Android, Apple or desktop systems, a store archive (`.ipa`, `.xcarchive`) or debug symbols (`.dSYM`, `.symbols`) keeps the directory, as with Gradle; a web build goes |
+| Godot 4 | `godot` | `.godot/imported/` | `project.godot`, and only files that Godot named after an asset and its hash, with the `.md5` records of their sources. The import of an asset you deleted goes too. The rest of `.godot/` stays: it may hold export passwords |
 | SwiftPM | `swift` | `.build/` | `Package.swift` plus the native build system's `build.db`, or its `workspace-state.json` and `debug.yaml`; or, for Swift 6's default Swift Build system, `workspace-state.json`, `manifest.pif` and `out/Intermediates.noindex/XCBuildData/build.db` |
 | AWS CDK | `cdk` | `cdk.out/` | `cdk.json`, plus the assembly's `manifest.json` and inner `cdk.out` version file. Another `output` directory is not recognized |
 | CocoaPods | `cocoapods` | `Pods/` | `Podfile`, and a `Pods/Manifest.lock` byte-for-byte equal to `Podfile.lock`. Edits made inside installed pods are lost, as with `node_modules/` |
@@ -58,7 +59,8 @@
 | `dart` | `.dart_tool/`, Flutter `build/`, build_runner and Flutter test caches |
 | `dotnet` | Restored `obj/` |
 | `go` | `vendor/`, but not those of Go itself. A module cache (`pkg/mod/`) stays, contents included |
-| `gradle`, `maven`, `sbt` | JVM build outputs and Gradle distributions above |
+| `gradle`, `maven`, `sbt` | JVM build outputs above, JVM build outputs and Gradle distributions above |
+| `godot` | `.godot/imported/` |
 | `java`, `ninja`, `object`, `scons`, `typescript` | Individual generated files (`.class`, Ninja logs, objects, `.sconsign.dblite`, `.tsbuildinfo`) |
 | `julia`, `pre-commit`, `terraform` | The caches above |
 | `snakemake` | Conda environments of a workflow |
