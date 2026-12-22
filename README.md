@@ -100,6 +100,9 @@ flowchart TD
   (`.app`, `.framework`, `.appex` and other bundle extensions, with an
   `Info.plist`), so nothing in it is cleaned, reviewed or compressed. An output
   that contains a built bundle, such as `target/`, is still removed whole.
+- **Installed packages.** A virtualenv or `node_modules` that is not itself a
+  candidate is not searched for outputs, apart from the caches of tools such as
+  webpack and Vite in `node_modules`.
 - **Unreadable is not empty.** A directory buildshed cannot read stays, and so does
   any output with an unreadable entry; the scan goes on.
 - **Stale worktrees.** Dirty, locked, detached and current worktrees stay, and an

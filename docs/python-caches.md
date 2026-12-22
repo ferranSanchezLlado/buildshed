@@ -13,6 +13,10 @@ them `dynamic` is not enough. Buildshed does not compare the list with what is
 installed, so packages added by hand go with the environment. One with an
 unexpected top-level entry, such as `notes.txt`, is kept as protected.
 
+Any other directory with a `pyvenv.cfg` is listed as protected and never entered:
+what looks like a build output inside, such as a `node_modules/` or a
+`__pycache__/`, belongs to an installed package.
+
 # Python pip wheel cache rule
 
 | Requirement | Evidence/check |

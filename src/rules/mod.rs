@@ -393,6 +393,17 @@ pub(crate) fn recognize(output: &Path, scope: &Path) -> crate::Result<Option<Rec
     Ok(None)
 }
 
+/// Whether `dir` is an installed package: anything in a `node_modules` but the
+/// caches of the project's own tools. What looks like a build output inside is
+/// what the package shipped, or what installing it built.
+pub(crate) fn installed_package(dir: &Path) -> bool {
+    layout(dir, &["node_modules", "*"]).is_some()
+        && !matches!(
+            dir.file_name().and_then(OsStr::to_str),
+            Some(".cache" | ".vite")
+        )
+}
+
 /// Exact filenames that mark a project; a nested one protects build output.
 const PROJECT_MANIFESTS: &[&str] = &[
     // Rust, PHP, Julia, Terraform, pre-commit

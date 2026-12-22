@@ -26,7 +26,7 @@ use crate::{
     protection::{self, KEEP_MARKER, Protection},
     rules::file as file_rules,
     rules::review::{self, ReviewFiles},
-    rules::{ToolFilter, WORKTREE},
+    rules::{self, ToolFilter, WORKTREE},
     vcs::{
         VerifiedWorktrees,
         worktrees::{self, Inspection, LinkedWorktree, inspect_registered},
@@ -307,7 +307,11 @@ impl Walker<'_> {
                 Decision::Unrecognized => (),
             }
         }
-        self.walk(path, metadata, allow_cleanup)
+        self.walk(
+            path,
+            metadata,
+            allow_cleanup && !rules::installed_package(path),
+        )
     }
 
     fn visit_file(

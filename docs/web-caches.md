@@ -4,7 +4,8 @@ These rules intentionally recognize only project-local cache locations and
 require an exact package key in the nearest `package.json` dependency,
 devDependency, or optionalDependency map. A similarly named directory by
 itself is not sufficient. `node_modules` is not required to be independently
-eligible for removal; the nested cache is matched on its own. Symlink safety
+eligible for removal; the nested cache is matched on its own. Nothing else inside
+a `node_modules` is: it belongs to an installed package. Symlink safety
 and keep rules remain enforced by the scanner/removal layer.
 
 | Cache location | Required manifest evidence | Primary-source reference |

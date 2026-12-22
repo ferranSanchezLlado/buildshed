@@ -156,6 +156,7 @@ pub(crate) enum Protection {
     ApplicationBundle,
     Unreadable,
     SeparateCheckout,
+    Virtualenv,
     // Why a file is only listed for review.
     LargeFile,
     LooksGenerated,
@@ -188,6 +189,7 @@ impl fmt::Display for Protection {
             Self::ApplicationBundle => "application bundle",
             Self::Unreadable => "unreadable",
             Self::SeparateCheckout => "separate Git checkout; scan it directly",
+            Self::Virtualenv => "virtualenv without a known way to recreate it",
             Self::LargeFile => "large file",
             Self::LooksGenerated => "looks generated",
             Self::InterruptedRun => "left by an interrupted run",

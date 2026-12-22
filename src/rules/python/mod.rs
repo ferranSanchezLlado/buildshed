@@ -15,29 +15,6 @@ const CACHEDIR_SIGNATURE: &[u8; 43] = b"Signature: 8a477f597d28d172789f06886806b
 /// Matches virtual environments and source-backed Python/tool cache directories.
 pub(super) fn recognize(ctx: &Context<'_>) -> crate::Result<Option<Match>> {
     Ok(match ctx.name {
-        ".venv" | "venv"
-            if file(ctx.output, "pyvenv.cfg")
-                && (any(
-                    ctx.parent,
-                    &[
-                        "requirements.txt",
-                        "uv.lock",
-                        "poetry.lock",
-                        "Pipfile.lock",
-                        "pdm.lock",
-                        "pylock.toml",
-                    ],
-                ) || declares_dependencies(ctx.parent)) =>
-        {
-            let venv = Match::cache(
-                "recreate the virtualenv and install the project's declared dependencies",
-            );
-            Some(if only_venv_entries(ctx.output)? {
-                venv
-            } else {
-                venv.protected(Protection::UnexpectedEntry)
-            })
-        }
         ".pytest_cache" if has_valid_tag(ctx.output)? && file(ctx.output, "README.md") => {
             Some(Match::cache("pytest"))
         }
@@ -62,7 +39,34 @@ pub(super) fn recognize(ctx: &Context<'_>) -> crate::Result<Option<Match>> {
         {
             Some(Match::build("rerun Ruff to recreate its cache"))
         }
+        _ if file(ctx.output, "pyvenv.cfg") => Some(virtualenv(ctx)?),
         _ => None,
+    })
+}
+
+/// Lock and requirements files that say what a virtualenv held.
+const VENV_MANIFESTS: &[&str] = &[
+    "requirements.txt",
+    "uv.lock",
+    "poetry.lock",
+    "Pipfile.lock",
+    "pdm.lock",
+    "pylock.toml",
+];
+
+/// Claims every virtualenv, so that nothing installed in it is mistaken for a
+/// project's output, but offers only one that the project beside it describes.
+fn virtualenv(ctx: &Context<'_>) -> std::io::Result<Match> {
+    let venv =
+        Match::cache("recreate the virtualenv and install the project's declared dependencies");
+    let described = matches!(ctx.name, ".venv" | "venv")
+        && (any(ctx.parent, VENV_MANIFESTS) || declares_dependencies(ctx.parent));
+    Ok(if !described {
+        venv.protected(Protection::Virtualenv)
+    } else if only_venv_entries(ctx.output)? {
+        venv
+    } else {
+        venv.protected(Protection::UnexpectedEntry)
     })
 }
 
@@ -289,8 +293,9 @@ mod tests {
             ("[project]\ndependencies = ['idna'", false),
         ] {
             fs::write(parent.join("pyproject.toml"), manifest).unwrap();
-            let found = recognize(&output, &parent).unwrap();
-            assert_eq!(found.is_some(), expected, "{manifest}");
+            let found = recognize(&output, &parent).unwrap().unwrap();
+            let protection = (!expected).then_some(Protection::Virtualenv);
+            assert_eq!(found.rule.protection, protection, "{manifest}");
         }
     }
 

@@ -1,7 +1,7 @@
 //! Safety guarantees that keep otherwise recognizable outputs from being deleted.
 
-use crate::common::{buildshed, cargo_project, clean, node_output, ok, run_ok, write};
-use std::fs;
+use crate::common::{buildshed, candidates, cargo_project, clean, node_output, ok, run_ok, write};
+use std::{fs, path::Path};
 use tempfile::tempdir;
 
 #[test]
@@ -176,4 +176,51 @@ fn a_bundle_is_refused_as_the_scan_root_and_above_it() {
         assert!(String::from_utf8_lossy(&output.stderr).contains("application bundle"));
     }
     assert!(project.join("target").exists());
+}
+
+/// Packages ship files that look like build outputs, a whole `node_modules` included.
+#[test]
+fn nothing_inside_an_unclaimed_virtualenv_is_a_candidate() {
+    let temp = tempdir().unwrap();
+    let root = temp.path();
+    let shipped = "env/lib/python3.14/site-packages/pkg/templates/node";
+    node_output(&root.join(shipped), 16);
+    assert_eq!(
+        candidates(root),
+        [root
+            .join(shipped)
+            .join("node_modules")
+            .strip_prefix(root)
+            .unwrap()]
+    );
+    write(&root.join("env/pyvenv.cfg"), "");
+    let report = run_ok("clean", root, &["--verbose"]);
+    assert!(
+        report.contains("\"env\"  [virtualenv without a known way to recreate it]"),
+        "{report}"
+    );
+    assert!(
+        root.join(shipped)
+            .join("node_modules/lib/index.js")
+            .exists()
+    );
+}
+
+#[test]
+fn only_tool_caches_are_candidates_inside_an_unclaimed_node_modules() {
+    let temp = tempdir().unwrap();
+    let root = temp.path();
+    write(
+        &root.join("package.json"),
+        r#"{"devDependencies":{"webpack":"5"}}"#,
+    );
+    write(&root.join("node_modules/.cache/webpack/0.pack"), "");
+    for package in [
+        "native",
+        "@scope/native",
+        ".pnpm/native@1/node_modules/native",
+    ] {
+        cargo_project(&root.join("node_modules").join(package));
+    }
+    assert_eq!(candidates(root), [Path::new("node_modules/.cache/webpack")]);
 }

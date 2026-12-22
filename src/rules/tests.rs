@@ -322,8 +322,9 @@ fn rules_accept_signatures_and_reject_near_misses() {
         for marker in *markers {
             let path = path_for(marker);
             fs::rename(&path, &held).unwrap();
+            let found = recognize(&output, &rule_parent).unwrap();
             assert!(
-                recognize(&output, &rule_parent).unwrap().is_none(),
+                found.is_none_or(|found| found.rule.protection.is_some()),
                 "{name} without {marker}"
             );
             fs::rename(&held, path).unwrap();
