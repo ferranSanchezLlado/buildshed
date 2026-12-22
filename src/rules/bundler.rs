@@ -1,12 +1,12 @@
 //! Ruby outputs: Jekyll and Bootsnap caches, and installed Bundler gems.
-use super::{Context, Match, directory, file, layout, lower_hex};
+use super::{Context, Match, directory, file, layout, lower_hex, owner};
 use std::{fs, path::Path};
 
 pub(super) fn recognize(ctx: &Context<'_>) -> Option<Match> {
     let (parent, output) = (ctx.parent, ctx.output);
     match ctx.name {
         ".jekyll-cache"
-            if file(parent, "Gemfile")
+            if owner(parent, ctx.scope, &["Gemfile"]).is_some()
                 && file(parent, "_config.yml")
                 && file(output, ".gitignore")
                 && directory(output, "Jekyll/Cache/Jekyll--Cache") =>

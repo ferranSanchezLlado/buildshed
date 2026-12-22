@@ -77,11 +77,13 @@ const PLUGIN_FILES: &[(&str, &[&str])] = &[
     ("yiisoft/yii2-composer", &["yiisoft/extensions.php"]),
 ];
 
+const PHPUNIT_CONFIG: &[&str] = &["phpunit.xml", "phpunit.dist.xml", "phpunit.xml.dist"];
+
 /// Matches PHPUnit's result cache directory.
 pub(super) fn phpunit(ctx: &Context<'_>) -> Option<Match> {
     (ctx.name == ".phpunit.cache"
         && file(ctx.parent, "composer.json")
-        && any(ctx.parent, &["phpunit.xml", "phpunit.xml.dist"])
+        && any(ctx.parent, PHPUNIT_CONFIG)
         && file(ctx.output, "test-results"))
     .then(|| Match::build("rerun the PHPUnit test suite"))
 }

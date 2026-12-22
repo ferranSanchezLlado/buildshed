@@ -9,7 +9,11 @@ use std::{ffi::OsStr, path::Path};
 pub(super) fn recognize(ctx: &Context<'_>) -> Option<Match> {
     let (parent, output) = (ctx.parent, ctx.output);
     match ctx.name {
-        ".dart_tool" if file(parent, "pubspec.yaml") && file(output, "package_config.json") => {
+        // A member of a workspace has a reference to it instead.
+        ".dart_tool"
+            if file(parent, "pubspec.yaml")
+                && any(output, &["package_config.json", "pub/workspace_ref.json"]) =>
+        {
             // sqflite's default databases and the browser profile of `flutter run`.
             let data = any(output, &["sqflite_common_ffi/", "chrome-device/"]);
             Some(

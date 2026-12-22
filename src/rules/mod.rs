@@ -333,6 +333,16 @@ const RULES: &[(&str, Rule)] = &[
             "rerun the Gradle build",
         ),
     ),
+    // Hashes and history of one Gradle version, never all of `.gradle`.
+    (
+        "gradle",
+        Rule::build(
+            ".gradle/*",
+            &["settings.gradle", "settings.gradle.kts"],
+            &["fileHashes/fileHashes.lock"],
+            "rerun the Gradle build",
+        ),
+    ),
     ("lean", Rule::Check(lean::recognize)),
     ("lean", Rule::Check(toolchains::lean)),
     ("rustup", Rule::Check(toolchains::rustup)),

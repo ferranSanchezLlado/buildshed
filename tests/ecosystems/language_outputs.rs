@@ -69,6 +69,25 @@ const OUTPUTS: &[(&str, &str, &[&str])] = &[
         &["0.19.3/d.dat", "0.19.3/i.dat", "0.19.3/o.dat"],
     ),
     (
+        ".gradle/9.9.4",
+        "settings.gradle.kts",
+        &["fileHashes/fileHashes.lock", "gc.properties"],
+    ),
+    (
+        ".dart_tool",
+        "pubspec.yaml",
+        &["pub/workspace_ref.json", "build/generated/a.g.dart"],
+    ),
+    (
+        "docs/.jekyll-cache",
+        "Gemfile",
+        &[
+            ".gitignore",
+            "Jekyll/Cache/Jekyll--Cache/b7/9606fb",
+            "../_config.yml",
+        ],
+    ),
+    (
         "output",
         "spago.yaml",
         &[
