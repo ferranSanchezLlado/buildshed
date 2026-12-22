@@ -219,7 +219,7 @@ fn self_ignoring(dir: &Path) -> bool {
     };
     let mut rules = bytes
         .split(|&byte| byte == b'\n')
-        .map(|line| line.trim_ascii())
+        .map(|line| line.trim_ascii_end())
         .filter(|line| !line.is_empty() && !line.starts_with(b"#"));
     rules.next() == Some(b"*") && rules.next().is_none()
 }
@@ -289,6 +289,10 @@ mod tests {
                 .unwrap()
         };
         assert_eq!(check(), None);
+
+        // Git takes a leading space literally.
+        fs::write(cache.join(".gitignore"), " *\n").unwrap();
+        assert_eq!(check(), Some(Protection::NotIgnored));
 
         fs::write(cache.join(".gitignore"), "*\n!README.md\n").unwrap();
         assert_eq!(check(), Some(Protection::NotIgnored));
