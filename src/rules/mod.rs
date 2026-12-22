@@ -303,6 +303,13 @@ const RULES: &[(&str, Rule)] = &[
         "meson",
         Rule::Holding(&["meson-info"], native::meson::configured),
     ),
+    (
+        "meson",
+        Rule::Holding(
+            &[".meson-subproject-wrap-hash.txt"],
+            native::meson::subproject,
+        ),
+    ),
     ("julia", Rule::Fallible(julia::recognize)),
     ("terraform", Rule::Check(terraform::recognize)),
     ("pre-commit", Rule::Check(python::pre_commit::recognize)),

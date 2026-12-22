@@ -1,5 +1,8 @@
 //! Meson build directories under any name, by what their introspection records.
-use crate::rules::{Context, Match, ancestors_in_scope, file, read_json};
+use crate::fs::{EntryMetadata, tree};
+use crate::protection::Protection;
+use crate::rules::{Context, Match, ancestors_in_scope, file, read_json, read_text};
+use sha2::{Digest, Sha256};
 use std::path::Path;
 
 pub(crate) const HINT: &str = "meson setup and compile";
@@ -27,11 +30,47 @@ pub(crate) fn configured(ctx: &Context<'_>) -> Option<Match> {
         .then(|| Match::build(HINT))
 }
 
+/// Matches `subprojects/<directory>` that Meson unpacked for a `.wrap` file beside it.
+///
+/// Meson writes the hash of that file last, so whatever is newer was changed
+/// since. A wrap that redirects into the directory cannot be read without it.
+pub(in crate::rules) fn subproject(ctx: &Context<'_>) -> Option<Match> {
+    let stamp = ".meson-subproject-wrap-hash.txt";
+    let project = ctx.project(&["subprojects"])?;
+    if !file(ctx.output, stamp) || !file(project, "meson.build") {
+        return None;
+    }
+    let stamp = ctx.output.join(stamp);
+    let hash = read_text(&stamp, 128)?;
+    let mut unpacked = false;
+    for entry in std::fs::read_dir(ctx.parent).ok()? {
+        let path = entry.ok()?.path();
+        if path.extension().is_none_or(|extension| extension != "wrap") {
+            continue;
+        }
+        let wrap = read_text(&path, 64 * 1024)?;
+        if wrap.contains("[wrap-redirect]") && wrap.contains(&format!("{}/", ctx.name)) {
+            return None;
+        }
+        unpacked |= wrap.contains("[wrap-file]")
+            && wrap.contains("source_url")
+            && hash.trim_end() == format!("{:x}", Sha256::digest(&wrap));
+    }
+    let written = EntryMetadata::read(&stamp).ok()?.modified;
+    let unmodified = matches!(
+        tree::tree_size(ctx.output, tree::TreeKind::Contents),
+        Ok(tree::Measurement::Bytes(size)) if size.newest <= written
+    );
+    unpacked.then(|| {
+        Match::cache("meson subprojects download")
+            .protected_if(!unmodified, Protection::ModifiedDependency)
+    })
+}
+
 #[cfg(test)]
 mod tests {
-    use super::configured;
-    use crate::rules::Context;
-    use std::{fs, path::Path};
+    use super::*;
+    use std::fs;
     use tempfile::tempdir;
 
     fn info(source: &Path, build: &Path) -> String {
@@ -86,5 +125,37 @@ mod tests {
         fs::write(&json, "not json").unwrap();
         fs::write(project.join("meson.build"), "").unwrap();
         assert!(configured(&context(&project)).is_none());
+    }
+
+    #[test]
+    fn a_subproject_goes_unless_changed_or_needed_by_another_wrap() {
+        let tmp = tempdir().unwrap();
+        let subprojects = tmp.path().join("subprojects");
+        let output = subprojects.join("glib-2.90.0");
+        fs::create_dir_all(&output).unwrap();
+        fs::write(tmp.path().join("meson.build"), "").unwrap();
+        let wrap = "[wrap-file]\ndirectory = glib-2.90.0\nsource_url = https://example.com/a\n";
+        fs::write(subprojects.join("glib.wrap"), wrap).unwrap();
+        fs::write(output.join("meson.build"), "").unwrap();
+        let found = || {
+            crate::rules::recognize(&output, tmp.path())
+                .unwrap()
+                .map(|found| found.rule.protection)
+        };
+        let stamp = output.join(".meson-subproject-wrap-hash.txt");
+        fs::write(&stamp, "0".repeat(64)).unwrap();
+        assert_eq!(found(), None);
+        fs::write(&stamp, format!("{:x}\n", Sha256::digest(wrap))).unwrap();
+        assert_eq!(found(), Some(None));
+        let changed = std::time::SystemTime::now() + std::time::Duration::from_secs(60);
+        let source = fs::File::create(output.join("glib.c")).unwrap();
+        source.set_modified(changed).unwrap();
+        assert_eq!(found(), Some(Some(Protection::ModifiedDependency)));
+        fs::remove_file(output.join("glib.c")).unwrap();
+        fs::write(&stamp, fs::read(&stamp).unwrap()).unwrap();
+        assert_eq!(found(), Some(None));
+        let redirect = "[wrap-redirect]\nfilename = glib-2.90.0/subprojects/pcre2.wrap\n";
+        fs::write(subprojects.join("pcre2.wrap"), redirect).unwrap();
+        assert_eq!(found(), None);
     }
 }
