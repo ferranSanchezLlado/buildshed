@@ -57,6 +57,7 @@ mod tests {
             }
             for marker in entry.markers {
                 assert!(entry.recognize(&ctx).is_none(), "{name} before {marker}");
+                let (marker, text) = marker.split_once('=').unwrap_or((marker, ""));
                 let path = output.join(marker.trim_end_matches('/'));
                 if marker.ends_with('/') {
                     fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -66,7 +67,11 @@ mod tests {
                     fs::create_dir_all(path).unwrap();
                 } else {
                     fs::create_dir_all(path.parent().unwrap()).unwrap();
-                    fs::write(path, "").unwrap();
+                    if !text.is_empty() {
+                        fs::write(&path, "other").unwrap();
+                        assert!(entry.recognize(&ctx).is_none(), "{name} other {marker}");
+                    }
+                    fs::write(path, text).unwrap();
                 }
             }
             assert_eq!(entry.recognize(&ctx), Some((entry.kind)(entry.hint)));

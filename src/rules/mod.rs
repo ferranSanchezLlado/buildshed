@@ -321,12 +321,7 @@ const RULES: &[(&str, Rule)] = &[
     ),
     (
         "dune",
-        Rule::build(
-            "_build",
-            &["dune-project"],
-            &[".db", ".digest-db"],
-            "dune build",
-        ),
+        Rule::build("_build", &["dune-project"], &[".db=DUNE-"], "dune build"),
     ),
     (
         "cabal",
@@ -702,11 +697,24 @@ fn read_json(path: &Path, limit: u64) -> Option<serde_json::Value> {
 }
 
 /// Tests for a regular file beneath `dir`, or a directory when `name` ends in `/`.
+/// In `NAME=TEXT` the file must also begin with `TEXT`.
 fn marker(dir: &Path, name: &str) -> bool {
+    if let Some((name, text)) = name.split_once('=') {
+        return file(dir, name) && begins_with(&dir.join(name), text.as_bytes());
+    }
     match name.strip_suffix('/') {
         Some(name) => directory(dir, name),
         None => file(dir, name),
     }
+}
+
+/// Tests whether the regular file at `path` begins with `text`.
+fn begins_with(path: &Path, text: &[u8]) -> bool {
+    use std::io::Read;
+    let mut start = Vec::new();
+    crate::fs::open_regular(path)
+        .and_then(|file| file.take(text.len() as u64).read_to_end(&mut start))
+        .is_ok_and(|_| start == text)
 }
 
 /// Returns true if any [`marker`] exists beneath `dir`.

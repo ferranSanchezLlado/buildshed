@@ -19,7 +19,7 @@ use crate::{
     fs::{
         EntryKind, EntryMetadata,
         list::{Entry, list},
-        unreadable,
+        read_regular, unreadable,
     },
     protection::{KEEP_MARKER, Protection, holds_git_data, metadata_name},
     rules,
@@ -119,9 +119,12 @@ fn directory_size(dir: &Path, metadata: &EntryMetadata, kind: TreeKind) -> io::R
 
 /// Manifests a build tool wrote itself don't mark a nested project: CMake's
 /// Makefiles, and the CMake projects Meson generates to look up dependencies.
-/// The first bytes of the file must say so.
+/// The first bytes of the file must say so. Dune copies those of the project.
 fn generated_manifest(dir: &Path, name: &OsStr) -> bool {
     use std::io::Read;
+    if dir.ancestors().any(dune_context) {
+        return true;
+    }
     let private = |dir: &Path| dir.ends_with("meson-private");
     let meson = name == "CMakeLists.txt" && dir.parent().is_some_and(private);
     if !meson && name != "Makefile" {
@@ -146,6 +149,26 @@ fn generated_manifest(dir: &Path, name: &OsStr) -> bool {
         })
 }
 
+/// Whether `dir` is the default context in Dune's `_build`, or what it installs.
+/// Dune deletes whatever else it finds there, but nothing elsewhere in `_build`.
+fn dune_context(dir: &Path) -> bool {
+    (dir.ends_with("_build/default") || dir.ends_with("_build/install"))
+        && dir.parent().is_some_and(|build| rules::file(build, ".db"))
+}
+
+/// Whether `dir/name` is what Dune writes to stop Git and Mercurial from looking
+/// for a repository above its sandboxes: an empty `.git`, and an `.hg` with
+/// nothing but this `requires`.
+fn dune_guard(dir: &Path, name: &OsStr) -> bool {
+    let path = dir.join(name);
+    dir.ends_with("_build/.sandbox")
+        && (name == ".git" && read_regular(&path, 0).is_some()
+            || name == ".hg"
+                && list(&path).is_ok_and(|entries| entries.len() == 1)
+                && read_regular(&path.join("requires"), 64)
+                    .is_some_and(|text| text == b"Escaping the Dune sandbox"))
+}
+
 /// Checks and measures one entry of `dir`.
 fn entry_size(
     dir: &Path,
@@ -157,7 +180,7 @@ fn entry_size(
         return Ok(Protected(Protection::KeepMarker));
     }
     let worktree_pointer = kind == TreeKind::LinkedCheckoutRoot && name == ".git";
-    if !worktree_pointer && metadata_name(&name) {
+    if !worktree_pointer && metadata_name(&name) && !dune_guard(dir, &name) {
         return Ok(Protected(Protection::VersionControlMetadata));
     }
     if kind == TreeKind::BuildOutput
