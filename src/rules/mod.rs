@@ -39,6 +39,7 @@ mod julia;
 mod jvm;
 mod lean;
 pub(crate) mod native;
+mod pixi;
 mod platform;
 mod python;
 pub(crate) mod review;
@@ -83,6 +84,7 @@ pub(crate) const TOOLS: &[&str] = &[
     "node",
     "object",
     "php",
+    "pixi",
     "platformio",
     "pre-commit",
     "python",
@@ -370,6 +372,7 @@ const RULES: &[(&str, Rule)] = &[
         ),
     ),
     ("cocoapods", Rule::Check(cocoapods::recognize)),
+    ("pixi", Rule::Check(pixi::recognize)),
     ("ruby", Rule::Check(bundler::recognize)),
     ("dart", Rule::Check(dart::recognize)),
     (
@@ -481,9 +484,10 @@ const PROJECT_MANIFESTS: &[&str] = &[
     "Gemfile",
     "pubspec.yaml",
     "DESCRIPTION",
-    // CocoaPods, AWS CDK, PlatformIO, vcpkg
+    // CocoaPods, AWS CDK, Pixi, PlatformIO, vcpkg
     "Podfile",
     "cdk.json",
+    "pixi.toml",
     "platformio.ini",
     "vcpkg.json",
 ];
