@@ -23,6 +23,7 @@ use crate::{
 use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeMap,
+    ffi::OsStr,
     fs::{self, File},
     io::Write,
     path::{Path, PathBuf},
@@ -58,8 +59,6 @@ pub(crate) enum Record {
         #[serde(with = "native_path")]
         owner: PathBuf,
         branch: String,
-        /// Where the branch was, in case it has moved since.
-        head: String,
     },
 }
 
@@ -208,12 +207,16 @@ impl Restore {
                         restore.rebuild.entry(hint).or_default().push(relative);
                     }
                 }
-                Record::Worktree { owner, branch, .. } => restore.worktrees.push(format!(
-                    "git -C {} worktree add -- {} {}",
-                    quoted(&shown.join(owner).to_string_lossy()),
-                    quoted(&shown.join(relative).to_string_lossy()),
-                    quoted(&branch)
-                )),
+                Record::Worktree { owner, branch, .. } => {
+                    let (owner, path) = (shown.join(owner), shown.join(relative));
+                    let quoted = [owner.as_os_str(), path.as_os_str(), branch.as_ref()].map(quoted);
+                    restore.worktrees.push(match quoted {
+                        [Some(owner), Some(path), Some(branch)] => {
+                            format!("git -C {owner} worktree add -- {path} {branch}")
+                        }
+                        _ => format!("add {path:?} by hand, from branch {branch:?} of {owner:?}"),
+                    });
+                }
             }
         }
         Ok(restore)
@@ -267,17 +270,13 @@ impl Restore {
     }
 }
 
-/// `text` as one literal shell argument, with control characters escaped.
-fn quoted(text: &str) -> String {
-    let mut quoted = String::from("'");
-    for char in text.chars() {
-        match char {
-            '\'' => quoted.push_str(r"'\''"),
-            '"' | '\\' => quoted.push(char),
-            _ => quoted.extend(char.escape_debug()),
-        }
-    }
-    quoted + "'"
+/// `text` as one literal shell argument, unless it is not Unicode or holds
+/// characters that change how a terminal shows the rest.
+fn quoted(text: &OsStr) -> Option<String> {
+    let text = text.to_str()?;
+    let hostile =
+        |c: char| c.is_control() || matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}');
+    (!text.contains(hostile)).then(|| format!("'{}'", text.replace('\'', r"'\''")))
 }
 
 #[cfg(test)]
@@ -287,7 +286,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn non_utf8_paths_survive_the_log_even_after_a_line_cut_short() {
-        use std::{ffi::OsStr, os::unix::ffi::OsStrExt};
+        use std::os::unix::ffi::OsStrExt;
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path().canonicalize().unwrap();
         let odd = || Path::new(OsStr::from_bytes(b"x\xff/\xfe")).to_owned();
@@ -306,14 +305,19 @@ mod tests {
     }
 
     #[test]
-    fn a_quoted_argument_is_literal_and_printable() {
+    fn a_quoted_argument_is_literal_or_refused() {
         for (text, expected) in [
-            ("a b", "'a b'"),
-            ("$(x)`y`\"\\", "'$(x)`y`\"\\'"),
-            ("it's; rm", r"'it'\''s; rm'"),
-            ("\u{1b}[2J\n\u{202e}", r"'\u{1b}[2J\n\u{202e}'"),
+            ("$(x)`y`\"\\", Some("'$(x)`y`\"\\'")),
+            ("it's; rm", Some(r"'it'\''s; rm'")),
+            // Combining marks and emoji selectors belong to the name.
+            (
+                "cafe\u{301} हि ❤\u{fe0f}",
+                Some("'cafe\u{301} हि ❤\u{fe0f}'"),
+            ),
+            ("\u{1b}[2J", None),
+            ("a\u{202e}b", None),
         ] {
-            assert_eq!(quoted(text), expected);
+            assert_eq!(quoted(text.as_ref()).as_deref(), expected);
         }
     }
 }

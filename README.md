@@ -222,7 +222,8 @@ REBUILD   "npm ci"
 - An archive is removed once its file is unpacked and on disk. A file that exists is
   never replaced, and a damaged archive stays, with an error, while the rest go on.
 - `restore` prints commands and never runs them. They come from the log, so read
-  them first if the tree came from someone else.
+  them first if the tree came from someone else. A worktree whose path or branch a
+  terminal would not show as it is gets no command.
 - Outputs of a removed worktree are listed once it exists again, so run `restore`
   again after adding it.
 - The log belongs to the directory you clean: run `clean` on the directory you

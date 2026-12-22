@@ -179,10 +179,6 @@ impl Measured {
         &self.candidate.branch
     }
 
-    pub(crate) fn head(&self) -> std::borrow::Cow<'_, str> {
-        String::from_utf8_lossy(&self.candidate.head)
-    }
-
     /// Revalidate both eligibility and the age cutoff just before invoking Git.
     pub(crate) fn remove(&self, root: &Path, cutoff: Cutoff) -> Result<()> {
         let current = match fresh_registration(self.owner(), self.path())? {

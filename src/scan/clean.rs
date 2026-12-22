@@ -109,7 +109,6 @@ impl Plan {
                         path,
                         owner: display_path(root, item.owner()).to_owned(),
                         branch: item.branch().to_owned(),
-                        head: item.head().into_owned(),
                     };
                 }
             };

@@ -117,6 +117,8 @@ fn a_hostile_or_damaged_log_cannot_reach_outside_or_stop_the_rest() {
         r#"{"type":"deleted","path":{"text":"a/../../x"},"hint":"x"}"#.to_owned(),
         r#"{"type":"worktree","path":{"text":"w"},"owner":{"text":".."},"branch":"b","head":""}"#
             .to_owned(),
+        r#"{"type":"worktree","path":{"text":"w\u202e"},"owner":{"text":""},"branch":"b"}"#
+            .to_owned(),
         r#"{"type":"future","path":{"text":"good"}}"#.to_owned(),
         r#"{"type":"compr"#.to_owned(),
         "\u{0}\u{1b}[2J".to_owned(),
@@ -134,6 +136,8 @@ fn a_hostile_or_damaged_log_cannot_reach_outside_or_stop_the_rest() {
     assert!(!output.status.success());
     assert!(stderr.contains("ignored 7 invalid lines"), "{stderr}");
     assert!(stdout.contains("UNPACKED  \"good\"\n"), "{stdout}");
+    let by_hand = r#"w\u{202e}" by hand, from branch "b" of "#;
+    assert!(stdout.contains(by_hand), "{stdout}");
     assert!(stdout.ends_with("REBUILD   \"\\u{1b}[2J\\nmake\"\n          \"t\"\n"));
     assert_eq!(fs::read(root.join("good")).unwrap(), b"data");
     assert_eq!(fs::read(root.join("both")).unwrap(), b"newer");
