@@ -125,6 +125,50 @@ fn incompressible_files_and_existing_outputs_are_preserved() {
 
 #[test]
 #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+fn reviewed_files_say_why_they_are_not_compressed() {
+    use crate::common::{git, write};
+    let tmp = tempdir().unwrap();
+    let root = tmp.path();
+    git(root, &["init", "-q"]);
+    write(&root.join(".gitignore"), "*.log\ndata*\n");
+    let expected = [
+        ("tracked", "tracked_files"),
+        ("untracked", "not_ignored"),
+        ("server.log", "archive_not_ignored"),
+        ("data", "archive_name_unavailable"),
+        ("data.zst", "already_archived"),
+        ("kept/data", "excluded_from_cleanup"),
+    ];
+    for (name, _) in expected {
+        write(&root.join(name), [b'x'; 2048]);
+    }
+    write(&root.join("kept/.buildshedkeep"), "");
+    write(&root.join(".DS_Store"), "small");
+    git(root, &["add", "tracked"]);
+
+    let reasons = |flags: &[&str]| {
+        let mut flags = flags.to_vec();
+        flags.extend(["--large", "1KiB"]);
+        let rows = scan_json(root, &flags);
+        assert_eq!(rows.iter().filter(|row| row["type"] == "review").count(), 7);
+        move |name: &str| {
+            let path = Path::new(name).components().collect::<std::path::PathBuf>();
+            let row = rows
+                .iter()
+                .find(|row| row["path"]["text"] == path.to_str().unwrap());
+            row.unwrap()["reason"].as_str().unwrap().to_owned()
+        }
+    };
+    let (compress, plain) = (reasons(&["--compress"]), reasons(&[]));
+    for (name, reason) in expected {
+        assert_eq!(compress(name), reason, "{name}");
+        assert_eq!(plain(name), "large_file", "{name}");
+    }
+    assert_eq!(plain(".DS_Store"), "looks_generated");
+}
+
+#[test]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 fn keep_marker_protects_files_from_compression() {
     let tmp = tempdir().unwrap();
     let root = tmp.path();

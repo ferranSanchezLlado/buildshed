@@ -56,8 +56,15 @@ enum FileDecision {
 pub(super) enum Finding {
     Candidate(Candidate),
     Compression(CompressionCandidate),
-    Protected { path: PathBuf, reason: Protection },
-    Review { path: PathBuf, bytes: u64 },
+    Protected {
+        path: PathBuf,
+        reason: Protection,
+    },
+    Review {
+        path: PathBuf,
+        bytes: u64,
+        reason: Protection,
+    },
 }
 
 /// A finding, or one whose outcome depends on the rest of the walk.
@@ -305,17 +312,25 @@ impl Walker<'_> {
         if !large && !review.matches(dir, name) {
             return Ok(None);
         }
-        if compressible
-            && large
-            && bytes != 0
-            && let Some(level) = options.compress_level
-            && let Some(item) = self.compression_candidate(dir, path, level)?
-        {
-            return Ok(Some(Finding::Compression(item)));
-        }
+        let reason = match options.compress_level {
+            _ if !large => Protection::LooksGenerated,
+            Some(_) if !compressible => Protection::ExcludedFromCleanup,
+            Some(level) if bytes != 0 => match self.compression_stamp(dir, path) {
+                Ok(stamp) => {
+                    return Ok(Some(Finding::Compression(CompressionCandidate {
+                        path: self.relative(path)?,
+                        stamp,
+                        level,
+                    })));
+                }
+                Err(reason) => reason,
+            },
+            _ => Protection::LargeFile,
+        };
         Ok(Some(Finding::Review {
             path: path.strip_prefix(&self.scope.root)?.to_owned(),
             bytes,
+            reason,
         }))
     }
 
@@ -342,37 +357,34 @@ impl Walker<'_> {
         }))
     }
 
-    /// Require both the source and destination names to be eligible in every enclosing repository.
-    fn compression_candidate(
-        &self,
-        dir: &Path,
-        path: &Path,
-        level: u8,
-    ) -> Result<Option<CompressionCandidate>> {
+    /// The stamp of a file to compress, or why it is only reviewed. Both the
+    /// source and destination names must be eligible in every enclosing repository.
+    fn compression_stamp(&self, dir: &Path, path: &Path) -> std::result::Result<Stamp, Protection> {
         let destination = compression::destination(path);
         // The stamp taken below holds the same time, so cleanup need not ask again.
         let recent = path
             .symlink_metadata()
             .and_then(|metadata| metadata.modified())
             .map_or(true, |modified| self.scope.cutoff.is_recent(modified));
-        // A file that cannot be examined, or whose archive could not be named, is
-        // only reviewed.
-        if recent || compression::reserved(path) || present(&destination).unwrap_or(true) {
-            return Ok(None);
+        if recent {
+            return Err(Protection::RecentlyModified);
+        }
+        if compression::reserved(path) {
+            return Err(Protection::AlreadyArchived);
+        }
+        if present(&destination).unwrap_or(true) {
+            return Err(Protection::ArchiveNameUnavailable);
         }
         let Ok(Some(stamp)) = Stamp::read(path) else {
-            return Ok(None);
+            return Err(Protection::UnsupportedMetadata);
         };
-        if removal::protection_during_scan(&self.verified, dir, path).is_some()
-            || removal::protection_during_scan(&self.verified, dir, &destination).is_some()
-        {
-            return Ok(None);
+        if let Some(reason) = removal::protection_during_scan(&self.verified, dir, path) {
+            return Err(reason);
         }
-        Ok(Some(CompressionCandidate {
-            path: self.relative(path)?,
-            stamp,
-            level,
-        }))
+        if removal::protection_during_scan(&self.verified, dir, &destination).is_some() {
+            return Err(Protection::ArchiveNotIgnored);
+        }
+        Ok(stamp)
     }
 
     /// Inspect the linked worktrees registered in the main repository `owner`,

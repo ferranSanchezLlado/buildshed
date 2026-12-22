@@ -19,7 +19,7 @@ A real session on a small Git repository:
 ```console
 $ buildshed projects
 CANDIDATE   209.8 MiB  "api/target"  [cargo build [--release]]
-REVIEW      114.4 MiB  "logs/server.log"
+REVIEW      114.4 MiB  "logs/server.log"  [large file]
 CANDIDATE    90.6 MiB  "web/node_modules"  [npm ci]
 CANDIDATE     2.9 MiB  "ml/__pycache__"  [rebuild this directory from its Python source files]
 WORKTREE        366 B  ".worktrees/old-experiment"  [old-experiment]
@@ -37,6 +37,15 @@ Deleted 4 outputs (303.3 MiB).
 
 The protected entry was `sdk/`, which holds a `.buildshedkeep` file. The hint in
 brackets says how to rebuild each output. Sizes are logical bytes, largest first.
+
+When more than three outputs under 1 MiB share a hint, they share one row; `-v`
+lists each one. The totals always count every output:
+
+```console
+CANDIDATE    17.3 MiB  347 small outputs like "flask/tests/__pycache__"  [rebuild this directory from its Python source files]
+459 candidates, 7.1 GiB
+413 small outputs grouped (use -v to list)
+```
 
 Outputs written in the last 7 days are kept, so a fresh build is not
 deleted out from under you. The summary counts them, for example
@@ -111,7 +120,7 @@ flowchart TD
 | `CANDIDATE` | Recognized output that `clean` deletes. The hint shows how to rebuild it. |
 | `WORKTREE` | Stale linked worktree. Removal keeps its branch. |
 | `PROTECTED` | Kept, with the first reason, such as `[keep marker]`, `[application bundle]`, `[unreadable]` or `[separate Git checkout; scan it directly]`. Listed with `-v`; otherwise only counted. |
-| `REVIEW` | A file at or above `--large` (default 50 MiB). Informational only. |
+| `REVIEW` | Informational only: a file at or above `--large` (default 50 MiB), or one that looks generated, such as `.DS_Store`. With `--compress`, the reason says why a large file stays, such as `[its .zst would not be ignored by Git]`. |
 | `COMPRESS` | With `--compress`: `clean` archives this file. |
 
 During `clean`, `DELETED` and `COMPRESSED` lines report each change.
@@ -121,7 +130,7 @@ During `clean`, `DELETED` and `COMPRESSED` lines report each change.
 | Goal | Command |
 |---|---|
 | Preview the current directory | `buildshed` |
-| List protected paths and their reasons | `buildshed ~/projects -v` |
+| List every small output, and protected paths with their reasons | `buildshed ~/projects -v` |
 | Only Cargo and Node outputs | `buildshed clean ~/projects --only cargo,node` |
 | Preview the fewest outputs totaling at least 5 GiB | `buildshed ~/projects --reclaim 5GiB` |
 | Include fresh outputs (default skips the last 7 days) | `buildshed ~/projects --older-than 0` |

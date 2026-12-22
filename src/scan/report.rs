@@ -21,7 +21,7 @@ const UNGROUPED: usize = 3;
 #[derive(Default)]
 pub(super) struct Preview {
     pub(super) protected: Vec<(PathBuf, Protection)>,
-    pub(super) reviews: Vec<(PathBuf, u64)>,
+    pub(super) reviews: Vec<(PathBuf, u64, Protection)>,
 }
 
 /// Writes scan records as text or as versioned JSON Lines.
@@ -130,6 +130,7 @@ pub(super) enum Event<'a> {
         #[serde(serialize_with = "path_record")]
         path: &'a Path,
         bytes: u64,
+        reason: Protection,
     },
     Compress {
         #[serde(serialize_with = "path_record")]
@@ -211,7 +212,14 @@ impl fmt::Display for Event<'_> {
                 write!(f, "  [{branch}]")
             }
             Self::Protected { path, reason } => write!(f, "PROTECTED  {path:?}  [{reason}]"),
-            Self::Review { path, bytes } => sized(f, "REVIEW", *bytes, path),
+            Self::Review {
+                path,
+                bytes,
+                reason,
+            } => {
+                sized(f, "REVIEW", *bytes, path)?;
+                write!(f, "  [{reason}]")
+            }
             Self::Compress { path, bytes, level } => {
                 sized(f, "COMPRESS", *bytes, path)?;
                 write!(f, "  [level {level}]")
@@ -378,10 +386,11 @@ impl<W: Write> Reporter<W> {
                 let level = item.level;
                 (bytes, path, Event::Compress { path, bytes, level })
             }))
-            .chain(preview.reviews.iter().map(|(path, bytes)| {
+            .chain(preview.reviews.iter().map(|(path, bytes, reason)| {
                 let event = Event::Review {
                     path,
                     bytes: *bytes,
+                    reason: *reason,
                 };
                 (*bytes, path.as_path(), event)
             }))
@@ -534,6 +543,7 @@ mod tests {
             Event::Review {
                 path,
                 bytes: 60 << 20,
+                reason: Protection::LargeFile,
             },
             Event::Protected {
                 path,
@@ -557,7 +567,7 @@ mod tests {
                 r#"CANDIDATE     1.7 GiB  "cli/target"  [cargo build]"#,
                 r#"WORKTREE     12.0 MiB  "/abs/wt"  [topic]"#,
                 r#"COMPRESS     80.0 MiB  "cli/target"  [level 3]"#,
-                r#"REVIEW       60.0 MiB  "cli/target""#,
+                r#"REVIEW       60.0 MiB  "cli/target"  [large file]"#,
                 r#"PROTECTED  "cli/target"  [keep marker]"#,
                 r#"DELETED         512 B  "cli/target""#,
                 r#"COMPRESSED   12.0 MiB  "cli/target"  [saved]"#,
@@ -591,13 +601,13 @@ mod tests {
                 (PathBuf::from("z"), Protection::KeepMarker),
                 (PathBuf::from("y"), Protection::TrackedFiles),
             ],
-            reviews: vec![(PathBuf::from("disk.iso"), 2048)],
+            reviews: vec![(PathBuf::from("disk.iso"), 2048, Protection::LargeFile)],
         };
         assert_eq!(
             render(&plan, &preview, false, false),
             concat!(
                 "CANDIDATE     4.0 KiB  \"big.o\"  [compiler object]\n",
-                "REVIEW        2.0 KiB  \"disk.iso\"\n",
+                "REVIEW        2.0 KiB  \"disk.iso\"  [large file]\n",
                 "CANDIDATE        10 B  \"a.o\"  [compiler object]\n",
                 "CANDIDATE        10 B  \"b.o\"  [compiler object]\n",
                 "3 candidates, 4.0 KiB\n",
@@ -608,7 +618,7 @@ mod tests {
         assert!(
             verbose.ends_with(concat!(
                 "PROTECTED  \"z\"  [keep marker]\n",
-                "PROTECTED  \"y\"  [contains tracked files]\n",
+                "PROTECTED  \"y\"  [tracked by Git]\n",
                 "3 candidates, 4.0 KiB\n",
             )),
             "{verbose}"
@@ -626,7 +636,7 @@ mod tests {
                 .take(count)
         };
         let preview = Preview {
-            reviews: vec![(PathBuf::from("notes"), 5)],
+            reviews: vec![(PathBuf::from("notes"), 5, Protection::LargeFile)],
             ..Preview::default()
         };
         let five = plan(temp.path(), files(5));
@@ -636,7 +646,7 @@ mod tests {
             concat!(
                 "CANDIDATE     1.0 MiB  4 small outputs like \"1.o\"  [compiler object]\n",
                 "CANDIDATE     1.0 MiB  \"0.o\"  [compiler object]\n",
-                "REVIEW            5 B  \"notes\"\n",
+                "REVIEW            5 B  \"notes\"  [large file]\n",
                 "5 candidates, 2.0 MiB\n",
                 "4 small outputs grouped (use -v to list)\n",
             )

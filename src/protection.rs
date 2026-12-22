@@ -156,6 +156,14 @@ pub(crate) enum Protection {
     ApplicationBundle,
     Unreadable,
     SeparateCheckout,
+    // Why a file is only listed for review.
+    LargeFile,
+    LooksGenerated,
+    ExcludedFromCleanup,
+    AlreadyArchived,
+    ArchiveNameUnavailable,
+    ArchiveNotIgnored,
+    UnsupportedMetadata,
 }
 
 impl fmt::Display for Protection {
@@ -164,7 +172,7 @@ impl fmt::Display for Protection {
         f.write_str(match self {
             Self::KeepMarker => "keep marker",
             Self::WorkingDirectory => "contains the current working directory",
-            Self::TrackedFiles => "contains tracked files",
+            Self::TrackedFiles => "tracked by Git",
             Self::NotIgnored => "not ignored by Git",
             Self::NonGitRepository => "inside a non-Git version control repository",
             Self::GitAdministrativeDirectory => "contains a Git administrative directory",
@@ -179,6 +187,13 @@ impl fmt::Display for Protection {
             Self::ApplicationBundle => "application bundle",
             Self::Unreadable => "unreadable",
             Self::SeparateCheckout => "separate Git checkout; scan it directly",
+            Self::LargeFile => "large file",
+            Self::LooksGenerated => "looks generated",
+            Self::ExcludedFromCleanup => "excluded from cleanup",
+            Self::AlreadyArchived => "already an archive",
+            Self::ArchiveNameUnavailable => "its .zst name is taken or invalid",
+            Self::ArchiveNotIgnored => "its .zst would not be ignored by Git",
+            Self::UnsupportedMetadata => "unsupported links, permissions or attributes",
         })
     }
 }

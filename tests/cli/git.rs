@@ -19,7 +19,7 @@ fn output_must_be_ignored_untracked_and_free_of_nested_checkouts() {
     assert!(scan().contains("[contains version control metadata]"));
     fs::remove_dir(root.join("target/release/.git")).unwrap();
     git(root, &["add", "-f", "target/release/app"]);
-    assert!(scan().contains("[contains tracked files]"));
+    assert!(scan().contains("[tracked by Git]"));
 }
 
 #[test]

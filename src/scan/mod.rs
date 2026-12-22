@@ -126,7 +126,11 @@ pub(crate) fn scan(root: &Path, options: &Options, selection: Selection<'_>) -> 
             Finding::Candidate(item) => candidates.push(item),
             Finding::Compression(item) => compressions.push(item),
             Finding::Protected { path, reason } => preview.protected.push((path, reason)),
-            Finding::Review { path, bytes } => preview.reviews.push((path, bytes)),
+            Finding::Review {
+                path,
+                bytes,
+                reason,
+            } => preview.reviews.push((path, bytes, reason)),
         }
     }
     let mut plan = Plan {
