@@ -51,13 +51,16 @@ const INSTALLS: &[(&str, &[&str], &str)] = &[
 /// Where package managers keep the tools a user installed globally. Each is an
 /// ordinary project with a lockfile, but deleting its packages breaks commands.
 const GLOBAL_PROJECTS: &[&[&str]] = &[
-    // pnpm 10 and earlier, then pnpm 11, under any `global-dir`.
+    // pnpm 10 and earlier in its default directory: a custom `global-dir`
+    // leaves only the `5`, which could be any project.
     &["global", "5"],
-    &["global", "v11", "*"],
-    // Yarn Classic, on Windows in `Yarn/Data`.
+    // pnpm 11 and later under any `global-dir`.
+    &["v11", "*"],
+    // Yarn Classic, on Windows in `Yarn/Data`; not a custom `global-folder`.
     &["yarn", "global"],
     &["Yarn", "Data", "global"],
-    &[".bun", "install", "global"],
+    // Bun under any `BUN_INSTALL`; not a custom `globalDir`.
+    &["install", "global"],
 ];
 
 /// Matches Node dependency installs and Parcel/Next.js generated caches.
@@ -271,7 +274,9 @@ mod tests {
             ("pnpm/global/v11/1a2b", Some(Protection::GlobalInstall)),
             (".config/yarn/global", Some(Protection::GlobalInstall)),
             ("Yarn/Data/global", Some(Protection::GlobalInstall)),
+            ("tools/v11/1a2b", Some(Protection::GlobalInstall)),
             (".bun/install/global", Some(Protection::GlobalInstall)),
+            ("tools/install/global", Some(Protection::GlobalInstall)),
             ("packages/global", None),
             ("global/app", None),
             ("global/5/app", None),

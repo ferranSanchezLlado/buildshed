@@ -20,10 +20,15 @@ and keep rules remain enforced by the scanner/removal layer.
 
 ### `node_modules`: projects only
 
-pnpm (`global/5`, `global/v11/*`), Yarn Classic (`yarn/global`) and Bun
-(`.bun/install/global`) keep globally installed tools in a directory that looks
+pnpm (`global/5`, `v11/*`), Yarn Classic (`yarn/global`) and Bun
+(`install/global`) keep globally installed tools in a directory that looks
 like a project. Its `node_modules` is protected as
-`globally installed tools, not a project`.
+`globally installed tools, not a project`. A custom `global-dir` of pnpm 10 or
+older, `global-folder` of Yarn or `globalDir` of Bun is not recognized.
+
+An unfinished `pnpm patch` keeps `node_modules`. `bun patch` leaves nothing to
+tell it by, so run `bun patch --commit` before the edits are older than
+`--older-than`, or add a `.buildshedkeep`.
 
 ### Turborepo and Angular
 
