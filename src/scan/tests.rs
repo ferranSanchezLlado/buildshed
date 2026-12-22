@@ -801,6 +801,12 @@ fn a_worktree_that_changed_after_planning_keeps_its_outputs() {
     assert!(kept.delete().is_err());
     fs::remove_file(owner.join(".buildshedkeep")).unwrap();
 
+    // Without its `.git` the worktree looks like a plain directory.
+    let detached = plan();
+    fs::rename(checkout.join(".git"), root.join("pointer")).unwrap();
+    assert!(detached.delete().is_err());
+    fs::rename(root.join("pointer"), checkout.join(".git")).unwrap();
+
     // The route to the owner now leads through the worktree itself.
     let moved = plan();
     let inside = checkout.join("owner");

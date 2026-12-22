@@ -83,8 +83,14 @@ impl Scope {
     /// application bundle, or a recognized output, whether that output is
     /// eligible or protected.
     fn blocks_descendants(&self, path: &Path) -> Result<bool> {
+        // An entered worktree must stay one, even if its `.git` is gone.
+        let foreign = if self.worktrees.contains_key(path) {
+            !self.entered(path)?
+        } else {
+            vcs::opaque_checkout(path)?
+        };
         Ok(protection::application_bundle(path)
-            || (vcs::opaque_checkout(path)? && !self.entered(path)?)
+            || foreign
             || rules::recognize(path, &self.root)?.is_some())
     }
 
