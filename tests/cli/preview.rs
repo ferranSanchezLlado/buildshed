@@ -13,7 +13,8 @@ fn candidates_print_largest_first_with_iec_sizes_and_rebuild_hints() {
     node_output(&tmp.path().join("a-web"), 512);
     cargo_output(&tmp.path().join("z-app"), 1024);
     assert_eq!(
-        run_ok("scan", tmp.path(), &[]),
+        // Text output quotes native paths, so Windows prints backslashes.
+        run_ok("scan", tmp.path(), &[]).replace("\\\\", "/"),
         "CANDIDATE     1.0 KiB  \"z-app/target\"  [cargo build [--release]]\n\
          CANDIDATE       512 B  \"a-web/node_modules\"  [npm ci]\n\
          2 candidates, 1.5 KiB\n"
