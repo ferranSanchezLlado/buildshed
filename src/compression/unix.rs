@@ -38,7 +38,7 @@ pub(super) fn eligible_stamp(path: &Path) -> io::Result<Option<Stamp>> {
     #[cfg(target_os = "macos")]
     {
         use std::os::macos::fs::MetadataExt as MacMetadataExt;
-        if meta.st_flags() != 0 || has_extended_acl(path)? {
+        if meta.st_flags() != 0 || has_acl(&crate::fs::open_regular(path)?)? {
             return Ok(None);
         }
     }
@@ -83,9 +83,10 @@ pub(super) fn allocated(_: &File, metadata: &fs::Metadata) -> io::Result<u64> {
     Ok(metadata.blocks())
 }
 
-/// No security-descriptor policy on Unix; mode and owner are checked by [`eligible_stamp`].
-pub(super) fn security_matches(_: &File, _: &File) -> io::Result<bool> {
-    Ok(true)
+/// The source never has an ACL ([`eligible_stamp`]), but a new file may inherit
+/// one from its directory, which lets others read it whatever its mode says.
+pub(super) fn security_matches(_: &File, new: &File) -> io::Result<bool> {
+    Ok(!has_acl(new)?)
 }
 
 /// Unix already compares device and inode through `crate::fs::Identity`.
@@ -149,37 +150,44 @@ fn has_unsafe_xattrs(_: &Path) -> io::Result<bool> {
     Ok(true)
 }
 
-/// Ask Darwin whether the file carries an extended ACL, without copying it.
+/// Whether an open file has an ACL that grants or denies more than its mode.
 #[cfg(target_os = "macos")]
-fn has_extended_acl(path: &Path) -> io::Result<bool> {
-    use std::{ffi::CString, os::unix::ffi::OsStrExt};
+fn has_acl(file: &File) -> io::Result<bool> {
+    use std::os::fd::AsRawFd;
     unsafe extern "C" {
-        fn copyfile(
-            from: *const libc::c_char,
-            to: *const libc::c_char,
-            state: *mut libc::c_void,
-            flags: u32,
-        ) -> libc::c_int;
+        fn acl_get_fd(fd: libc::c_int) -> *mut libc::c_void;
+        fn acl_free(acl: *mut libc::c_void) -> libc::c_int;
     }
-    let path = CString::new(path.as_os_str().as_bytes())
-        .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "path contains NUL"))?;
-    const COPYFILE_ACL: u32 = 1 << 0;
-    const COPYFILE_CHECK: u32 = 1 << 16;
-    const COPYFILE_NOFOLLOW_SRC: u32 = 1 << 18;
-    // Darwin COPYFILE_CHECK returns metadata flags present without copying.
-    // SAFETY: valid source path, null destination/state required for CHECK.
-    let result = unsafe {
-        copyfile(
-            path.as_ptr(),
-            std::ptr::null(),
-            std::ptr::null_mut(),
-            COPYFILE_CHECK | COPYFILE_ACL | COPYFILE_NOFOLLOW_SRC,
-        )
-    };
-    if result < 0 {
-        return Err(io::Error::last_os_error());
+    // SAFETY: the descriptor is open for the whole call.
+    let acl = unsafe { acl_get_fd(file.as_raw_fd()) };
+    if acl.is_null() {
+        let error = io::Error::last_os_error();
+        // Darwin's answer for a file without one.
+        return match error.raw_os_error() {
+            Some(libc::ENOENT) => Ok(false),
+            _ => Err(error),
+        };
     }
-    Ok(result as u32 & COPYFILE_ACL != 0)
+    // SAFETY: acl_get_fd allocated it, and nothing else refers to it.
+    unsafe { acl_free(acl) };
+    Ok(true)
+}
+
+/// Whether an open file has an ACL that grants or denies more than its mode.
+#[cfg(target_os = "linux")]
+fn has_acl(file: &File) -> io::Result<bool> {
+    use rustix::io::Errno;
+    // Its size does not matter, so any that exceeds the buffer will do.
+    match rustix::fs::fgetxattr(file, c"system.posix_acl_access", &mut [0_u8; 1]) {
+        Ok(_) | Err(Errno::RANGE) => Ok(true),
+        Err(Errno::NODATA | Errno::NOTSUP) => Ok(false),
+        Err(error) => Err(error.into()),
+    }
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+fn has_acl(_: &File) -> io::Result<bool> {
+    Ok(false)
 }
 
 /// Check that the archive has exactly the same OS-assigned provenance as source.
@@ -303,6 +311,38 @@ mod tests {
             String::from_utf8_lossy(&output.stderr)
         );
         assert!(Stamp::read(&path).unwrap().is_none());
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[test]
+    fn a_new_file_that_inherits_an_acl_does_not_match_its_source() {
+        let dir = tempfile::tempdir().unwrap();
+        let inherits = || {
+            let file = tempfile::tempfile_in(dir.path()).unwrap();
+            !super::security_matches(&file, &file).unwrap()
+        };
+        assert!(!inherits());
+        #[cfg(target_os = "macos")]
+        let set = std::process::Command::new("/bin/chmod")
+            .args(["+a", "everyone allow read,file_inherit"])
+            .arg(dir.path())
+            .status()
+            .unwrap()
+            .success();
+        // Version 2, then (tag, permissions, id) of the owner, user 1, the
+        // group, the mask and others.
+        #[cfg(target_os = "linux")]
+        let set = {
+            let mut acl = 2_u32.to_le_bytes().to_vec();
+            for (tag, id) in [(1, !0), (2, 1), (4, !0), (16, !0), (32, !0_u32)] {
+                acl.extend([tag, 0, 4, 0]);
+                acl.extend(id.to_le_bytes());
+            }
+            let flags = rustix::fs::XattrFlags::empty();
+            rustix::fs::setxattr(dir.path(), "system.posix_acl_default", &acl, flags).is_ok()
+        };
+        // Not every Linux filesystem has ACLs.
+        assert!(inherits() || cfg!(target_os = "linux") && !set);
     }
 
     #[cfg(target_os = "linux")]

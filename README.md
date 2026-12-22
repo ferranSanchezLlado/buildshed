@@ -184,7 +184,8 @@ With `--compress`, a file is reported as `compressed` with the bytes `saved`, or
 
 Compression is opt-in and cannot be combined with `--candidate`. Buildshed keeps
 the original unless the archive is smaller and decodes byte-for-byte. `unpack`
-never overwrites an existing file and leaves the `.zst` in place:
+never overwrites an existing file and leaves the `.zst` in place. Neither writes
+a file that would inherit an access control list (ACL) from its directory:
 
 ```console
 $ buildshed clean projects --compress=7 --yes
