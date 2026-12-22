@@ -24,6 +24,12 @@ const INSTALLS: &[(&str, &[&str], &str)] = &[
         &[".yarn-state.yml"],
         "yarn install --immutable",
     ),
+    // `nodeLinker: pnpm` writes no state file.
+    (
+        "yarn.lock",
+        &[".package-map.json", ".store/"],
+        "yarn install --immutable",
+    ),
     (
         "yarn.lock",
         &[".yarn-integrity"],

@@ -234,6 +234,16 @@ fn rules_accept_signatures_and_reject_near_misses() {
                 "output:.yarn-integrity",
             ],
         ),
+        // Yarn 4 with `nodeLinker: pnpm`.
+        (
+            "node_modules",
+            &[
+                "project:package.json",
+                "project:yarn.lock",
+                "output:.package-map.json",
+                "output:.store/",
+            ],
+        ),
         (
             "vendor",
             &[
