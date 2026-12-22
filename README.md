@@ -61,8 +61,8 @@ CANDIDATE    17.3 MiB  347 small outputs like "flask/tests/__pycache__"  [rebuil
 | Others | Bazel, Zig, Mix, rebar3, Dune, Cabal, Lean, SwiftPM, Dart, Julia, Terraform, pre-commit, Xcode, MSBuild, AWS CDK, CocoaPods, Pixi, PlatformIO, vcpkg |
 | Git | Clean, branch-backed linked worktrees, including ones outside the scan root when it contains their owning repository |
 
-Each rule needs a manifest plus tool-specific markers, not just a directory
-name. See [build outputs and evidence by tool](docs/build-caches.md) for the
+Each rule needs what the tool itself writes, and usually a project manifest, not
+just a directory name. See [build outputs and evidence by tool](docs/build-caches.md) for the
 full list and the `--only` names.
 
 An output goes as a whole, with any results a tool keeps in it: Criterion baselines in
@@ -93,17 +93,18 @@ flowchart TD
   delete. Buildshed never runs build scripts.
 - **Git decides ownership.** Inside a repository, an output must be ignored
   and untracked: the directory itself, or every entry in it, as with `*.pyc`.
-  Outputs in checkouts of other version control systems stay.
+  Outputs in checkouts of other version control systems, such as Mercurial, Subversion
+  or Jujutsu, stay. CVS is not recognized.
 - **`.buildshedkeep` wins.** An empty `.buildshedkeep`, in any letter case, protects
   its directory and everything below. A marker inside a candidate protects the
   whole candidate.
 - **Age gate.** Anything modified within `--older-than` (default `7d`) stays.
-- **Unreadable is not empty.** A directory below `DIR` that cannot be read stays, and
-  so does an output with an unreadable entry; the scan goes on.
+- **Unreadable is not empty.** A directory below `DIR` that cannot be listed stays, and
+  so does an output that contains one; the scan goes on.
 - **Bundles and installed packages are not searched.** Nothing inside a macOS or iOS
   bundle (`.app`, `.framework` and the like, with an `Info.plist`) is cleaned,
   reviewed or compressed. A virtualenv or `node_modules` that is not itself a
-  candidate is not searched either, except for tool caches such as webpack's and
+  candidate is not searched for outputs either, except for tool caches such as webpack's and
   Vite's in `node_modules`. An output that contains a built bundle, such as
   `target/`, is still removed whole.
 - **Revalidation.** `clean` checks each path again right before deleting it and
@@ -210,9 +211,9 @@ REBUILD   "rebuild this directory from its Python source files"
 ```
 
 A file is replaced only if its archive is smaller, decodes byte for byte and loses no
-metadata. In a Git repository, both the file and its `.zst` must be ignored. No file
-that would inherit an access control list (ACL) from its directory is written, neither
-the archive nor the unpacked file. A killed run can leave a `.buildshed-compress-*`
+metadata. In a Git repository, both the file and its `.zst` must be ignored. Neither
+the archive nor the unpacked file may be open to more people: where a new file inherits
+other access rights (ACLs) from its directory, the original stays. A killed run can leave a `.buildshed-compress-*`
 file, which previews list as `REVIEW`; delete it once no buildshed is running.
 
 `clean DIR` first records what it is about to change in `DIR/.buildshed/log.jsonl`,
