@@ -102,7 +102,16 @@ pub(crate) fn scan(root: &Path, options: &Options, selection: Selection<'_>) -> 
         .map(protection::kept_by_ancestor)
         .transpose()?
         .unwrap_or(false);
-    let allow_cleanup = !inherited_keep && !scope::inside_opaque_checkout(parent)?;
+    // The walk stops at these when it meets them below the root.
+    let installed = root
+        .ancestors()
+        .any(|dir| rules::installed_package(dir) || rules::file(dir, "pyvenv.cfg"));
+    let root_protection = if inherited_keep {
+        Some(Protection::KeepMarker)
+    } else {
+        installed.then_some(Protection::InstalledPackage)
+    };
+    let allow_cleanup = root_protection.is_none() && !scope::inside_opaque_checkout(parent)?;
     let mut scope = Scope {
         checkout: if allow_cleanup {
             worktrees::checkout_root(&root)?
@@ -121,11 +130,9 @@ pub(crate) fn scan(root: &Path, options: &Options, selection: Selection<'_>) -> 
     let mut candidates = Vec::new();
     let mut compressions = Vec::new();
     let mut preview = Preview::default();
-    if inherited_keep {
-        preview
-            .protected
-            .push((PathBuf::from("."), Protection::KeepMarker));
-    }
+    preview
+        .protected
+        .extend(root_protection.map(|reason| (PathBuf::from("."), reason)));
     for finding in walker::discover(&scope, &tools, &root_metadata, allow_cleanup, review)? {
         match finding {
             Finding::Candidate(item) => candidates.push(item),

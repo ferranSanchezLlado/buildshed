@@ -161,6 +161,7 @@ pub(crate) enum Protection {
     SavedSettings,
     MissingSource,
     GlobalInstall,
+    InstalledPackage,
     // Why a file is only listed for review.
     LargeFile,
     LooksGenerated,
@@ -198,6 +199,7 @@ impl fmt::Display for Protection {
             Self::SavedSettings => "may hold settings saved by menuconfig",
             Self::MissingSource => "holds bytecode without its source file",
             Self::GlobalInstall => "globally installed tools, not a project",
+            Self::InstalledPackage => "inside a virtualenv or an installed package",
             Self::LargeFile => "large file",
             Self::LooksGenerated => "looks generated",
             Self::InterruptedRun => "left by an interrupted run",

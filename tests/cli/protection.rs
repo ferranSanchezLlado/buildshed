@@ -204,6 +204,13 @@ fn nothing_inside_an_unclaimed_virtualenv_is_a_candidate() {
             .join("node_modules/lib/index.js")
             .exists()
     );
+    for start in ["env", shipped] {
+        let report = run_ok("clean", &root.join(start), &["--verbose"]);
+        assert!(
+            report.contains("\".\"  [inside a virtualenv or an installed package]"),
+            "{start}: {report}"
+        );
+    }
 }
 
 #[test]
@@ -223,4 +230,8 @@ fn only_tool_caches_are_candidates_inside_an_unclaimed_node_modules() {
         cargo_project(&root.join("node_modules").join(package));
     }
     assert_eq!(candidates(root), [Path::new("node_modules/.cache/webpack")]);
+    for package in ["native", "@scope/native"] {
+        let package = root.join("node_modules").join(package);
+        assert!(candidates(&package).is_empty(), "{package:?}");
+    }
 }
