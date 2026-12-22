@@ -145,9 +145,8 @@ pub(crate) fn inspect_registered(
     if cutoff.is_recent(activity_time(&candidate)?) {
         return Ok(Retained);
     }
-    let parent = path.parent().ok_or("missing checkout parent")?;
     // A broken enclosing repository is not permission to remove the worktree.
-    if !crate::vcs::untracked_in_ancestors(parent, path).unwrap_or(false) {
+    if !crate::vcs::untracked_in_ancestors(path).unwrap_or(false) {
         return Ok(Protected(Protection::VersionControlMetadata));
     }
     if let Measurement::Protected(reason) = tree::tree_size(&candidate.git_dir, TreeKind::Contents)?

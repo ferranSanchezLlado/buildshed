@@ -44,9 +44,6 @@ pub(crate) fn inspect(
     tools: &ToolFilter,
     cutoff: Cutoff,
 ) -> Result<Decision> {
-    let Some(parent) = path.parent() else {
-        return Ok(Decision::Unrecognized);
-    };
     let rule = match rules::recognize_listed(path, root, entries) {
         Ok(Some(rule)) => rule,
         Ok(None) => return Ok(Decision::Unrecognized),
@@ -66,7 +63,7 @@ pub(crate) fn inspect(
     if contains_working_directory(path)? {
         return Ok(Decision::Protected(Protection::WorkingDirectory));
     }
-    if let Some(reason) = protection_during_scan(verified, parent, path) {
+    if let Some(reason) = verified.protection_during_scan(path) {
         return Ok(Decision::Protected(reason));
     }
     Ok(match tree_size(path, tree_kind(&rule))? {
@@ -79,18 +76,6 @@ pub(crate) fn inspect(
         },
         Measurement::Protected(reason) => Decision::Protected(reason),
     })
-}
-
-/// Treat a VCS query that fails as a protection, so one unreadable repository
-/// does not abort the whole scan.
-pub(crate) fn protection_during_scan(
-    verified: &vcs::VerifiedWorktrees,
-    parent: &Path,
-    path: &Path,
-) -> Option<Protection> {
-    verified
-        .protection(parent, path)
-        .unwrap_or(Some(Protection::VersionControlMetadata))
 }
 
 fn tree_kind(rule: &rules::Recognized) -> TreeKind {
@@ -119,14 +104,13 @@ impl Removal {
         cutoff: Cutoff,
     ) -> Result<()> {
         let changed = || format!("candidate changed or is no longer eligible: {path:?}");
-        let parent = path.parent().ok_or("missing output parent")?;
         if contains_working_directory(path)?
             || rules::recognize(path, root)?.as_ref() != Some(&self.rule)
         {
             return Err(changed().into());
         }
         let refused = |reason| Err(format!("{path:?}: {reason}").into());
-        if let Some(reason) = verified.protection(parent, path)? {
+        if let Some(reason) = verified.protection(path)? {
             return refused(reason);
         }
         let size = match tree_size(path, tree_kind(&self.rule))? {

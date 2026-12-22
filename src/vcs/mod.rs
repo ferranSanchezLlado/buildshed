@@ -95,19 +95,25 @@ impl VerifiedWorktrees {
         Arc::clone(worktrees.entry(root.to_owned()).or_default())
     }
 
-    /// Find why `path` is protected, considering repositories at and above `parent`.
-    pub(crate) fn protection(&self, parent: &Path, path: &Path) -> Result<Option<Protection>> {
-        self.ancestor_protection(parent, path, true)
+    /// Find why `path` is protected, considering every repository above it.
+    pub(crate) fn protection(&self, path: &Path) -> Result<Option<Protection>> {
+        self.ancestor_protection(path, true)
+    }
+
+    /// [`Self::protection`], where a query that fails protects too, so that one
+    /// unreadable repository does not abort the whole scan.
+    pub(crate) fn protection_during_scan(&self, path: &Path) -> Option<Protection> {
+        self.protection(path)
+            .unwrap_or(Some(Protection::VersionControlMetadata))
     }
 
     /// Check enclosing VCS markers and Git repositories for protection.
     fn ancestor_protection(
         &self,
-        parent: &Path,
         path: &Path,
         mut check_ignore: bool,
     ) -> Result<Option<Protection>> {
-        for ancestor in parent.ancestors() {
+        for ancestor in path.ancestors().skip(1) {
             for marker in OTHER_VCS {
                 if present(&ancestor.join(marker))? {
                     return Ok(Some(Protection::NonGitRepository));
@@ -261,9 +267,9 @@ fn query(ignore: &mut Option<IgnoreProcess>, root: &Path, relative: &OsStr) -> R
 }
 
 /// Return whether `path` has no protecting VCS ancestor.
-pub(crate) fn untracked_in_ancestors(parent: &Path, path: &Path) -> Result<bool> {
+pub(crate) fn untracked_in_ancestors(path: &Path) -> Result<bool> {
     Ok(VerifiedWorktrees::default()
-        .ancestor_protection(parent, path, false)?
+        .ancestor_protection(path, false)?
         .is_none())
 }
 
@@ -296,11 +302,7 @@ mod tests {
         )
         .unwrap();
         fs::write(cache.join("README.md"), "cache").unwrap();
-        let check = || {
-            VerifiedWorktrees::default()
-                .protection(&root, &cache)
-                .unwrap()
-        };
+        let check = || VerifiedWorktrees::default().protection(&cache).unwrap();
         assert_eq!(check(), None);
 
         // Git takes a leading space literally.
@@ -325,11 +327,7 @@ mod tests {
         fs::create_dir_all(output.join("cache")).unwrap();
         fs::write(output.join("cache/any"), "").unwrap();
         fs::write(output.join("a.pyc"), "").unwrap();
-        let check = || {
-            VerifiedWorktrees::default()
-                .protection(&root, &output)
-                .unwrap()
-        };
+        let check = || VerifiedWorktrees::default().protection(&output).unwrap();
         assert_eq!(check(), None);
         for near_miss in ["notes.txt", "keep.pyc", "sub/a.pyc"] {
             let path = output.join(near_miss);
@@ -360,7 +358,7 @@ mod tests {
         run_git(&root, &["add", "--force", "--", ".gitignore", "out/kept"]);
         let index = root.join(".git/index");
         fs::set_permissions(&index, fs::Permissions::from_mode(0o000)).unwrap();
-        let result = VerifiedWorktrees::default().protection(&root, &root.join("out"));
+        let result = VerifiedWorktrees::default().protection(&root.join("out"));
         fs::set_permissions(&index, fs::Permissions::from_mode(0o644)).unwrap();
         assert!(result.is_err(), "{result:?}");
     }
@@ -418,14 +416,8 @@ mod tests {
 
         run_git(&root, &["add", "--", ".gitignore"]);
         let discovery = VerifiedWorktrees::default();
-        assert_eq!(
-            discovery.protection(&root, &root.join("first")).unwrap(),
-            None
-        );
-        assert_eq!(
-            discovery.protection(&root, &root.join("second")).unwrap(),
-            None
-        );
+        assert_eq!(discovery.protection(&root.join("first")).unwrap(), None);
+        assert_eq!(discovery.protection(&root.join("second")).unwrap(), None);
         assert!(matches!(
             lock(&discovery.worktree(&root)).index,
             IndexCache::Ready(_)
@@ -433,39 +425,31 @@ mod tests {
         // Even the first lookups use the ignore stream.
         assert!(lock(&discovery.worktree(&root)).ignore.is_some());
         assert_eq!(
-            discovery
-                .protection(&root, &root.join(".gitignore"))
-                .unwrap(),
+            discovery.protection(&root.join(".gitignore")).unwrap(),
             Some(Protection::TrackedFiles)
         );
+        assert_eq!(discovery.protection(&root.join("third")).unwrap(), None);
         assert_eq!(
-            discovery.protection(&root, &root.join("third")).unwrap(),
-            None
-        );
-        assert_eq!(
-            discovery.protection(&root, &root.join("keep")).unwrap(),
+            discovery.protection(&root.join("keep")).unwrap(),
             Some(Protection::NotIgnored)
         );
         fs::write(root.join(".gitignore"), "*/\n!third/\n").unwrap();
         let fresh = VerifiedWorktrees::default();
         assert_eq!(
-            fresh.protection(&root, &root.join("third")).unwrap(),
+            fresh.protection(&root.join("third")).unwrap(),
             Some(Protection::NotIgnored)
         );
-        assert_eq!(
-            discovery.protection(&root, &root.join("café")).unwrap(),
-            None
-        );
+        assert_eq!(discovery.protection(&root.join("café")).unwrap(), None);
         run_git(&root, &["add", "--force", "--", "café/file"]);
         assert_eq!(
-            discovery.protection(&root, &root.join("café")).unwrap(),
+            discovery.protection(&root.join("café")).unwrap(),
             Some(Protection::TrackedFiles)
         );
 
         run_git(&root, &["add", "--force", "--", "second/file"]);
         assert_eq!(
             VerifiedWorktrees::default()
-                .protection(&root, &root.join("second"))
+                .protection(&root.join("second"))
                 .unwrap(),
             Some(Protection::TrackedFiles)
         );
@@ -488,16 +472,13 @@ mod tests {
 
         // A stream failure is an error, which discovery treats as protection.
         assert_eq!(
-            crate::scan::removal::protection_during_scan(&discovery, &root, &root.join("ignored")),
+            discovery.protection_during_scan(&root.join("ignored")),
             Some(Protection::VersionControlMetadata)
         );
         assert!(lock(&discovery.worktree(&root)).ignore.is_none());
+        assert_eq!(discovery.protection(&root.join("ignored")).unwrap(), None);
         assert_eq!(
-            discovery.protection(&root, &root.join("ignored")).unwrap(),
-            None
-        );
-        assert_eq!(
-            discovery.protection(&root, &root.join("keep")).unwrap(),
+            discovery.protection(&root.join("keep")).unwrap(),
             Some(Protection::NotIgnored)
         );
     }

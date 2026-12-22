@@ -334,7 +334,7 @@ impl Walker<'_> {
         let name = path.file_name().unwrap_or_default();
         let mut compressible = allow_cleanup;
         if allow_cleanup && file_rules::possible_name(Path::new(name)) {
-            match self.generated_file(dir, path)? {
+            match self.generated_file(path)? {
                 FileDecision::Eligible(item) => {
                     return Ok(Some(Finding::Candidate(Candidate::File(item))));
                 }
@@ -358,7 +358,7 @@ impl Walker<'_> {
             _ if temporary => Protection::InterruptedRun,
             _ if !large => Protection::LooksGenerated,
             Some(_) if !compressible => Protection::ExcludedFromCleanup,
-            Some(level) if bytes != 0 => match self.compression_stamp(dir, path) {
+            Some(level) if bytes != 0 => match self.compression_stamp(path) {
                 Ok(stamp) => {
                     return Ok(Some(Finding::Compression(CompressionCandidate {
                         path: self.relative(path)?,
@@ -378,14 +378,14 @@ impl Walker<'_> {
     }
 
     /// Classify a file whose name suggests a generated build file.
-    fn generated_file(&self, dir: &Path, path: &Path) -> Result<FileDecision> {
+    fn generated_file(&self, path: &Path) -> Result<FileDecision> {
         let Some(hint) = file_rules::recognize(path, &self.scope.root) else {
             return Ok(FileDecision::Other);
         };
         if !self.tools.selects(hint.tool()) {
             return Ok(FileDecision::Unselected);
         }
-        if removal::protection_during_scan(&self.verified, dir, path).is_some() {
+        if self.verified.protection_during_scan(path).is_some() {
             return Ok(FileDecision::Other);
         }
         let metadata = path.symlink_metadata().map_err(at(path))?;
@@ -402,7 +402,7 @@ impl Walker<'_> {
 
     /// The stamp of a file to compress, or why it is only reviewed. Both the
     /// source and destination names must be eligible in every enclosing repository.
-    fn compression_stamp(&self, dir: &Path, path: &Path) -> std::result::Result<Stamp, Protection> {
+    fn compression_stamp(&self, path: &Path) -> std::result::Result<Stamp, Protection> {
         let destination = compression::destination(path);
         if compression::reserved(path) {
             return Err(Protection::AlreadyArchived);
@@ -417,10 +417,10 @@ impl Walker<'_> {
         if self.scope.cutoff.is_recent(stamp.modified) {
             return Err(Protection::RecentlyModified);
         }
-        if let Some(reason) = removal::protection_during_scan(&self.verified, dir, path) {
+        if let Some(reason) = self.verified.protection_during_scan(path) {
             return Err(reason);
         }
-        if removal::protection_during_scan(&self.verified, dir, &destination).is_some() {
+        if self.verified.protection_during_scan(&destination).is_some() {
             return Err(Protection::ArchiveNotIgnored);
         }
         Ok(stamp)

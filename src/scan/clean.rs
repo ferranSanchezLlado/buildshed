@@ -174,11 +174,9 @@ impl Plan {
     fn ask_git(&self, batch: &[Candidate]) -> VerifiedWorktrees {
         let verified = VerifiedWorktrees::default();
         batch.par_iter().for_each(|item| {
-            let path = self.scope.root.join(item.path(&self.scope.root));
-            if !matches!(item, Candidate::Worktree(_))
-                && let Some(parent) = path.parent()
-            {
-                let _ = verified.protection(parent, &path);
+            if !matches!(item, Candidate::Worktree(_)) {
+                let root = &self.scope.root;
+                let _ = verified.protection(&root.join(item.path(root)));
             }
         });
         verified
@@ -231,10 +229,9 @@ impl Plan {
         {
             return Err(format!("generated file candidate changed: {path:?}").into());
         }
-        let parent = path.parent().ok_or("missing generated file parent")?;
         let protection = match protection::staleness(metadata.modified()?, scope.cutoff) {
             Some(reason) => Some(reason),
-            None => verified.protection(parent, &path)?,
+            None => verified.protection(&path)?,
         };
         if let Some(reason) = protection {
             return Err(format!("{path:?}: {reason}").into());
@@ -249,13 +246,12 @@ impl Plan {
         let path = scope.root.join(item.path.as_path());
         let validate = || -> Result<()> {
             scope.recheck(&item.path, RouteTarget::File)?;
-            let parent = path.parent().ok_or("missing compression parent")?;
             let verified = VerifiedWorktrees::default();
-            if verified.protection(parent, &path)?.is_some() {
+            if verified.protection(&path)?.is_some() {
                 return Err(format!("compression candidate is protected: {path:?}").into());
             }
             let dest = compression::destination(&path);
-            if verified.protection(parent, &dest)?.is_some() {
+            if verified.protection(&dest)?.is_some() {
                 return Err(format!("compression destination is protected: {dest:?}").into());
             }
             if compression::eligible::Stamp::read(&path)?.as_ref() != Some(&item.stamp) {
