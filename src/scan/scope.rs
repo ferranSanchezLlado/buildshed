@@ -57,9 +57,14 @@ impl Scope {
     }
 
     /// Whether discovery entered `path` as a linked worktree that is still the same.
+    /// Discovery also walked the route to its owner. Walking it again here would
+    /// never end if the owner had moved into the worktree.
     fn entered(&self, path: &Path) -> Result<bool> {
         Ok(match self.worktrees.get(path) {
-            Some(expected) => self.linked_worktree(path)?.as_ref() == Some(expected),
+            Some(expected) => {
+                worktrees::linked_worktree(path)?.as_ref() == Some(expected)
+                    && !protection::kept_by_ancestor(&expected.owner)?
+            }
             None => false,
         })
     }

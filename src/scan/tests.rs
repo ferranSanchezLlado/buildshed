@@ -751,7 +751,7 @@ fn an_output_stays_when_an_earlier_deletion_took_its_evidence() {
 }
 
 #[test]
-fn a_worktree_locked_or_unregistered_after_planning_keeps_its_outputs() {
+fn a_worktree_that_changed_after_planning_keeps_its_outputs() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path();
     let owner = root.join("owner");
@@ -795,6 +795,20 @@ fn a_worktree_locked_or_unregistered_after_planning_keeps_its_outputs() {
         fs::rename(&entry, admin.join(entry.file_name().unwrap())).unwrap();
     }
     assert!(replaced.delete().is_err());
+
+    let kept = plan();
+    fs::write(owner.join(".buildshedkeep"), "").unwrap();
+    assert!(kept.delete().is_err());
+    fs::remove_file(owner.join(".buildshedkeep")).unwrap();
+
+    // The route to the owner now leads through the worktree itself.
+    let moved = plan();
+    let inside = checkout.join("owner");
+    fs::rename(&owner, &inside).unwrap();
+    git(&inside, &["worktree", "repair", path]);
+    assert!(moved.delete().is_err());
+    fs::rename(&inside, &owner).unwrap();
+    git(&owner, &["worktree", "repair", path]);
     assert!(output.exists());
     plan().delete().unwrap();
     assert!(!output.exists() && checkout.join("Cargo.toml").exists());
