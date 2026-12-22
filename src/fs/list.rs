@@ -74,7 +74,7 @@ pub(crate) fn list(dir: &Path) -> io::Result<Vec<Entry>> {
 #[cfg(not(target_os = "linux"))]
 type Names = Vec<(OsString, Option<EntryMetadata>)>;
 
-#[cfg(windows)]
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
 use read_names as names;
 
 #[cfg(not(target_os = "linux"))]
