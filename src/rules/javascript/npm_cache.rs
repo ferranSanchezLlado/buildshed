@@ -73,14 +73,8 @@ fn project_for_cache<'a>(cacache: &'a Path, scope: &Path) -> Option<&'a Path> {
         return None;
     }
     let project = owner(cache_dir, scope, &["package.json", "package-lock.json"])?;
-    // An absolute setting replaces the project prefix when joined.
-    let configured = match std::env::var_os("npm_config_cache")
-        .or_else(|| std::env::var_os("NPM_CONFIG_CACHE"))
-    {
-        Some(value) => project.join(value),
-        None => project.join(npmrc_cache(project)?),
-    };
-    (configured.join("_cacache") == cacache && configured.starts_with(project)).then_some(project)
+    let configured = project.join(npmrc_cache(project)?);
+    (configured.join("_cacache") == cacache).then_some(project)
 }
 
 /// Reads one literal, relative `cache=` setting from the project's `.npmrc`.

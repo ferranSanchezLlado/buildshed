@@ -1,6 +1,6 @@
 # npm package cache
 
-Buildshed cleans an npm download cache only when `.npmrc` or `npm_config_cache` points to a project-local directory. It leaves the global cache and the project’s cache index alone.
+Buildshed cleans an npm download cache only when the project's `.npmrc` points to a project-local directory. It leaves the global cache and the project’s cache index alone.
 
 The unit of cleanup is one `content-v2/sha512/aa/bb/` directory. Every blob in it must be a regular file, match its SHA-512 filename, and have a matching `package-lock.json` integrity entry for a public npm registry tarball. Verification streams at most 512 MiB per blob. A single unrecognized neighbor keeps the whole directory.
 

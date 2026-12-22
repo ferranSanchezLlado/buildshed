@@ -2,6 +2,9 @@
 //!
 //! [`has_output_markers`] claims a candidate before any project lookup, so a
 //! Cargo-shaped directory never falls through to another tool's rule.
+//!
+//! Like every rule, this one reads settings from the tree only: the same tree
+//! must not look different because of a shell's `CARGO_TARGET_DIR`.
 use crate::fs::{EntryKind, EntryMetadata, read_regular};
 use serde::Deserialize;
 use std::{
@@ -18,21 +21,8 @@ const CONFIG_LIMIT: u64 = 128 * 1024;
 pub(super) fn recognize(ctx: &Context<'_>) -> Option<Match> {
     let project = owner(ctx.parent, ctx.scope, &["Cargo.toml"])?;
     let build = config(project)?.build;
-    // Keep developer settings out of unit fixtures; CLI tests cover overrides.
-    let env = |name| {
-        if cfg!(test) {
-            None
-        } else {
-            std::env::var_os(name)
-        }
-    };
-    let target = output_dir(
-        project,
-        env("CARGO_TARGET_DIR").or_else(|| env("CARGO_BUILD_TARGET_DIR")),
-        build.target_dir,
-    )?;
-    let cache = env("CARGO_BUILD_BUILD_DIR");
-    let expected = if cache.is_some() || build.build_dir.is_some() {
+    let target = output_dir(project, build.target_dir.as_deref().unwrap_or("target"))?;
+    let expected = if let Some(build_dir) = build.build_dir {
         // A stray .rustc_info.json alone is not evidence of a split cache.
         // Cargo 1.100 no longer writes `deps/` or `.fingerprint/` here.
         if !file(ctx.output, ".rustc_info.json")
@@ -45,7 +35,7 @@ pub(super) fn recognize(ctx: &Context<'_>) -> Option<Match> {
         if target != ctx.output && target.starts_with(ctx.output) {
             return None;
         }
-        output_dir(project, cache, build.build_dir)?
+        output_dir(project, &build_dir)?
     } else {
         // Cargo tags a target directory only when it creates it, so an untagged
         // one was the project's own, such as `target-dir = "web"`.
@@ -71,34 +61,11 @@ fn has_profile(output: &Path, lock: &str, dirs: [&str; 2]) -> bool {
     })
 }
 
-/// Config literals are project-relative, while relative environment overrides
-/// are meaningful only when invoked from inside the project.
-fn output_dir(
-    project: &Path,
-    env: Option<std::ffi::OsString>,
-    configured: Option<String>,
-) -> Option<PathBuf> {
-    let path = env
-        .as_deref()
-        .map(Path::new)
-        .unwrap_or_else(|| Path::new(configured.as_deref().unwrap_or("target")));
-    if path.to_string_lossy().contains(['{', '}']) {
-        return None;
-    }
+/// Resolves a literal, project-relative setting; Cargo's templates are unknown.
+fn output_dir(project: &Path, configured: &str) -> Option<PathBuf> {
+    let path = Path::new(configured);
     let path = path.strip_prefix(".").unwrap_or(path);
-    if env.is_some() {
-        if path.is_absolute() {
-            return path.canonicalize().ok();
-        }
-        let cwd = std::env::current_dir()
-            .and_then(|cwd| cwd.canonicalize())
-            .ok()?;
-        if !cwd.starts_with(project) || !plain_relative(path) {
-            return None;
-        }
-        return Some(cwd.join(path));
-    }
-    plain_relative(path).then(|| project.join(path))
+    (!configured.contains(['{', '}']) && plain_relative(path)).then(|| project.join(path))
 }
 
 #[derive(Default, Deserialize)]

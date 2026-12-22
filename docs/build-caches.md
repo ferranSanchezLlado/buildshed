@@ -12,7 +12,7 @@
 | Zig | `zig` | `.zig-cache/`, `zig-cache/` | `build.zig`, hash manifests and a cached build runner of the same release line: `h/<hash>.txt` with `o/<hash>/build` (Zig 0.16 and earlier), or bare `h/<hash>` with `o/<hash>/configurer` (Zig 0.17). Mixed global caches and installed `zig-out/` binaries stay |
 | Mix / rebar3 | `mix`, `rebar3` | One compiled app (Mix) or one `ebin/` (rebar3) under `_build/` | Generated `.app` and BEAM files plus a Mix compiler manifest or corresponding local Erlang sources; the shared `_build/` stays |
 | tox | `python` | One `.tox/<env>/` | `tox.ini`, `tox.toml` or `[tool.tox]` in `pyproject.toml`; virtualenv metadata and a matching tox runner identity (virtualenv or tox-uv); sibling environments stay |
-| pre-commit (multiple languages) | `pre-commit` | One completed hook environment | Explicit local cache setting, install-state metadata, and the store database linking the repository to the project's config. Hook repositories stay |
+| pre-commit (multiple languages) | `pre-commit` | One completed hook environment | A store inside the project, install-state metadata, and the store database linking the repository to the project's config. Hook repositories stay |
 | Terraform / OpenTofu | `terraform` | One installed provider version and platform | Project configuration and a matching `h1:` package hash in `.terraform.lock.hcl`, for packages up to 2 GiB. Other providers, backend metadata and state stay |
 | Julia | `julia` | `.julia/compiled/vX.Y/<package>/` inside a project | Package UUID, Julia cache filename and binary precompile header agree. Mixed directories, native package images and the user's default depot stay |
 | Dune / Cabal | `dune`, `cabal` | `_build/`, `dist-newstyle/` | Dune's `.db` and `.digest-db`, or Cabal's build plan and compiler cache |
@@ -48,14 +48,18 @@
 
 ### When projects move their outputs
 
-| Tool | Reads | Override |
+| Tool | Reads | Limits |
 |---|---|---|
-| Cargo | `[build].target-dir` and `build-dir` in project `.cargo/config` (preferred) or `.cargo/config.toml` | `CARGO_TARGET_DIR` takes precedence over `CARGO_BUILD_TARGET_DIR`; `CARGO_BUILD_BUILD_DIR` overrides `build-dir`. Relative environment values resolve from the working directory inside the project |
-| Composer | `config.vendor-dir` in `composer.json`, plus `composer.lock` | `COMPOSER_VENDOR_DIR` |
-| npm | Literal project `.npmrc` cache setting and lockfile integrity | `npm_config_cache` / `NPM_CONFIG_CACHE` |
+| Cargo | `[build].target-dir` and `build-dir` in project `.cargo/config` (preferred) or `.cargo/config.toml` | Literal project-relative paths; a configured directory needs the tag Cargo writes when it creates one |
+| Composer | `config.vendor-dir` in `composer.json`, plus `composer.lock` | Every directory in it must belong to an installed package |
+| npm | Literal project `.npmrc` cache setting and lockfile integrity | The user's shared cache stays |
+| pre-commit | The store database, wherever the store lies in the project | It must register this project's config and no other. The user's default store stays |
 | Maven | Literal project-relative `<build><directory>` in the nearest `pom.xml` | Requires generated `maven-status/`; does not evaluate plugins, profiles or `${…}` |
 | CMake | Generated `CMakeCache.txt` records the source and build directories | A custom `-B` directory must match both recorded paths and contain `CMakeFiles/cmake.check_cache` |
 | Meson | Generated `meson-info/meson-info.json` records `directories.source` and `directories.build` | Any directory name; the build path must equal the directory itself and the source must be an in-scope ancestor with `meson.build`. Build directories outside their source tree are not recognized |
+
+Environment variables such as `CARGO_TARGET_DIR` are ignored, so the same tree
+gives the same answer in every shell.
 
 A setting selects **where to look**, not what to delete. Buildshed still requires generated contents within the scoped project. It never runs project build scripts. Bazel output symlinks are boundaries; a shared external output base stays untouched.
 

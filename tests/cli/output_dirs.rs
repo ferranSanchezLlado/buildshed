@@ -1,6 +1,6 @@
-//! Output directories relocated by tool configuration or environment variables.
+//! Output directories relocated by the project's own tool configuration.
 
-use crate::common::{buildshed, candidates, git, ok, write};
+use crate::common::{buildshed, candidate_paths, candidates, cargo_project, jsonl, ok, write};
 use std::{fs, path::Path};
 use tempfile::tempdir;
 
@@ -28,74 +28,48 @@ fn a_directory_that_existed_before_it_became_cargos_target_stays() {
 }
 
 #[test]
-fn configured_and_environment_cargo_target_dirs_clean_only_the_selected_output() {
+fn a_configured_cargo_target_dir_replaces_the_default_one() {
     let temp = tempdir().unwrap();
-    let root = temp.path().join("archive");
-    let project = root.join("nested/app");
-    let outside = temp.path().join("outside");
-    fs::create_dir_all(&project).unwrap();
-    fs::create_dir_all(&outside).unwrap();
-    git(&root, &["init", "-q"]);
-    write(
-        &project.join("Cargo.toml"),
-        "[package]\nname='fixture'\nversion='0.1.0'\n",
-    );
+    let project = temp.path().join("nested/app");
+    write(&project.join("Cargo.toml"), "[package]\nname='fixture'\n");
+    for output in ["artifacts", "target"] {
+        cargo_created(&project.join(output));
+    }
+    assert_eq!(candidates(temp.path()), [Path::new("nested/app/target")]);
     write(
         &project.join(".cargo/config.toml"),
-        "[build]\ntarget-dir='artifacts'\n",
+        "[build]\ntarget-dir='./artifacts'\n",
     );
-    fs::write(root.join(".gitignore"), "/nested/app/artifacts/\n/nested/app/target/\n/nested/app/env-out/\n/nested/app/relative-out/\n").unwrap();
+    assert_eq!(candidates(temp.path()), [Path::new("nested/app/artifacts")]);
+}
 
-    let configured = project.join("artifacts");
-    let default = project.join("target");
-    for output in [&configured, &default] {
-        cargo_created(output);
+/// The same tree must look the same from every shell.
+#[test]
+fn output_settings_in_the_environment_are_ignored() {
+    let temp = tempdir().unwrap();
+    let root = temp.path();
+    cargo_project(&root.join("rust"));
+    cargo_created(&root.join("rust/other"));
+    for file in [
+        "composer.json",
+        "composer.lock",
+        "vendor/composer/installed.json",
+        "other/composer/installed.json",
+    ] {
+        write(&root.join("php").join(file), "{}");
     }
-
-    // `buildshed` clears `CARGO_TARGET_DIR`; set it back only where a step needs it.
-    let clean_with_target_dir = |cwd: &Path, target_dir: Option<&Path>| {
-        let mut command = buildshed("clean", &root, &[]);
-        command.current_dir(cwd);
-        if let Some(dir) = target_dir {
-            command.env("CARGO_TARGET_DIR", dir);
-        }
-        ok(&mut command);
-    };
-    clean_with_target_dir(&outside, None);
-    assert!(
-        !configured.exists(),
-        "static config output should be cleaned"
+    let expected = candidates(root);
+    assert_eq!(
+        expected,
+        [Path::new("rust/target"), Path::new("php/vendor")]
     );
-    assert!(
-        default.exists(),
-        "configured output suppresses default target"
-    );
-
-    let env_output = project.join("env-out");
-    cargo_created(&env_output);
-    clean_with_target_dir(&outside, Some(&env_output));
-    assert!(
-        !env_output.exists(),
-        "absolute env path works when cwd is outside project"
-    );
-    assert!(default.exists());
-
-    let relative_output = project.join("relative-out");
-    cargo_created(&relative_output);
-    clean_with_target_dir(&outside, Some(Path::new("relative-out")));
-    assert!(
-        relative_output.exists(),
-        "relative environment path outside owning project is rejected"
-    );
-    clean_with_target_dir(&project, Some(Path::new("relative-out")));
-    assert!(
-        !relative_output.exists(),
-        "relative env path resolves from child cwd"
-    );
-    assert!(
-        default.exists(),
-        "neither config nor default output is bypassed"
-    );
+    let rows = ok(buildshed("scan", root, &["--json"])
+        .current_dir(root.join("rust"))
+        .env("CARGO_TARGET_DIR", "other")
+        .env("CARGO_BUILD_TARGET_DIR", "other")
+        .env("CARGO_BUILD_BUILD_DIR", "other")
+        .env("COMPOSER_VENDOR_DIR", "other"));
+    assert_eq!(candidate_paths(&jsonl(&rows)), expected);
 }
 
 #[test]
@@ -103,12 +77,10 @@ fn split_cargo_builds_clean_only_the_active_intermediate_cache() {
     let temp = tempdir().unwrap();
     let root = temp.path();
     write(&root.join("Cargo.toml"), "[package]\nname='app'\n");
-    write(
-        &root.join(".cargo/config.toml"),
-        "[build]\nbuild-dir='cache/rust'\ntarget-dir='product'\n",
-    );
+    let config = "[build]\nbuild-dir='cache/rust'\ntarget-dir='product'\n";
+    write(&root.join(".cargo/config.toml"), config);
     write(&root.join("product/debug/app"), "deliverable");
-    for path in ["cache/rust", "override", "target", "product"] {
+    for path in ["cache/rust", "target", "product"] {
         let output = root.join(path);
         write(&output.join(".rustc_info.json"), "{}");
         write(&output.join("debug/.cargo-build-lock"), "");
@@ -117,20 +89,15 @@ fn split_cargo_builds_clean_only_the_active_intermediate_cache() {
     }
     // Neither rustc metadata nor markers split across profiles suffice.
     assert!(candidates(root).is_empty());
-    for path in ["cache/rust", "override"] {
-        fs::create_dir_all(root.join(path).join("debug/incremental")).unwrap();
-    }
+    fs::create_dir_all(root.join("cache/rust/debug/incremental")).unwrap();
     assert_eq!(candidates(root), [Path::new("cache/rust")]);
     // A cache that also holds the finished binaries is kept whole.
-    let nested = ok(buildshed("scan", root, &["--only", "cargo"])
-        .current_dir(root)
-        .env("CARGO_TARGET_DIR", "cache/rust/dist"));
-    assert!(nested.contains("0 candidates"), "{nested}");
-    ok(buildshed("clean", root, &["--only", "cargo"])
-        .current_dir(root)
-        .env("CARGO_BUILD_BUILD_DIR", "override"));
-    assert!(!root.join("override").exists());
-    assert!(root.join("cache/rust").exists());
+    write(
+        &root.join(".cargo/config.toml"),
+        "[build]\nbuild-dir='cache/rust'\ntarget-dir='cache/rust/dist'\n",
+    );
+    assert!(candidates(root).is_empty());
+    write(&root.join(".cargo/config.toml"), config);
     ok(&mut buildshed("clean", root, &[]));
     assert!(!root.join("cache/rust").exists());
     assert!(root.join("target").exists());
@@ -138,7 +105,7 @@ fn split_cargo_builds_clean_only_the_active_intermediate_cache() {
 }
 
 #[test]
-fn cargo_uses_legacy_config_and_environment_precedence_and_rejects_unknown_settings() {
+fn cargo_prefers_the_legacy_config_and_rejects_unknown_settings() {
     let temp = tempdir().unwrap();
     let root = temp.path();
     write(&root.join("Cargo.toml"), "[package]\nname='app'\n");
@@ -152,52 +119,8 @@ fn cargo_uses_legacy_config_and_environment_precedence_and_rejects_unknown_setti
         cargo_created(&root.join(name));
     }
     assert_eq!(candidates(root), [Path::new("legacy")]);
-    ok(buildshed("clean", root, &[])
-        .current_dir(root)
-        .env("CARGO_BUILD_TARGET_DIR", "modern")
-        .env("CARGO_TARGET_DIR", "target"));
-    assert!(!root.join("target").exists());
-    assert!(root.join("modern").exists());
-    ok(buildshed("clean", root, &[])
-        .current_dir(root)
-        .env("CARGO_BUILD_TARGET_DIR", "modern"));
-    assert!(!root.join("modern").exists());
     for invalid in ["include=['more.toml']", "[build]\nbuild-dir=1", "[broken"] {
         write(&config, invalid);
-        write(&root.join("target/.rustc_info.json"), "{}");
         assert!(candidates(root).is_empty(), "{invalid}");
-    }
-}
-
-#[test]
-fn composer_vendor_environment_is_resolved_for_each_nearest_project() {
-    let temp = tempdir().unwrap();
-    let root = temp.path().join("archive");
-    let outside = temp.path().join("outside");
-    fs::create_dir_all(&outside).unwrap();
-    for package in ["one", "nested/two"] {
-        let project = root.join(package);
-        for file in [
-            "composer.json",
-            "composer.lock",
-            "deps/composer/installed.json",
-            "vendor/composer/installed.json",
-        ] {
-            write(&project.join(file), "{}");
-        }
-    }
-    ok(buildshed("clean", &root, &[])
-        .current_dir(outside)
-        .env("COMPOSER_VENDOR_DIR", "deps"));
-    for package in ["one", "nested/two"] {
-        let project = root.join(package);
-        assert!(
-            !project.join("deps").exists(),
-            "env path should be project-relative"
-        );
-        assert!(
-            project.join("vendor").exists(),
-            "env override suppresses default vendor"
-        );
     }
 }

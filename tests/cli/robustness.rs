@@ -268,9 +268,6 @@ mod unix {
             .arg(format!("ulimit {limit} 64 && exec \"$0\" \"$@\""))
             .arg(env!("CARGO_BIN_EXE_buildshed"))
             .args(args)
-            .env_remove("CARGO_TARGET_DIR")
-            .env_remove("CARGO_BUILD_TARGET_DIR")
-            .env_remove("CARGO_BUILD_BUILD_DIR")
             .output()
             .unwrap()
     }

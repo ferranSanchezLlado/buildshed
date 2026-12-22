@@ -1,9 +1,9 @@
-//! Completed hook environments in an explicitly selected, project-local pre-commit store.
+//! Completed hook environments in a pre-commit store that a project keeps in its own tree.
 
 use crate::fs::read_regular;
 use crate::rules::{Context, Match, file, owner};
 use rusqlite::{Connection, OpenFlags};
-use std::{env, path::Path};
+use std::path::Path;
 
 const CONFIG: &str = ".pre-commit-config.yaml";
 
@@ -27,8 +27,8 @@ const ENVIRONMENT_PREFIXES: &[&str] = &[
     "swift_env",
 ];
 
-/// Matches `STORE/repoXXXX/LANG-VERSION` when the store is the configured one,
-/// lies inside the scan scope, and registers this project's config.
+/// Matches `STORE/repoXXXX/LANG-VERSION` when the store lies inside the scan
+/// scope and registers the config of the project above it, and no other.
 pub(crate) fn recognize(ctx: &Context<'_>) -> Option<Match> {
     let (language_dir, version) = ctx.name.split_once('-')?;
     if version.is_empty()
@@ -42,16 +42,10 @@ pub(crate) fn recognize(ctx: &Context<'_>) -> Option<Match> {
     if store == ctx.scope || !store.starts_with(ctx.scope) || !file(store, "db.db") {
         return None;
     }
-    // pre_commit.store._get_default_directory: an empty setting acts as unset.
-    let configured = match env::var_os("PRE_COMMIT_HOME").filter(|value| !value.is_empty()) {
-        Some(path) => path.into(),
-        None => Path::new(&env::var_os("XDG_CACHE_HOME").filter(|value| !value.is_empty())?)
-            .join("pre-commit"),
-    };
-    if configured.canonicalize().ok()?.as_path() != store
-        || env::home_dir()
-            .and_then(|home| home.join(".cache/pre-commit").canonicalize().ok())
-            .is_some_and(|default| store.starts_with(default))
+    // The user's own store stays, even if only one project uses it.
+    if std::env::home_dir()
+        .and_then(|home| home.join(".cache/pre-commit").canonicalize().ok())
+        .is_some_and(|default| store.starts_with(default))
     {
         return None;
     }

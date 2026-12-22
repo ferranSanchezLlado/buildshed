@@ -1,11 +1,10 @@
 //! CLI coverage for the cache layout and install state emitted by pre-commit.
 
-use crate::common::{buildshed, git, ok};
+use crate::common::{buildshed, clean, git, ok};
 use rusqlite::Connection;
 use std::{
     fs,
     path::{Path, PathBuf},
-    process::Command,
 };
 use tempfile::tempdir;
 
@@ -49,15 +48,6 @@ fn installed(parent: &Path, name: &str) -> PathBuf {
     output
 }
 
-fn cleaner(cwd: &Path, scope: &Path) -> Command {
-    let mut command = buildshed("clean", scope, &[]);
-    command
-        .current_dir(cwd)
-        .env_remove("PRE_COMMIT_HOME")
-        .env_remove("XDG_CACHE_HOME");
-    command
-}
-
 #[test]
 fn cleans_installed_environments_without_removing_repositories_or_lookalikes() {
     let temp = tempdir().unwrap();
@@ -91,7 +81,7 @@ fn cleans_installed_environments_without_removing_repositories_or_lookalikes() {
     fs::write(repo.join("user-data"), "keep this\n").unwrap();
     let original_db = fs::read(cache.join("db.db")).unwrap();
 
-    ok(cleaner(&project, &project).env("PRE_COMMIT_HOME", "hook-cache"));
+    clean(&project);
 
     for output in [python, node, legacy] {
         assert!(!output.exists(), "did not remove {output:?}");
@@ -106,42 +96,33 @@ fn cleans_installed_environments_without_removing_repositories_or_lookalikes() {
 }
 
 #[test]
-fn requires_explicit_store_selection_and_in_scope_project_config() {
+fn requires_a_project_config_in_scope() {
     let temp = tempdir().unwrap();
     let project = project(&temp.path().join("project"));
-    let xdg = project.join("xdg");
-    let (_, repo) = store(&project, &xdg.join("pre-commit"));
+    let cache = project.join("hook-cache");
+    let (_, repo) = store(&project, &cache);
     let node = installed(&repo, "node_env-24.0.0");
 
-    ok(&mut cleaner(&project, &project));
-    ok(cleaner(&project, &project).env("PRE_COMMIT_HOME", &xdg));
-    ok(cleaner(&project, &project)
-        .env("XDG_CACHE_HOME", &xdg)
-        .env("PRE_COMMIT_HOME", "override"));
-    ok(cleaner(&project, &xdg).env("XDG_CACHE_HOME", &xdg));
+    clean(&cache);
     assert!(node.is_dir());
-
     fs::remove_file(project.join(CONFIG)).unwrap();
-    ok(cleaner(&project, &project).env("XDG_CACHE_HOME", &xdg));
+    clean(&project);
     assert!(node.is_dir());
     fs::write(project.join(CONFIG), "repos: []\n").unwrap();
-    ok(cleaner(&project, &project)
-        .env("XDG_CACHE_HOME", "xdg")
-        .env("PRE_COMMIT_HOME", ""));
+    clean(&project);
     assert!(!node.exists());
 }
 
 #[test]
-fn preserves_default_home_store_even_when_explicit_and_preserves_shared_stores() {
+fn preserves_the_default_home_store_and_shared_stores() {
     let temp = tempdir().unwrap();
     let home = project(&temp.path().join("home"));
     let cache = home.join(".cache/pre-commit");
     let (_, repo) = store(&home, &cache);
     let default_hook = installed(&repo, "py_env-python3.14");
-    ok(cleaner(&home, &home)
+    ok(buildshed("clean", &home, &[])
         .env("HOME", &home)
-        .env("USERPROFILE", &home)
-        .env("PRE_COMMIT_HOME", &cache));
+        .env("USERPROFILE", &home));
     assert!(default_hook.is_dir());
 
     let cache = home.join("shared-hooks");
@@ -154,7 +135,7 @@ fn preserves_default_home_store_even_when_explicit_and_preserves_shared_stores()
     .unwrap();
     drop(db);
     let shared_hook = installed(&repo, "node_env-system");
-    ok(cleaner(&home, &home).env("PRE_COMMIT_HOME", &cache));
+    clean(&home);
     assert!(shared_hook.is_dir());
 }
 
@@ -169,7 +150,7 @@ fn nested_git_checkout_still_protects_unignored_environments() {
     let node = installed(&repo, "node_env-system");
     fs::write(repo.join(".gitignore"), "/node_env-system/\n").unwrap();
 
-    ok(cleaner(&project, &project).env("PRE_COMMIT_HOME", &cache));
+    clean(&project);
 
     assert!(python.is_dir());
     assert!(!node.exists());

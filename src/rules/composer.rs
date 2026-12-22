@@ -3,7 +3,7 @@ use super::{Context, Match, any, file, owner};
 use crate::protection::Protection;
 use std::{
     collections::HashSet,
-    path::{Component, Path, PathBuf},
+    path::{Path, PathBuf},
 };
 
 const MANIFEST_LIMIT: u64 = 256 * 1024;
@@ -32,21 +32,12 @@ pub(super) fn vendor(ctx: &Context<'_>) -> Option<Match> {
     if !file(project, "composer.lock") {
         return None;
     }
-    let configured = match std::env::var_os("COMPOSER_VENDOR_DIR") {
-        Some(value) => PathBuf::from(value),
-        None => configured_vendor_dir(project)?,
-    };
-    let project = project.canonicalize().ok()?;
-    let candidate = ctx.output.canonicalize().ok()?;
-    // Reject empty and traversing overrides before joining paths.
-    if configured.as_os_str().is_empty()
-        || configured.components().any(|c| c == Component::ParentDir)
-    {
-        return None;
-    }
-    let expected = project.join(configured);
+    let expected = project
+        .canonicalize()
+        .ok()?
+        .join(configured_vendor_dir(project)?);
     // Compare literal components under the canonical owner, not a redirected config path.
-    (expected.starts_with(&project) && expected == candidate).then(|| {
+    (expected == ctx.output.canonicalize().ok()?).then(|| {
         let install = Match::cache("composer install");
         if only_installed_packages(ctx.output) {
             install

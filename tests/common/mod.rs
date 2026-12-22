@@ -9,15 +9,8 @@ use std::{
 };
 
 /// The buildshed binary under test, with no arguments.
-///
-/// A developer's Cargo output settings must not leak into fixtures.
 pub fn bin() -> Command {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_buildshed"));
-    command
-        .env_remove("CARGO_TARGET_DIR")
-        .env_remove("CARGO_BUILD_TARGET_DIR")
-        .env_remove("CARGO_BUILD_BUILD_DIR");
-    command
+    Command::new(env!("CARGO_BIN_EXE_buildshed"))
 }
 
 /// Includes outputs and checkouts regardless of their last activity.
