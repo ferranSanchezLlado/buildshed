@@ -38,19 +38,16 @@ Deleted 4 outputs (303.3 MiB).
 
 The protected entry was `sdk/`, which holds a `.buildshedkeep` file. The hint in
 brackets says how to rebuild each output. Sizes are logical bytes, largest first.
+Outputs written in the last 7 days are kept and counted in the summary, for
+example `2 modified within 7d (use --older-than 0 to include)`.
 
-When more than three outputs under 1 MiB share a hint, they share one row; `-v`
-lists each one. The totals always count every output:
+When more than three outputs under 1 MiB share a hint, they share one row:
 
 ```console
 CANDIDATE    17.3 MiB  347 small outputs like "flask/tests/__pycache__"  [rebuild this directory from its Python source files]
 459 candidates, 7.1 GiB
 413 small outputs grouped (use -v to list)
 ```
-
-Outputs written in the last 7 days are kept, so a fresh build is not
-deleted out from under you. The summary counts them, for example
-`2 modified within 7d (use --older-than 0 to include)`.
 
 ## What it finds
 
@@ -67,6 +64,10 @@ deleted out from under you. The summary counts them, for example
 Each rule needs a manifest plus tool-specific markers, not just a directory
 name. See [build outputs and evidence by tool](docs/build-caches.md) for the
 full list and the `--only` names.
+
+An output goes as a whole, with any results a tool keeps in it: Criterion baselines in
+`target/`, or test logs and installed files in a CMake or Meson `build/`. Move those
+out first, or keep the whole output with a `.buildshedkeep`.
 
 ## How it decides
 
@@ -88,40 +89,39 @@ flowchart TD
     H -- changed --> S["Stop with an error"]
 ```
 
-- **Evidence, not names.** A rule matches only with its manifest and markers.
-  Configured output paths say where to look, not what to delete. Buildshed never
-  runs build scripts.
+- **Evidence, not names.** Configured output paths say where to look, not what to
+  delete. Buildshed never runs build scripts.
 - **Git decides ownership.** Inside a repository, an output must be ignored
   and untracked: the directory itself, or every entry in it, as with `*.pyc`.
-  Paths in non-Git repositories stay.
+  Outputs in checkouts of other version control systems stay.
 - **`.buildshedkeep` wins.** An empty `.buildshedkeep`, in any letter case, protects
   its directory and everything below. A marker inside a candidate protects the
   whole candidate.
 - **Age gate.** Anything modified within `--older-than` (default `7d`) stays.
-- **Sealed and foreign trees.** Buildshed never enters a macOS or iOS bundle
-  (`.app`, `.framework`, `.appex` and other bundle extensions, with an
-  `Info.plist`), so nothing in it is cleaned, reviewed or compressed. An output
-  that contains a built bundle, such as `target/`, is still removed whole.
-- **Installed packages.** A virtualenv or `node_modules` that is not itself a
-  candidate is not searched for outputs, apart from the caches of tools such as
-  webpack and Vite in `node_modules`. Nor is one you scan directly, or a
-  directory inside it.
-- **Unreadable is not empty.** A directory buildshed cannot read stays, and so does
-  any output with an unreadable entry; the scan goes on.
-- **Stale worktrees.** Dirty, locked, detached and current worktrees stay, and an
-  ignored file counts as dirty. Removing a worktree keeps its branch. Worktrees outside `DIR` are offered only when
-  `DIR` contains the repository that owns them, so scanning one linked worktree
-  never removes its siblings.
-- **Outputs inside worktrees.** A linked worktree in `DIR` is scanned like any
-  other project, even if it is dirty or detached, when `DIR` also contains the
-  repository that owns it. Its own index and ignore rules decide, and its large
-  files are reviewed too. Outputs in worktrees outside `DIR` are not offered.
-- **Separate checkouts.** Buildshed does not enter submodules, locked worktrees,
-  or any other checkout whose `.git` is a file. Clean their outputs by scanning
-  them directly, for example `buildshed clean repo/sub`.
+- **Unreadable is not empty.** A directory below `DIR` that cannot be read stays, and
+  so does an output with an unreadable entry; the scan goes on.
+- **Bundles and installed packages are not searched.** Nothing inside a macOS or iOS
+  bundle (`.app`, `.framework` and the like, with an `Info.plist`) is cleaned,
+  reviewed or compressed. A virtualenv or `node_modules` that is not itself a
+  candidate is not searched either, except for tool caches such as webpack's and
+  Vite's in `node_modules`. An output that contains a built bundle, such as
+  `target/`, is still removed whole.
 - **Revalidation.** `clean` checks each path again right before deleting it and
   stops at the first failure. Up to 16 small outputs share one reading of the Git
   index. This is not atomic: stop active builds first.
+
+### Worktrees and submodules
+
+Linked worktrees count only when `DIR` contains the repository that owns them, so
+scanning one worktree never touches its siblings.
+
+- A stale worktree is offered as `WORKTREE`, even outside `DIR`. Dirty, locked,
+  detached and current ones stay, and an ignored file counts as dirty. Removing a
+  worktree keeps its branch.
+- A worktree inside `DIR` that stays is scanned like any other project, by its own
+  index and ignore rules, unless it is locked.
+- Submodules, locked worktrees and worktrees of a repository outside `DIR` are not
+  entered. Scan them directly, for example `buildshed clean repo/sub`.
 
 ## Reading the preview
 
@@ -161,7 +161,7 @@ goal selects 8 and 2. If the goal is out of reach, the command fails before
 cleanup. The goal counts logical bytes; actual free space can differ, for
 example with hard links. Worktrees are excluded unless named in `--only`.
 This mode skips file review and conflicts with `--large`, `--compress` and
-`--candidate`.
+`--candidate`. `--candidate` and `--compress` cannot be combined either.
 
 `--json` prints one object per line with `"v":1`, ending with a summary:
 
@@ -180,12 +180,13 @@ a `clean_summary`. After an error, which goes to stderr, there is no summary:
 ```
 
 With `--compress`, a file is reported as `compressed` with the bytes `saved`, or as
-`not_compressed` if it stays: its archive would not be smaller or would lose metadata.
+`not_compressed` if it stays.
 
-Compression is opt-in and cannot be combined with `--candidate`. Buildshed keeps
-the original unless the archive is smaller and decodes byte-for-byte. `unpack`
-never overwrites an existing file and leaves the `.zst` in place. Neither writes
-a file that would inherit an access control list (ACL) from its directory:
+## Compressing and restoring
+
+`clean --compress` replaces each file at or above `--large` with a `.zst` beside it,
+and `restore` undoes that. It also lists what `clean` deleted, here in the session
+from the quick start:
 
 ```console
 $ buildshed clean projects --compress=7 --yes
@@ -195,47 +196,45 @@ COMPRESS    114.4 MiB  "logs/server.log"  [level 7]
 1 protected (use -v to list)
 COMPRESSED  114.4 MiB  "logs/server.log"  [saved]
 Compressed 1 file (114.4 MiB saved).
-$ buildshed unpack projects/logs/server.log.zst
-UNPACKED  "projects/logs/server.log"
-$ buildshed unpack projects/logs/server.log.zst
-error: "projects/logs/server.log.zst": output already exists: "projects/logs/server.log"
-```
-
-A killed run can leave a `.buildshed-compress-*` file behind. Previews list it as
-`REVIEW` whatever its size; delete it once no buildshed is running.
-
-## Restoring
-
-`clean DIR` first records what it is about to change in `DIR/.buildshed/log.jsonl`,
-which Git ignores, and changes nothing if it cannot. `restore DIR` reads that log,
-also after the tree has moved:
-
-```console
 $ buildshed restore projects
 UNPACK    "logs/server.log"
 Unpack 1 file and remove the archives? [y/N] y
 UNPACKED  "logs/server.log"
-WORKTREE  git -C '/home/me/projects/lib' worktree add -- '/home/me/projects/wt/topic' 'topic'
+WORKTREE  git -C '/home/me/projects/' worktree add -- '/home/me/projects/.worktrees/old-experiment' 'old-experiment'
 REBUILD   "cargo build [--release]"
           "api/target"
 REBUILD   "npm ci"
           "web/node_modules"
+REBUILD   "rebuild this directory from its Python source files"
+          "ml/__pycache__"
 ```
 
-- An archive is removed once its file is unpacked and on disk. One that has gained
-  links, permissions or attributes the file would not keep stays. A file that exists is
-  never replaced: if its archive exists too, both stay and are listed as `KEPT`.
-- After a problem, such as a damaged archive or an unreadable directory, the rest go
-  on, and `restore` ends with the errors and a non-zero status.
-- `restore` prints commands and never runs them. They come from the log, so read
-  them first if the tree came from someone else. A worktree whose path or branch a
-  terminal would not show as it is gets no command.
-- Outputs of a removed worktree are listed once it exists again, so run `restore`
-  again after adding it. Those cleaned from another `DIR`, such as the worktree
-  itself, are not listed: its log went with it.
-- The log belongs to the directory you clean: run `clean` on the directory you
-  will archive, and restore that same directory.
+A file is replaced only if its archive is smaller, decodes byte for byte and loses no
+metadata. In a Git repository, both the file and its `.zst` must be ignored. No file
+that would inherit an access control list (ACL) from its directory is written, neither
+the archive nor the unpacked file. A killed run can leave a `.buildshed-compress-*`
+file, which previews list as `REVIEW`; delete it once no buildshed is running.
+
+`clean DIR` first records what it is about to change in `DIR/.buildshed/log.jsonl`,
+which Git ignores, and changes nothing if it cannot. `restore DIR` reads that log,
+also after the tree has moved, so clean the directory you will archive and restore
+that same directory.
+
+- **Archives.** An archive is removed once its file is unpacked and on disk. A file
+  that exists is never replaced: if its archive exists too, both stay and are listed
+  as `KEPT`. An archive that has gained links, permissions or attributes the file
+  would not keep stays too. After a problem, such as a damaged archive, the rest go on, and
+  `restore` ends with the errors and a non-zero status.
+- **Commands.** `restore` prints commands and never runs them. They come from the
+  log, so read them first if the tree came from someone else. A worktree whose path
+  or branch a terminal would not show as it is gets no command.
+- **Worktrees.** Outputs of a removed worktree are listed once it exists again, so
+  run `restore` again after adding it. Those cleaned by scanning the worktree itself
+  are not: that log went with it.
 - `.buildshedkeep` stops `clean`, not `restore`.
+
+`unpack FILE.zst` unpacks one archive without the log. It never overwrites a file and
+leaves the archive in place.
 
 ## Development
 
