@@ -1,4 +1,5 @@
 //! Node.js dependency installs and selected bundler caches.
+use crate::protection::Protection;
 use crate::rules::{Context, Match, all, any, directory, file, layout};
 use std::{ffi::OsStr, fs, io, path::Path};
 
@@ -78,7 +79,13 @@ pub(crate) fn recognize(ctx: &Context<'_>) -> crate::Result<Option<Match>> {
     }
     for (lockfile, markers, hint) in INSTALLS {
         if file(parent, lockfile) && all(output, markers) {
-            return Ok(Some(Match::cache(hint)));
+            let install = Match::cache(hint);
+            // `pnpm patch` unpacks the package to edit here until `patch-commit`.
+            return Ok(Some(if directory(output, ".pnpm_patches") {
+                install.protected(Protection::UnexpectedEntry)
+            } else {
+                install
+            }));
         }
     }
     let bun = file(parent, "bun.lock") && directory(output, ".bun/node_modules");
@@ -248,6 +255,28 @@ mod tests {
         let counterfeit = root.join("node_modules/.cache/user-data");
         fs::create_dir(&counterfeit).unwrap();
         assert_eq!(crate::rules::recognize(&counterfeit, root).unwrap(), None);
+    }
+
+    #[test]
+    fn a_pnpm_patch_in_progress_protects_the_install() {
+        let project = tempfile::tempdir().unwrap();
+        let root = project.path();
+        let output = root.join("node_modules");
+        fs::create_dir(&output).unwrap();
+        for name in [
+            "package.json",
+            "pnpm-lock.yaml",
+            "node_modules/.modules.yaml",
+        ] {
+            fs::write(root.join(name), "").unwrap();
+        }
+        let protection = || {
+            let found = crate::rules::recognize(&output, root).unwrap().unwrap();
+            found.rule.protection
+        };
+        assert_eq!(protection(), None);
+        fs::create_dir_all(output.join(".pnpm_patches/is-odd@3.0.1")).unwrap();
+        assert_eq!(protection(), Some(Protection::UnexpectedEntry));
     }
 
     #[test]
