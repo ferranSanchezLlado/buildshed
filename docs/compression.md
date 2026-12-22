@@ -30,4 +30,14 @@ The end-to-end fixture combined independently seeded logs, a randomized dump of 
 | 7 | 6,631,792 | 147 ms |
 | 10 | 6,574,296 | 211 ms |
 
-In six paired codec/verification trials on that corpus, `--single-thread` took a median **0.934×** the default encoder time and retained 5,613 additional bytes. That trial used small files, where threads hardly help. On a 194 MiB log, up to four threads cut the whole run from 0.81 to 0.46 s at level 3 and from 2.41 to 0.67 s at level 9, with sizes within 0.2% and peak memory of 75 and 180 MB instead of 7 and 23 MB, so the encoder is now multithreaded. The hybrid benchmark with compression **off** (two seeds, two pairs each, worktrees included) verified identical stdout and surviving trees. Revisit level guidance and native filesystem support with real archived workloads on the target filesystem.
+In six paired codec/verification trials on that corpus, `--single-thread` took a median **0.934×** the default encoder time and retained 5,613 additional bytes. That trial used small files, where threads hardly help. On a 194 MiB log, up to four threads cut the whole run from 0.81 to 0.46 s at level 3 and from 2.41 to 0.67 s at level 9, with sizes within 0.2% and peak memory of 75 and 180 MB instead of 7 and 23 MB, so the encoder is now multithreaded. The hybrid benchmark with compression **off** (two seeds, two pairs each, worktrees included) verified identical stdout and surviving trees.
+
+Long-distance matching with a window of 2^27, the most that `zstd -d` accepts without an option, was added on 500 MB files (M-series Mac, four threads, whole run, medians of three to five; one run at level 9). Decoding a large archive then needs about 128 MB of memory. The default sampling rate cost about twice the extra time at level 3 for 3% less output, so one in 2^9 positions is sampled.
+
+| File, level | Archive before → after | Time | Peak memory |
+|---|---:|---:|---:|
+| tar of Rust crates, 3 | 55.2 → 50.3 MB | 0.81 → 1.15 s | 79 → 155 MB |
+| tar of Rust crates, 9 | 45.1 → 42.5 MB | 2.1 → 1.9 s | 177 → 216 MB |
+| random server log, 3 | 194.8 → 194.4 MB | 1.53 → 1.65 s | 86 → 155 MB |
+
+Revisit level guidance and native filesystem support with real archived workloads on the target filesystem.

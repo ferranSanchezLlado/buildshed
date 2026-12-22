@@ -43,6 +43,10 @@ use tempfile::NamedTempFile;
 
 const TEMP_PREFIX: &str = ".buildshed-compress-";
 
+/// How far back a repeat is found, as a power of two: the most that `zstd -d` and
+/// other decoders accept without an option.
+const WINDOW_LOG: u32 = 27;
+
 /// Keep temporary files, archives, and keep markers outside the compression plan.
 pub(crate) fn reserved(path: &Path) -> bool {
     path.extension()
@@ -100,6 +104,12 @@ pub(crate) fn archive(
 
     let mut encoder = zstd::stream::Encoder::new(compressed.as_file_mut(), i32::from(level))?;
     encoder.include_checksum(true)?;
+    // Lets decoders show the size, and use no more memory than a small file needs.
+    encoder.set_pledged_src_size(Some(original.len()))?;
+    encoder.long_distance_matching(true)?;
+    // Fewer samples than by default halve the extra time for nearly the same size.
+    encoder.set_parameter(zstd::zstd_safe::CParameter::LdmHashRateLog(9))?;
+    encoder.window_log(WINDOW_LOG)?;
     // Each thread buffers its own part of the file, so memory grows with them.
     encoder.multithread(rayon::current_num_threads().min(4) as u32)?;
     io::copy(&mut source, &mut encoder)?;

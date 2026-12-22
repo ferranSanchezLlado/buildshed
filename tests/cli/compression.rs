@@ -96,6 +96,23 @@ fn clean_compresses_only_verified_smaller_files_and_keeps_neighbors_safe() {
 
 #[test]
 #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+fn an_archive_reuses_distant_repeats_and_states_its_size() {
+    let tmp = tempdir().unwrap();
+    let path = tmp.path().join("payload");
+    let noise = incompressible(&path);
+    let bytes = [&noise[..], &vec![0; 3 << 20], &noise].concat();
+    fs::write(&path, &bytes).unwrap();
+    run_ok("clean", tmp.path(), COMPRESS);
+    let archive = fs::read(tmp.path().join("payload.zst")).unwrap();
+    assert!(archive.len() < noise.len() * 5 / 4, "{}", archive.len());
+    let size = zstd::zstd_safe::get_frame_content_size(&archive).unwrap();
+    assert_eq!(size, Some(bytes.len() as u64));
+    // Without an option to allow a large window.
+    assert_eq!(zstd::decode_all(&archive[..]).unwrap(), bytes);
+}
+
+#[test]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 fn hardly_compressible_files_and_existing_outputs_are_preserved() {
     let tmp = tempdir().unwrap();
     let root = tmp.path();
