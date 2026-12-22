@@ -1,6 +1,6 @@
-//! Mix and rebar3 application output under `_build`.
-use super::{Context, Match, directory, file, holds};
-use crate::protection::Protection;
+//! Mix and rebar3 application output under `_build`, and Hex packages in `deps`.
+use super::{Context, Match, directory, file, hex, holds, read_text};
+use crate::{fs::read_regular, protection::Protection};
 use std::{io::Read, path::Path};
 
 /// Matches one Mix app's build subtree, never the shared `_build` root.
@@ -23,6 +23,37 @@ pub(super) fn mix(ctx: &Context<'_>) -> Option<Match> {
         Match::build("rerun mix compile")
             .protected_if(directory(ctx.output, "priv"), Protection::UnexpectedEntry)
     })
+}
+
+/// Matches an unpacked Hex package that `mix.lock` still names by checksum. Git
+/// and path dependencies have no `.hex`.
+pub(super) fn hex_package(ctx: &Context<'_>) -> Option<Match> {
+    let project = ctx.project(&["deps"])?;
+    if !file(project, "mix.exs") || !file(ctx.output, ".hex") {
+        return None;
+    }
+    // `"name": {:hex, :package, "version", "inner checksum", …`
+    let lock = read_text(&project.join("mix.lock"), 1024 * 1024)?;
+    let entry = format!("\"{}\": {{:hex, ", ctx.name);
+    let locked = lock
+        .lines()
+        .find_map(|line| line.trim_start().strip_prefix(&entry))?;
+    let checksum = locked.split('"').nth(3)?.as_bytes();
+    let record = read_regular(&ctx.output.join(".hex"), 64 * 1024)?;
+    if !hex(checksum, 64) || !record.windows(64).any(|part| part == checksum) {
+        return None;
+    }
+    // `.hex` is written last, before Mix 1.17 `.fetch`. What is newer was edited
+    // or compiled there; rebar3 has a directory of its own for that.
+    let modified = |path: &Path| path.symlink_metadata()?.modified();
+    let fetched = [".hex", ".fetch"].map(|name| modified(&ctx.output.join(name)).ok());
+    let built = ctx.output.join("_build");
+    let edited =
+        |path: &Path| modified(path).ok() > fetched[0].max(fetched[1]) && !path.starts_with(&built);
+    Some(Match::cache("mix deps.get").protected_if(
+        holds(ctx.output, edited, u8::MAX),
+        Protection::UnexpectedEntry,
+    ))
 }
 
 /// Matches a rebar3 `ebin` whose modules can all be rebuilt from this project's `src/`.

@@ -22,6 +22,34 @@ fn mix_builds_are_app_scoped_not_shared_build_root_candidates() {
 }
 
 #[test]
+fn hex_packages_go_if_they_are_the_locked_ones_and_unedited() {
+    let root = tempfile::tempdir().unwrap();
+    let root = root.path();
+    let sum = "77515cc10af06645abbfb5e6ad7a3e9714f805ae118fa1a70205f80d2d70fe73";
+    let lock = format!(
+        "%{{\n  \"plug\": {{:hex, :plug, \"2.0.0\", \"{sum}\", [:mix], [], \"hexpm\"}},\n  \
+         \"heroicons\": {{:git, \"https://example.org\", \"{sum}\", []}},\n}}\n"
+    );
+    write(&root.join("mix.exs"), "");
+    write(&root.join("mix.lock"), &lock);
+    for package in ["plug", "heroicons", "local"] {
+        write(&root.join("deps").join(package).join("mix.exs"), "");
+    }
+    assert!(candidates(root).is_empty());
+    let record = root.join("deps/plug/.hex");
+    write(&record, format!("\x01inner_checksumm{sum}w"));
+    assert_eq!(candidates(root), [Path::new("deps/plug")]);
+
+    write(&root.join("mix.lock"), lock.replace("7751", "0000"));
+    assert!(candidates(root).is_empty());
+    write(&root.join("mix.lock"), &lock);
+    let past = std::time::SystemTime::now() - std::time::Duration::from_secs(60);
+    let record = fs::File::options().append(true).open(record).unwrap();
+    record.set_modified(past).unwrap();
+    assert!(candidates(root).is_empty(), "edited since");
+}
+
+#[test]
 fn rebar_cleans_only_modules_reproducible_from_project_sources() {
     let root = tempfile::tempdir().unwrap();
     let project = root.path();

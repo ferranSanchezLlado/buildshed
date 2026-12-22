@@ -321,6 +321,7 @@ const RULES: &[(&str, Rule)] = &[
     ("xcode", Rule::Check(platform::ide::xcode)),
     ("msbuild", Rule::Check(platform::ide::msbuild)),
     ("mix", Rule::Check(beam::mix)),
+    ("mix", Rule::Holding(&[".hex"], beam::hex_package)),
     ("rebar3", Rule::Check(beam::rebar)),
     (
         "gradle",
