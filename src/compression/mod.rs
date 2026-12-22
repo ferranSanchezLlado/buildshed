@@ -97,6 +97,8 @@ pub(crate) fn archive(
 
     let mut encoder = zstd::stream::Encoder::new(compressed.as_file_mut(), i32::from(level))?;
     encoder.include_checksum(true)?;
+    // Each thread buffers its own part of the file, so memory grows with them.
+    encoder.multithread(rayon::current_num_threads().min(4) as u32)?;
     io::copy(&mut source, &mut encoder)?;
     encoder.finish()?;
 
