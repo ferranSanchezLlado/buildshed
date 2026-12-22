@@ -648,7 +648,7 @@ fn directory(dir: &Path, name: &str) -> bool {
 }
 
 /// Searches `dir` and `depth` levels below it for a `wanted` regular file.
-fn holds(dir: &Path, wanted: fn(&Path) -> bool, depth: u8) -> bool {
+fn holds(dir: &Path, wanted: impl Fn(&Path) -> bool + Copy, depth: u8) -> bool {
     std::fs::read_dir(dir).is_ok_and(|entries| {
         entries.flatten().any(|entry| {
             let path = entry.path();

@@ -1,5 +1,5 @@
 //! Project-local Xcode build data and native MSBuild tracking logs.
-use crate::rules::{Context, Match, file, owner};
+use crate::rules::{Context, Match, file, holds, owner};
 use std::path::Path;
 
 /// Matches `XCBuildData` under a project-local `Build/Intermediates.noindex`.
@@ -34,33 +34,26 @@ pub(crate) fn msbuild(ctx: &Context<'_>) -> Option<Match> {
     .then(|| Match::build("rebuild the Visual C++ project"))
 }
 
+/// Tests for a `NAME.xcbuilddata/manifest.json` directly in `dir`.
 fn has_build_manifest(dir: &Path) -> bool {
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return false;
-    };
-    entries.flatten().any(|entry| {
-        let name = entry.file_name();
-        entry.file_type().is_ok_and(|kind| kind.is_dir())
-            && name.as_encoded_bytes().ends_with(b".xcbuilddata")
-            && file(&entry.path(), "manifest.json")
-    })
+    holds(dir, |path| inside(path, "manifest.json", ".xcbuilddata"), 1)
 }
 
-/// Looks for an `.xcodeproj` or `.xcworkspace` bundle directly in `dir`.
+/// Tests for an `.xcodeproj` or `.xcworkspace` bundle directly in `dir`.
 fn xcode_project_at(dir: &Path) -> bool {
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return false;
+    let project = |path: &Path| {
+        inside(path, "project.pbxproj", ".xcodeproj")
+            || inside(path, "contents.xcworkspacedata", ".xcworkspace")
     };
-    entries.flatten().any(|entry| {
-        let path = entry.path();
-        let name = entry.file_name();
-        let Ok(kind) = entry.file_type() else {
-            return false;
-        };
-        kind.is_dir()
-            && ((name.as_encoded_bytes().ends_with(b".xcodeproj")
-                && file(&path, "project.pbxproj"))
-                || (name.as_encoded_bytes().ends_with(b".xcworkspace")
-                    && file(&path, "contents.xcworkspacedata")))
-    })
+    holds(dir, project, 1)
+}
+
+/// Tests whether `path` is `name` in a directory named `*suffix`.
+fn inside(path: &Path, name: &str, suffix: &str) -> bool {
+    path.ends_with(name)
+        && path.parent().is_some_and(|dir| {
+            dir.as_os_str()
+                .as_encoded_bytes()
+                .ends_with(suffix.as_bytes())
+        })
 }

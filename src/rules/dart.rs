@@ -1,7 +1,7 @@
 //! Dart and Flutter package state, build-runner output, and test caches.
-use super::{Context, Match, any, directory, file, layout, lower_hex};
+use super::{Context, Match, any, directory, file, holds, layout, lower_hex};
 use crate::protection::Protection;
-use std::{fs, path::Path};
+use std::{ffi::OsStr, path::Path};
 
 pub(super) fn recognize(ctx: &Context<'_>) -> Option<Match> {
     let (parent, output) = (ctx.parent, ctx.output);
@@ -35,28 +35,21 @@ pub(super) fn recognize(ctx: &Context<'_>) -> Option<Match> {
 
 /// Checks for a Flutter test kernel cache file in the expected build subdirectory.
 fn flutter_test_kernel(output: &Path) -> bool {
-    if !directory(output, "build") {
-        return false;
-    }
-    fs::read_dir(output.join("build")).is_ok_and(|mut entries| {
-        entries.any(|entry| {
-            entry.is_ok_and(|entry| {
-                let name = entry.file_name();
-                let Some((digest, suffix)) = name.to_str().and_then(|name| name.split_once('.'))
-                else {
-                    return false;
-                };
+    let kernel = |path: &Path| {
+        let name = path.file_name().and_then(OsStr::to_str);
+        name.and_then(|name| name.split_once('.'))
+            .is_some_and(|(digest, suffix)| {
                 lower_hex(digest.as_bytes(), 32)
                     && matches!(suffix, "cache.dill" | "cache.dill.track.dill")
-                    && entry.file_type().is_ok_and(|kind| kind.is_file())
             })
-        })
-    })
+    };
+    directory(output, "build") && holds(&output.join("build"), kernel, 0)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
 
     #[test]
     fn application_data_protects_dart_tool() {

@@ -1,5 +1,5 @@
 //! Mix and rebar3 application output under `_build`.
-use super::{Context, Match, directory, file};
+use super::{Context, Match, directory, file, holds};
 use crate::protection::Protection;
 use std::{io::Read, path::Path};
 
@@ -15,18 +15,14 @@ pub(super) fn mix(ctx: &Context<'_>) -> Option<Match> {
     {
         return None;
     }
-    let entries = std::fs::read_dir(ctx.output.join("ebin")).ok()?;
-    entries
-        .flatten()
-        .any(|entry| {
-            entry.file_name().to_string_lossy().ends_with(".beam") && beam_file(&entry.path())
-        })
-        .then(|| {
-            // Mix links `priv` to the project's own. In a real directory the
-            // running application may have stored uploads.
-            Match::build("rerun mix compile")
-                .protected_if(directory(ctx.output, "priv"), Protection::UnexpectedEntry)
-        })
+    let module =
+        |path: &Path| path.as_os_str().as_encoded_bytes().ends_with(b".beam") && beam_file(path);
+    holds(&ctx.output.join("ebin"), module, 0).then(|| {
+        // Mix links `priv` to the project's own. In a real directory the
+        // running application may have stored uploads.
+        Match::build("rerun mix compile")
+            .protected_if(directory(ctx.output, "priv"), Protection::UnexpectedEntry)
+    })
 }
 
 /// Matches a rebar3 `ebin` whose modules can all be rebuilt from this project's `src/`.

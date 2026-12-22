@@ -1,5 +1,6 @@
 //! Terraform and OpenTofu provider packages whose contents match the lockfile.
 use std::{
+    ffi::OsStr,
     fs,
     io::{self, BufReader, Read},
     path::Path,
@@ -7,7 +8,7 @@ use std::{
 
 use sha2::{Digest, Sha256};
 
-use super::{Context, Match, digits, file};
+use super::{Context, Match, digits, file, holds};
 
 const LOCK_LIMIT: u64 = 1024 * 1024;
 /// Large enough for the AWS provider, which passes 750 MiB.
@@ -41,15 +42,16 @@ pub(super) fn recognize(ctx: &Context<'_>) -> Option<Match> {
     let hashes = lock_hashes(root, host, namespace, provider, version)?;
     let plain = format!("terraform-provider-{provider}");
     let expected_exe = format!("{plain}_v{version}");
-    let entries = fs::read_dir(ctx.output).ok()?;
-    if !entries.filter_map(Result::ok).any(|entry| {
-        entry.file_type().is_ok_and(|ty| ty.is_file())
-            && entry.file_name().to_str().is_some_and(|name| {
+    let executable = |path: &Path| {
+        path.file_name()
+            .and_then(OsStr::to_str)
+            .is_some_and(|name| {
                 is_provider_executable(name, &expected_exe)
                     || (host == "registry.opentofu.org"
                         && name.strip_suffix(".exe").unwrap_or(name) == plain)
             })
-    }) {
+    };
+    if !holds(ctx.output, executable, 0) {
         return None;
     }
     let actual = package_hash(ctx.output)?;
@@ -71,15 +73,11 @@ fn is_provider_executable(name: &str, expected: &str) -> bool {
 
 /// Requires a Terraform configuration file directly in the project.
 fn has_config(root: &Path) -> bool {
-    fs::read_dir(root).is_ok_and(|entries| {
-        entries.filter_map(Result::ok).any(|entry| {
-            entry.file_type().is_ok_and(|kind| kind.is_file())
-                && entry
-                    .path()
-                    .extension()
-                    .is_some_and(|extension| extension == "tf")
-        })
-    })
+    holds(
+        root,
+        |path| path.extension().is_some_and(|ext| ext == "tf"),
+        0,
+    )
 }
 
 fn valid_component(s: &str) -> bool {

@@ -1,6 +1,6 @@
 //! Ruby outputs: Jekyll and Bootsnap caches, and installed Bundler gems.
-use super::{Context, Match, directory, file, layout, lower_hex};
-use std::{fs, path::Path};
+use super::{Context, Match, directory, file, holds, layout, lower_hex};
+use std::path::Path;
 
 pub(super) fn recognize(ctx: &Context<'_>) -> Option<Match> {
     let (parent, output) = (ctx.parent, ctx.output);
@@ -37,24 +37,21 @@ pub(super) fn recognize(ctx: &Context<'_>) -> Option<Match> {
 
 /// Checks for the two-level hexadecimal filenames used by Bootsnap shards.
 fn bootsnap_shard(output: &Path) -> bool {
-    let Ok(shards) = fs::read_dir(output) else {
-        return false;
+    let named = |path: Option<&Path>, digits| {
+        path.and_then(Path::file_name)
+            .is_some_and(|name| lower_hex(name.as_encoded_bytes(), digits))
     };
-    shards.flatten().any(|shard| {
-        lower_hex(shard.file_name().as_encoded_bytes(), 2)
-            && shard.file_type().is_ok_and(|kind| kind.is_dir())
-            && fs::read_dir(shard.path()).is_ok_and(|entries| {
-                entries.flatten().any(|entry| {
-                    lower_hex(entry.file_name().as_encoded_bytes(), 14)
-                        && entry.file_type().is_ok_and(|kind| kind.is_file())
-                })
-            })
-    })
+    holds(
+        output,
+        |path| named(Some(path), 14) && named(path.parent(), 2),
+        1,
+    )
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
 
     #[test]
     fn jekyll_distinguishes_internal_cache_from_site_output() {
