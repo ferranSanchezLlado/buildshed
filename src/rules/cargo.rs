@@ -5,14 +5,16 @@
 //!
 //! Like every rule, this one reads settings from the tree only: the same tree
 //! must not look different because of a shell's `CARGO_TARGET_DIR`.
-use crate::fs::{EntryKind, EntryMetadata, read_regular};
+use crate::fs::{EntryKind, EntryMetadata};
 use serde::Deserialize;
 use std::{
     io::ErrorKind,
     path::{Path, PathBuf},
 };
 
-use super::{Context, Match, directory, file, owner, plain_relative, python::has_valid_tag};
+use super::{
+    Context, Match, directory, file, owner, plain_relative, python::has_valid_tag, read_text,
+};
 
 const CONFIG_LIMIT: u64 = 128 * 1024;
 
@@ -99,8 +101,7 @@ fn config(project: &Path) -> Option<Config> {
             Err(e) if e.kind() == ErrorKind::NotFound => continue,
             _ => return None,
         }
-        let bytes = read_regular(&path, CONFIG_LIMIT)?;
-        let config: Config = toml::from_str(std::str::from_utf8(&bytes).ok()?).ok()?;
+        let config: Config = toml::from_str(&read_text(&path, CONFIG_LIMIT)?).ok()?;
         return config.include.is_none().then_some(config);
     }
     Some(Config::default())

@@ -1,6 +1,5 @@
 //! Individual tox environments; a container or generic virtualenv is insufficient.
-use crate::fs::read_regular;
-use crate::rules::{Context, Match, any, file};
+use crate::rules::{Context, Match, any, file, read_json};
 use std::path::Path;
 
 /// Matches `.tox/NAME` when tox's own metadata names this environment.
@@ -9,8 +8,7 @@ pub(crate) fn recognize(ctx: &Context<'_>) -> Option<Match> {
     if !configures_tox(project) || !file(ctx.output, "pyvenv.cfg") {
         return None;
     }
-    let bytes = read_regular(&ctx.output.join(".tox-info.json"), 16 * 1024)?;
-    let value: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
+    let value = read_json(&ctx.output.join(".tox-info.json"), 16 * 1024)?;
     // tox's virtualenv runner records its interpreter; tox-uv's runner does not.
     let runner = match value["ToxEnv"]["type"].as_str()? {
         "VirtualEnvRunner" => value["Python"]["executable"].is_string(),

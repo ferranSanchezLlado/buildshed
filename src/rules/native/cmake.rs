@@ -1,6 +1,6 @@
 //! CMake build directories, by name or by what their cache records.
 use crate::protection::Protection;
-use crate::rules::{Context, Match, any, file, holds, owner};
+use crate::rules::{Context, Match, any, file, holds, owner, read_text};
 use std::path::Path;
 
 /// Matches `build` or `out` beside a `CMakeLists.txt`, holding CMake's cache or
@@ -34,8 +34,7 @@ pub(crate) fn configured(ctx: &Context<'_>) -> Option<Match> {
     if !file(ctx.output, "CMakeCache.txt") || !file(ctx.output, "CMakeFiles/cmake.check_cache") {
         return None;
     }
-    let bytes = crate::fs::read_regular(&ctx.output.join("CMakeCache.txt"), 512 * 1024)?;
-    let text = std::str::from_utf8(&bytes).ok()?;
+    let text = read_text(&ctx.output.join("CMakeCache.txt"), 512 * 1024)?;
     let cached = |key| {
         let mut values = text.lines().filter_map(|line| line.strip_prefix(key));
         let value = values.next()?;

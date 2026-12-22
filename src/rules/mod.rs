@@ -21,7 +21,10 @@
 //! [`native`] and [`platform`]; single-ecosystem modules stay at this level,
 //! and [`table`] holds the declarative [`Rule::Entry`] signatures.
 
-use crate::{fs::list::Entry, protection::Protection};
+use crate::{
+    fs::{list::Entry, read_regular},
+    protection::Protection,
+};
 use std::{
     ffi::OsStr,
     path::{Component, Path},
@@ -658,6 +661,16 @@ fn holds(dir: &Path, wanted: impl Fn(&Path) -> bool + Copy, depth: u8) -> bool {
             })
         })
     })
+}
+
+/// Reads a regular UTF-8 file of at most `limit` bytes.
+fn read_text(path: &Path, limit: u64) -> Option<String> {
+    String::from_utf8(read_regular(path, limit)?).ok()
+}
+
+/// Parses a regular JSON file of at most `limit` bytes.
+fn read_json(path: &Path, limit: u64) -> Option<serde_json::Value> {
+    serde_json::from_slice(&read_regular(path, limit)?).ok()
 }
 
 /// Tests for a regular file beneath `dir`, or a directory when `name` ends in `/`.

@@ -1,6 +1,7 @@
 //! Maven and Gradle build output.
 use super::{
     Context, Match, all, any, directory, ends_with_ci, file, holds, owner, plain_relative,
+    read_text,
 };
 use crate::protection::Protection;
 use std::path::{Path, PathBuf};
@@ -91,8 +92,8 @@ pub(super) fn maven(ctx: &Context<'_>) -> Option<Match> {
 /// Reads `project.build.directory` from `pom.xml`, defaulting to `target`.
 /// Duplicates, interpolation and non-literal paths make it unknowable.
 fn maven_build_directory(project: &Path) -> Option<PathBuf> {
-    let xml = crate::fs::read_regular(&project.join("pom.xml"), 128 * 1024)?;
-    let doc = roxmltree::Document::parse(std::str::from_utf8(&xml).ok()?).ok()?;
+    let xml = read_text(&project.join("pom.xml"), 128 * 1024)?;
+    let doc = roxmltree::Document::parse(&xml).ok()?;
     let root = doc.root_element();
     if root.tag_name().name() != "project"
         || !matches!(

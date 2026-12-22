@@ -1,5 +1,5 @@
 //! Composer dependency installs and PHPUnit result caches.
-use super::{Context, Match, any, file, owner};
+use super::{Context, Match, any, file, owner, read_json};
 use crate::protection::Protection;
 use std::{
     collections::HashSet,
@@ -114,9 +114,7 @@ pub(super) fn vendor(ctx: &Context<'_>) -> Option<Match> {
 /// keep files of its own there, above all when `vendor-dir` is, say, `lib`.
 fn only_installed_packages(vendor: &Path) -> bool {
     let record = vendor.join("composer/installed.json");
-    let Some(record) = crate::fs::read_regular(&record, INSTALLED_LIMIT)
-        .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
-    else {
+    let Some(record) = read_json(&record, INSTALLED_LIMIT) else {
         return false;
     };
     let mut expected = HashSet::new();
@@ -161,8 +159,7 @@ fn only_installed_packages(vendor: &Path) -> bool {
 
 /// Reads `config.vendor-dir` from `composer.json`, defaulting to `vendor`.
 fn configured_vendor_dir(project: &Path) -> Option<PathBuf> {
-    let bytes = crate::fs::read_regular(&project.join("composer.json"), MANIFEST_LIMIT)?;
-    let value: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
+    let value = read_json(&project.join("composer.json"), MANIFEST_LIMIT)?;
     value.as_object()?;
     if let Some(config) = value.get("config") {
         config.as_object()?;

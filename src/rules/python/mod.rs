@@ -6,7 +6,7 @@ pub(super) mod cache;
 pub(super) mod pre_commit;
 pub(super) mod tools;
 
-use super::{Context, Match, any, digits, file};
+use super::{Context, Match, any, digits, file, read_text};
 use crate::protection::Protection;
 use std::{fs, io::Read, path::Path};
 
@@ -68,8 +68,8 @@ fn virtualenv(ctx: &Context<'_>) -> std::io::Result<Match> {
 
 /// Parses the project's `pyproject.toml`, if it has a readable one.
 fn pyproject(project: &Path) -> Option<toml::Table> {
-    let bytes = crate::fs::read_regular(&project.join("pyproject.toml"), 1024 * 1024)?;
-    std::str::from_utf8(&bytes).ok()?.parse().ok()
+    let text = read_text(&project.join("pyproject.toml"), 1024 * 1024)?;
+    text.parse().ok()
 }
 
 /// Tests for dependencies listed in `pyproject.toml`: `[project]`'s own, or

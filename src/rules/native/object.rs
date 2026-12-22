@@ -59,10 +59,7 @@ pub(crate) fn generated_object(path: &Path, scope: &Path) -> bool {
 
 /// Looks for `TARGET: … SOURCE …` with `output` as the literal target.
 fn literal_make_rule(makefile: &Path, owner: &Path, output: &Path) -> bool {
-    let Some(bytes) = crate::fs::read_regular(makefile, 128 * 1024) else {
-        return false;
-    };
-    let Ok(text) = std::str::from_utf8(&bytes) else {
+    let Some(text) = crate::rules::read_text(makefile, 128 * 1024) else {
         return false;
     };
     let Ok(relative) = output.strip_prefix(owner) else {

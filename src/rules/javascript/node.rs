@@ -1,6 +1,8 @@
 //! Node.js dependency installs and selected bundler caches.
 use crate::protection::Protection;
-use crate::rules::{Context, Match, all, any, directory, file, holds, layout, lower_hex};
+use crate::rules::{
+    Context, Match, all, any, directory, file, holds, layout, lower_hex, read_json,
+};
 use std::{ffi::OsStr, fs, io, path::Path};
 
 // These packages use the conventional `find-cache-dir` location
@@ -238,11 +240,7 @@ pub(crate) fn tool_cache(ctx: &Context<'_>) -> Option<Match> {
 
 /// Checks for a direct dependency on `package` in the project's manifest.
 fn package_has_dependency(project: &Path, package: &str) -> bool {
-    let path = project.join("package.json");
-    let Some(bytes) = crate::fs::read_regular(&path, 1024 * 1024) else {
-        return false;
-    };
-    let Ok(manifest) = serde_json::from_slice::<serde_json::Value>(&bytes) else {
+    let Some(manifest) = read_json(&project.join("package.json"), 1024 * 1024) else {
         return false;
     };
     ["dependencies", "devDependencies", "optionalDependencies"]

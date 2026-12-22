@@ -1,5 +1,5 @@
 //! Environments that Pixi installs for a workspace.
-use super::{Context, Match, file};
+use super::{Context, Match, file, read_json};
 use std::path::Path;
 
 /// Matches one `.pixi/envs/<name>`, never the `.pixi/config.toml` beside `envs`.
@@ -10,9 +10,11 @@ pub(super) fn recognize(ctx: &Context<'_>) -> Option<Match> {
     let project = ctx
         .project(&[".pixi", "envs"])
         .filter(|project| file(project, "pixi.lock"))?;
-    file(ctx.output, "conda-meta/pixi").then_some(())?;
-    let bytes = crate::fs::read_regular(&ctx.output.join("conda-meta/pixi"), 256 * 1024)?;
-    let json: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
+    let state = "conda-meta/pixi";
+    if !file(ctx.output, state) {
+        return None;
+    }
+    let json = read_json(&ctx.output.join(state), 256 * 1024)?;
     let recorded = |key| json.get(key)?.as_str();
     let manifest = Path::new(recorded("manifest_path")?);
     (recorded("environment_name")? == ctx.name

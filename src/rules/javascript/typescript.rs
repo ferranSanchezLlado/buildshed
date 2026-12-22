@@ -1,8 +1,8 @@
 //! TypeScript 5/6 incremental state (`.tsbuildinfo`) where the owning
 //! `tsconfig.json` puts it, still matching the hash of a local root source.
 use crate::{
-    fs::read_regular,
-    fs::{EntryKind, EntryMetadata},
+    fs::{EntryKind, EntryMetadata, read_regular},
+    rules::read_text,
 };
 use serde::{Deserialize, Deserializer, de::IgnoredAny};
 use sha2::{Digest, Sha256};
@@ -110,11 +110,9 @@ fn config_claim(config: &Path, candidate: &Path) -> Option<Claim> {
 
     // tsconfig is JSONC (comments and trailing commas); generated metadata
     // remains strict JSON. Deserialize directly so duplicate options still fail.
-    let bytes = read_regular(config, 256 * 1024)?;
-    let text = std::str::from_utf8(&bytes)
-        .ok()?
-        .trim_start_matches('\u{feff}');
-    let config_json: Config = serde_json_lenient::from_str(text).ok()?;
+    let text = read_text(config, 256 * 1024)?;
+    let config_json: Config =
+        serde_json_lenient::from_str(text.trim_start_matches('\u{feff}')).ok()?;
     if config_json.extends {
         return None;
     }

@@ -1,6 +1,5 @@
 //! npm's project-owned cacache content blobs.
-use crate::fs::read_regular;
-use crate::rules::{Context, Match, hex, layout, owner};
+use crate::rules::{Context, Match, hex, layout, owner, read_json, read_text};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use sha2::{Digest, Sha512};
 use std::{
@@ -81,15 +80,12 @@ fn project_for_cache<'a>(cacache: &'a Path, scope: &Path) -> Option<&'a Path> {
 ///
 /// No interpolation, home expansion, environment values, or ambiguous duplicates.
 fn npmrc_cache(project: &Path) -> Option<PathBuf> {
-    let config = read_regular(&project.join(".npmrc"), 1024 * 1024)?;
-    let mut values = std::str::from_utf8(&config)
-        .ok()?
-        .lines()
-        .filter_map(|line| {
-            let line = line.split('#').next()?.trim();
-            let (key, value) = line.split_once('=')?;
-            (key.trim() == "cache").then_some(value.trim())
-        });
+    let config = read_text(&project.join(".npmrc"), 1024 * 1024)?;
+    let mut values = config.lines().filter_map(|line| {
+        let line = line.split('#').next()?.trim();
+        let (key, value) = line.split_once('=')?;
+        (key.trim() == "cache").then_some(value.trim())
+    });
     let value = values.next()?;
     if values.next().is_some()
         || Path::new(value).is_absolute()
@@ -103,8 +99,7 @@ fn npmrc_cache(project: &Path) -> Option<PathBuf> {
 
 /// Collects SHA-512 integrity digests of public-registry packages in `package-lock.json`.
 fn lock_hashes(project: &Path) -> Option<HashSet<[u8; 64]>> {
-    let bytes = read_regular(&project.join("package-lock.json"), LOCK_LIMIT)?;
-    let value: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
+    let value = read_json(&project.join("package-lock.json"), LOCK_LIMIT)?;
     let mut hashes = HashSet::new();
     for (name, entry) in value.get("packages")?.as_object()? {
         if !name.contains("node_modules/")

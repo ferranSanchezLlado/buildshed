@@ -1,5 +1,5 @@
 //! Meson build directories under any name, by what their introspection records.
-use crate::rules::{Context, Match, ancestors_in_scope, file};
+use crate::rules::{Context, Match, ancestors_in_scope, file, read_json};
 use std::path::Path;
 
 pub(crate) const HINT: &str = "meson setup and compile";
@@ -16,8 +16,7 @@ pub(crate) fn configured(ctx: &Context<'_>) -> Option<Match> {
     if !file(ctx.output, info) || !file(ctx.output, "meson-private/coredata.dat") {
         return None;
     }
-    let bytes = crate::fs::read_regular(&ctx.output.join(info), 256 * 1024)?;
-    let json: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
+    let json = read_json(&ctx.output.join(info), 256 * 1024)?;
     let recorded = |key| json.get("directories")?.get(key)?.as_str().map(Path::new);
     if recorded("build")? != ctx.output {
         return None;

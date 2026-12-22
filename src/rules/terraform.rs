@@ -8,7 +8,7 @@ use std::{
 
 use sha2::{Digest, Sha256};
 
-use super::{Context, Match, digits, file, holds};
+use super::{Context, Match, digits, file, holds, read_text};
 
 const LOCK_LIMIT: u64 = 1024 * 1024;
 /// Large enough for the AWS provider, which passes 750 MiB.
@@ -111,8 +111,7 @@ fn lock_hashes(
     provider: &str,
     version: &str,
 ) -> Option<Vec<String>> {
-    let bytes = crate::fs::read_regular(&root.join(".terraform.lock.hcl"), LOCK_LIMIT)?;
-    let text = std::str::from_utf8(&bytes).ok()?;
+    let text = read_text(&root.join(".terraform.lock.hcl"), LOCK_LIMIT)?;
     let target = format!("{host}/{namespace}/{provider}");
     let mut lines = text
         .lines()

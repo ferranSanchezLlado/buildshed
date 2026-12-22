@@ -1,7 +1,6 @@
 //! Completed hook environments in a pre-commit store that a project keeps in its own tree.
 
-use crate::fs::read_regular;
-use crate::rules::{Context, Match, file, owner};
+use crate::rules::{Context, Match, file, owner, read_json};
 use rusqlite::{Connection, OpenFlags};
 use std::path::Path;
 
@@ -60,13 +59,9 @@ pub(crate) fn recognize(ctx: &Context<'_>) -> Option<Match> {
 /// The v2 flag alone is an empty file; v1 carries the generated state, and is
 /// also sufficient evidence for older versions.
 fn completed_install(output: &Path) -> bool {
-    let Some(bytes) = read_regular(&output.join(".install_state_v1"), 64 * 1024) else {
-        return false;
-    };
-    serde_json::from_slice::<serde_json::Value>(&bytes).is_ok_and(|state| {
-        state
-            .get("additional_dependencies")
-            .and_then(serde_json::Value::as_array)
+    read_json(&output.join(".install_state_v1"), 64 * 1024).is_some_and(|state| {
+        state["additional_dependencies"]
+            .as_array()
             .is_some_and(|deps| deps.iter().all(serde_json::Value::is_string))
     })
 }
