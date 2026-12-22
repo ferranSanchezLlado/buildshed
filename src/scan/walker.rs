@@ -119,7 +119,7 @@ pub(super) fn discover(
     let mut inside = Vec::new();
     // Whether each worktree reported as a whole is removable.
     let mut registered = HashMap::new();
-    for found in walker.walk(root, root_metadata, allow_cleanup)? {
+    for found in walker.walk(root, list(root), root_metadata, allow_cleanup)? {
         match found {
             Found::Finding(finding) => inside.push(finding),
             Found::Registered(finding) => {
@@ -153,11 +153,17 @@ struct Walker<'a> {
 }
 
 impl Walker<'_> {
-    /// Visit the entries of `dir`. A Git administrative directory is skipped
-    /// whole; an unreadable directory, or a checkout that is not a linked
+    /// Visit the `entries` listed in `dir`. A Git administrative directory is
+    /// skipped whole; an unreadable directory, or a checkout that is not a linked
     /// worktree in scope, is protected.
-    fn walk(&self, dir: &Path, metadata: &EntryMetadata, mut allow_cleanup: bool) -> Findings {
-        let entries = list(dir).and_then(|entries| {
+    fn walk(
+        &self,
+        dir: &Path,
+        entries: io::Result<Vec<Entry>>,
+        metadata: &EntryMetadata,
+        mut allow_cleanup: bool,
+    ) -> Findings {
+        let entries = entries.and_then(|entries| {
             Ok((!protection::holds_git_data(dir, &entries)?).then_some(entries))
         });
         let mut entries = match entries {
@@ -279,10 +285,12 @@ impl Walker<'_> {
         if protection::application_bundle(path) {
             return Ok(self.protected(path, Protection::ApplicationBundle));
         }
+        let entries = list(path);
         if allow_cleanup {
             let decision = removal::inspect(
                 &self.scope.root,
                 path,
+                entries.as_deref().ok(),
                 &self.verified,
                 self.tools,
                 self.scope.cutoff,
@@ -309,6 +317,7 @@ impl Walker<'_> {
         }
         self.walk(
             path,
+            entries,
             metadata,
             allow_cleanup && !rules::installed_package(path),
         )

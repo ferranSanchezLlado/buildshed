@@ -6,7 +6,7 @@
 //! ```text
 //! output ──▶ RULES[0] ──▶ RULES[1] ──▶ … ──▶ None
 //!               │
-//!               ├─ Entry, Check, Fallible: a match ──────▶ that match
+//!               ├─ Entry, Check, Holding, Fallible: a match ▶ that match
 //!               ├─ Fallible: an I/O error ───────────────▶ the error
 //!               └─ Terminal: its markers claim the output ▶ the recognizer's
 //!                                                          answer, even None
@@ -21,7 +21,7 @@
 //! [`native`] and [`platform`]; single-ecosystem modules stay at this level,
 //! and [`table`] holds the declarative [`Rule::Entry`] signatures.
 
-use crate::protection::Protection;
+use crate::{fs::list::Entry, protection::Protection};
 use std::{
     ffi::OsStr,
     path::{Component, Path},
@@ -199,8 +199,11 @@ enum Rule {
     Check(Recognizer),
     /// A match or an I/O error ends dispatch.
     Fallible(for<'a> fn(&Context<'a>) -> crate::Result<Option<Match>>),
+    /// A [`Rule::Check`] for outputs of any name that hold one of these entries.
+    Holding(&'static [&'static str], Recognizer),
     /// Once the marker test claims a candidate, even a no-match ends dispatch.
-    Terminal(fn(&Path) -> bool, Recognizer),
+    /// The test can only succeed if the output holds one of the entries.
+    Terminal(&'static [&'static str], fn(&Path) -> bool, Recognizer),
     /// A fixed signature; a match ends dispatch.
     Entry(table::Entry),
 }
@@ -241,17 +244,31 @@ impl Rule {
 const RULES: &[(&str, Rule)] = &[
     (
         "cargo",
-        Rule::Terminal(cargo::has_output_markers, cargo::recognize),
+        Rule::Terminal(
+            &[".rustc_info.json", "debug", "release"],
+            cargo::has_output_markers,
+            cargo::recognize,
+        ),
     ),
     (
         "php",
-        Rule::Terminal(composer::has_output_markers, composer::vendor),
+        Rule::Terminal(
+            &["composer"],
+            composer::has_output_markers,
+            composer::vendor,
+        ),
     ),
     ("php", Rule::Check(composer::phpunit)),
     ("node", Rule::Check(javascript::node::tool_cache)),
     ("node", Rule::Check(javascript::npm_cache::recognize)),
-    ("cmake", Rule::Check(native::cmake::configured)),
-    ("meson", Rule::Check(native::meson::configured)),
+    (
+        "cmake",
+        Rule::Holding(&["CMakeCache.txt"], native::cmake::configured),
+    ),
+    (
+        "meson",
+        Rule::Holding(&["meson-info"], native::meson::configured),
+    ),
     ("julia", Rule::Fallible(julia::recognize)),
     ("terraform", Rule::Check(terraform::recognize)),
     ("pre-commit", Rule::Check(python::pre_commit::recognize)),
@@ -291,7 +308,7 @@ const RULES: &[(&str, Rule)] = &[
         ),
     ),
     ("python", Rule::Fallible(python::cache::recognize)),
-    ("maven", Rule::Check(jvm::maven)),
+    ("maven", Rule::Holding(&["maven-status"], jvm::maven)),
     ("python", Rule::Check(python::tools::recognize)),
     (
         "sbt",
@@ -389,6 +406,23 @@ const RULES: &[(&str, Rule)] = &[
 /// Returns the first rule's answer for `output`, judging project ancestry only
 /// at or below `scope`, the active scan root.
 pub(crate) fn recognize(output: &Path, scope: &Path) -> crate::Result<Option<Recognized>> {
+    let found = recognize_listed(output, scope, None);
+    // Every fixture also checks that a rule's entry names agree with its recognizer.
+    #[cfg(test)]
+    if let (Ok(found), Ok(entries)) = (&found, crate::fs::list::list(output)) {
+        let listed = recognize_listed(output, scope, Some(&entries)).unwrap();
+        assert_eq!(found, &listed, "{output:?}");
+    }
+    found
+}
+
+/// [`recognize`] for an output already listed as `entries`, whose names rule
+/// out most rules without a lookup. Cleanup never relies on such a listing.
+pub(crate) fn recognize_listed(
+    output: &Path,
+    scope: &Path,
+    entries: Option<&[Entry]>,
+) -> crate::Result<Option<Recognized>> {
     let (Some(parent), Some(name)) = (output.parent(), output.file_name()) else {
         return Ok(None);
     };
@@ -399,14 +433,25 @@ pub(crate) fn recognize(output: &Path, scope: &Path) -> crate::Result<Option<Rec
         name: &name,
         scope,
     };
+    // As in `holds_git_data`, only the filesystem knows how names compare.
+    let holds = |names: &[&str]| {
+        entries.is_none_or(|entries| {
+            entries.iter().any(|entry| {
+                names
+                    .iter()
+                    .any(|name| entry.name.eq_ignore_ascii_case(name))
+            })
+        })
+    };
     for &(tool, ref rule) in RULES {
         let found = match rule {
             Rule::Check(recognize) => recognize(&ctx),
+            Rule::Holding(names, recognize) if holds(names) => recognize(&ctx),
             Rule::Fallible(recognize) => recognize(&ctx)?,
-            Rule::Terminal(claims, recognize) if claims(output) => {
+            Rule::Terminal(names, claims, recognize) if holds(names) && claims(output) => {
                 return Ok(recognize(&ctx).map(|rule| Recognized { tool, rule }));
             }
-            Rule::Terminal(..) => None,
+            Rule::Holding(..) | Rule::Terminal(..) => None,
             Rule::Entry(entry) => entry.recognize(&ctx),
         };
         if let Some(rule) = found {

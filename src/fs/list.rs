@@ -48,13 +48,16 @@ pub(crate) fn list(dir: &Path) -> io::Result<Vec<Entry>> {
     let dir = dir.as_fd();
     // Listing needs only read permission; using the entries needs search too.
     EntryMetadata::read_at(dir, c".")?;
-    let mut buffer = [MaybeUninit::uninit(); 32 * 1024];
-    let mut raw = RawDir::new(dir, &mut buffer);
     let mut names = Vec::new();
-    while let Some(entry) = raw.next() {
-        let name = entry?.file_name().to_owned();
-        if ![c".", c".."].contains(&name.as_c_str()) {
-            names.push(name);
+    {
+        // Gone before the threads below, which may start on another subtree.
+        let mut buffer = [MaybeUninit::uninit(); 32 * 1024];
+        let mut raw = RawDir::new(dir, &mut buffer);
+        while let Some(entry) = raw.next() {
+            let name = entry?.file_name().to_owned();
+            if ![c".", c".."].contains(&name.as_c_str()) {
+                names.push(name);
+            }
         }
     }
     Ok(names

@@ -9,6 +9,7 @@ use crate::{
     Result,
     fs::{
         contains_working_directory,
+        list::Entry,
         tree::{Measurement, TreeKind, tree_size},
         unreadable,
     },
@@ -34,9 +35,11 @@ pub(crate) struct Removal {
 }
 
 /// Recognize `path`, then check protection and measure it if `tools` selects it.
+/// `entries` lists `path`, unless it could not be read.
 pub(crate) fn inspect(
     root: &Path,
     path: &Path,
+    entries: Option<&[Entry]>,
     verified: &vcs::VerifiedWorktrees,
     tools: &ToolFilter,
     cutoff: Cutoff,
@@ -44,7 +47,7 @@ pub(crate) fn inspect(
     let Some(parent) = path.parent() else {
         return Ok(Decision::Unrecognized);
     };
-    let rule = match rules::recognize(path, root) {
+    let rule = match rules::recognize_listed(path, root, entries) {
         Ok(Some(rule)) => rule,
         Ok(None) => return Ok(Decision::Unrecognized),
         Err(error) => {
