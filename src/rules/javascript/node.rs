@@ -43,6 +43,18 @@ const INSTALLS: &[(&str, &[&str], &str)] = &[
     ),
 ];
 
+/// Where package managers keep the tools a user installed globally. Each is an
+/// ordinary project with a lockfile, but deleting its packages breaks commands.
+const GLOBAL_PROJECTS: &[&[&str]] = &[
+    // pnpm 10 and earlier, then pnpm 11, under any `global-dir`.
+    &["global", "5"],
+    &["global", "v11", "*"],
+    // Yarn Classic, on Windows in `Yarn/Data`.
+    &["yarn", "global"],
+    &["Yarn", "Data", "global"],
+    &[".bun", "install", "global"],
+];
+
 /// Matches Node dependency installs and Parcel/Next.js generated caches.
 pub(crate) fn recognize(ctx: &Context<'_>) -> crate::Result<Option<Match>> {
     let (parent, output) = (ctx.parent, ctx.output);
@@ -76,6 +88,13 @@ pub(crate) fn recognize(ctx: &Context<'_>) -> crate::Result<Option<Match>> {
 
     if ctx.name != "node_modules" || !file(parent, "package.json") {
         return Ok(None);
+    }
+    if GLOBAL_PROJECTS
+        .iter()
+        .any(|names| layout(parent, names).is_some())
+    {
+        let install = Match::cache("reinstall the global packages");
+        return Ok(Some(install.protected(Protection::GlobalInstall)));
     }
     for (lockfile, markers, hint) in INSTALLS {
         if file(parent, lockfile) && all(output, markers) {
@@ -206,6 +225,30 @@ fn package_has_dependency(project: &Path, package: &str) -> bool {
 mod tests {
     use super::*;
     use std::fs;
+
+    #[test]
+    fn globally_installed_tools_are_not_a_project() {
+        let temp = tempfile::tempdir().unwrap();
+        for (project, expected) in [
+            ("pnpm/global/5", Some(Protection::GlobalInstall)),
+            ("pnpm/global/v11/1a2b", Some(Protection::GlobalInstall)),
+            (".config/yarn/global", Some(Protection::GlobalInstall)),
+            ("Yarn/Data/global", Some(Protection::GlobalInstall)),
+            (".bun/install/global", Some(Protection::GlobalInstall)),
+            ("packages/global", None),
+            ("global/app", None),
+            ("global/5/app", None),
+        ] {
+            let project = temp.path().join(project);
+            let output = project.join("node_modules");
+            fs::create_dir_all(&output).unwrap();
+            for file in ["package.json", "yarn.lock", "node_modules/.yarn-integrity"] {
+                fs::write(project.join(file), "{}").unwrap();
+            }
+            let found = crate::rules::recognize(&output, &project).unwrap().unwrap();
+            assert_eq!(found.rule.protection, expected, "{project:?}");
+        }
+    }
 
     #[test]
     fn tool_caches_require_exact_dependency_and_conventional_location() {

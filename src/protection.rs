@@ -160,6 +160,7 @@ pub(crate) enum Protection {
     ReleaseBuild,
     SavedSettings,
     MissingSource,
+    GlobalInstall,
     // Why a file is only listed for review.
     LargeFile,
     LooksGenerated,
@@ -196,6 +197,7 @@ impl fmt::Display for Protection {
             Self::ReleaseBuild => "holds an Android release or its mapping.txt",
             Self::SavedSettings => "may hold settings saved by menuconfig",
             Self::MissingSource => "holds bytecode without its source file",
+            Self::GlobalInstall => "globally installed tools, not a project",
             Self::LargeFile => "large file",
             Self::LooksGenerated => "looks generated",
             Self::InterruptedRun => "left by an interrupted run",

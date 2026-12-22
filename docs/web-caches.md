@@ -18,6 +18,13 @@ and keep rules remain enforced by the scanner/removal layer.
 | `node_modules/.cache/storybook` | `storybook` | [Storybook cache configuration](https://storybook.js.org/docs/configure/overview) |
 | `node_modules/.vite/deps/_metadata.json` | `vite` | [Vite dependency pre-bundling](https://vite.dev/guide/dep-pre-bundling.html) |
 
+### `node_modules`: projects only
+
+pnpm (`global/5`, `global/v11/*`), Yarn Classic (`yarn/global`) and Bun
+(`.bun/install/global`) keep globally installed tools in a directory that looks
+like a project. Its `node_modules` is protected as
+`globally installed tools, not a project`.
+
 ### Next.js: the whole `.next/`
 
 | Requirement | Evidence |
