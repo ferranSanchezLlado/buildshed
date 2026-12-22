@@ -98,13 +98,12 @@ pub(crate) fn recognize(ctx: &Context<'_>) -> crate::Result<Option<Match>> {
     }
     for (lockfile, markers, hint) in INSTALLS {
         if file(parent, lockfile) && all(output, markers) {
-            let install = Match::cache(hint);
             // `pnpm patch` unpacks the package to edit here until `patch-commit`.
-            return Ok(Some(if directory(output, ".pnpm_patches") {
-                install.protected(Protection::UnexpectedEntry)
-            } else {
-                install
-            }));
+            let patching = directory(output, ".pnpm_patches");
+            let install = Match::cache(hint);
+            return Ok(Some(
+                install.protected_if(patching, Protection::UnexpectedEntry),
+            ));
         }
     }
     let bun = file(parent, "bun.lock") && directory(output, ".bun/node_modules");

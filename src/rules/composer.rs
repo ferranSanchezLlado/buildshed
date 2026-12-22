@@ -38,12 +38,8 @@ pub(super) fn vendor(ctx: &Context<'_>) -> Option<Match> {
         .join(configured_vendor_dir(project)?);
     // Compare literal components under the canonical owner, not a redirected config path.
     (expected == ctx.output.canonicalize().ok()?).then(|| {
-        let install = Match::cache("composer install");
-        if only_installed_packages(ctx.output) {
-            install
-        } else {
-            install.protected(Protection::UnexpectedEntry)
-        }
+        let own_code = !only_installed_packages(ctx.output);
+        Match::cache("composer install").protected_if(own_code, Protection::UnexpectedEntry)
     })
 }
 

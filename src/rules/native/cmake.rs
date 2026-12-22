@@ -19,12 +19,8 @@ pub(crate) fn conventional(ctx: &Context<'_>) -> Option<Match> {
 /// settings to `zephyr/.config` inside it. Every build writes that file, and
 /// nothing beside it tells whether it was edited since.
 fn build(output: &Path) -> Match {
-    let build = Match::build("configure and build with the project's CMake options");
-    if file(output, "zephyr/.config") {
-        build.protected(Protection::SavedSettings)
-    } else {
-        build
-    }
+    Match::build("configure and build with the project's CMake options")
+        .protected_if(file(output, "zephyr/.config"), Protection::SavedSettings)
 }
 
 /// Matches any build directory whose cache records it and its in-scope source.

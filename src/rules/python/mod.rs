@@ -61,10 +61,8 @@ fn virtualenv(ctx: &Context<'_>) -> std::io::Result<Match> {
         && (any(ctx.parent, VENV_MANIFESTS) || declares_dependencies(ctx.parent));
     Ok(if !described {
         venv.protected(Protection::Virtualenv)
-    } else if only_venv_entries(ctx.output)? {
-        venv
     } else {
-        venv.protected(Protection::UnexpectedEntry)
+        venv.protected_if(!only_venv_entries(ctx.output)?, Protection::UnexpectedEntry)
     })
 }
 
@@ -153,13 +151,9 @@ fn bytecode(ctx: &Context<'_>) -> std::io::Result<Option<Match>> {
         found = true;
         orphan |= !is_source(&ctx.parent.join(format!("{module}.py")))?;
     }
-    let cache = Match::build("rebuild this directory from its Python source files");
     Ok(found.then(|| {
-        if orphan {
-            cache.protected(Protection::MissingSource)
-        } else {
-            cache
-        }
+        Match::build("rebuild this directory from its Python source files")
+            .protected_if(orphan, Protection::MissingSource)
     }))
 }
 

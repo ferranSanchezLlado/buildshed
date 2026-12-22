@@ -7,14 +7,12 @@ pub(super) fn recognize(ctx: &Context<'_>) -> Option<Match> {
     let (parent, output) = (ctx.parent, ctx.output);
     match ctx.name {
         ".dart_tool" if file(parent, "pubspec.yaml") && file(output, "package_config.json") => {
-            let state = Match::cache("dart pub get or flutter pub get; rerun project generators");
             // sqflite's default databases and the browser profile of `flutter run`.
             let data = any(output, &["sqflite_common_ffi/", "chrome-device/"]);
-            Some(if data {
-                state.protected(Protection::UnexpectedEntry)
-            } else {
-                state
-            })
+            Some(
+                Match::cache("dart pub get or flutter pub get; rerun project generators")
+                    .protected_if(data, Protection::UnexpectedEntry),
+            )
         }
         "build"
             if layout(parent, &[".dart_tool"])

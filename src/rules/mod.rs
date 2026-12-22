@@ -178,6 +178,11 @@ impl Match {
             ..self
         }
     }
+
+    /// [`Self::protected`] if `keep` holds, else unchanged.
+    pub(crate) fn protected_if(self, keep: bool, reason: Protection) -> Self {
+        if keep { self.protected(reason) } else { self }
+    }
 }
 
 type Recognizer = for<'a> fn(&Context<'a>) -> Option<Match>;

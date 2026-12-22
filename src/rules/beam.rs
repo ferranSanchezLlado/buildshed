@@ -23,14 +23,10 @@ pub(super) fn mix(ctx: &Context<'_>) -> Option<Match> {
             entry.file_name().to_string_lossy().ends_with(".beam") && beam_file(&entry.path())
         })
         .then(|| {
-            let build = Match::build("rerun mix compile");
             // Mix links `priv` to the project's own. In a real directory the
             // running application may have stored uploads.
-            if directory(ctx.output, "priv") {
-                build.protected(Protection::UnexpectedEntry)
-            } else {
-                build
-            }
+            Match::build("rerun mix compile")
+                .protected_if(directory(ctx.output, "priv"), Protection::UnexpectedEntry)
         })
 }
 

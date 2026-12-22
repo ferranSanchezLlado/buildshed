@@ -39,12 +39,9 @@ pub(super) fn gradle(ctx: &Context<'_>) -> Option<Match> {
         && any(ctx.parent, &["build.gradle", "build.gradle.kts"])
         && GRADLE_STATE.iter().any(|state| all(ctx.output, state)))
     .then(|| {
-        let build = Match::build("use the project's Gradle build task");
-        if holds(&ctx.output.join("outputs"), is_android_release, 4) {
-            build.protected(Protection::ReleaseBuild)
-        } else {
-            build
-        }
+        let released = holds(&ctx.output.join("outputs"), is_android_release, 4);
+        Match::build("use the project's Gradle build task")
+            .protected_if(released, Protection::ReleaseBuild)
     })
 }
 
