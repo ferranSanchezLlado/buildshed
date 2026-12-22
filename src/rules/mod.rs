@@ -278,7 +278,15 @@ const RULES: &[(&str, Rule)] = &[
     ("msbuild", Rule::Check(platform::ide::msbuild)),
     ("mix", Rule::Check(beam::mix)),
     ("rebar3", Rule::Check(beam::rebar)),
-    ("gradle", Rule::Check(jvm::gradle_cleanup)),
+    (
+        "gradle",
+        Rule::build(
+            ".gradle/buildOutputCleanup",
+            &["settings.gradle", "settings.gradle.kts"],
+            &["cache.properties"],
+            "rerun the Gradle build",
+        ),
+    ),
     ("lean", Rule::Check(lean::recognize)),
     (
         "meson",

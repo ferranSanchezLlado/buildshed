@@ -77,17 +77,6 @@ pub(super) fn sbt_meta_build(ctx: &Context<'_>) -> Option<Match> {
     .then(|| Match::build("sbt compile"))
 }
 
-/// Matches Gradle's `.gradle/buildOutputCleanup` cache in a settings-file project.
-pub(super) fn gradle_cleanup(ctx: &Context<'_>) -> Option<Match> {
-    (ctx.name == "buildOutputCleanup"
-        && file(ctx.output, "cache.properties")
-        && layout(ctx.parent, &[".gradle"]).is_some_and(|project| {
-            project.starts_with(ctx.scope)
-                && any(project, &["settings.gradle", "settings.gradle.kts"])
-        }))
-    .then(|| Match::build("rerun the Gradle build"))
-}
-
 /// Matches the nearest in-scope Maven project's configured build directory.
 pub(super) fn maven(ctx: &Context<'_>) -> Option<Match> {
     if !ctx.output.starts_with(ctx.scope) || !directory(ctx.output, "maven-status") {
