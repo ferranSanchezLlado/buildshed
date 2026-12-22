@@ -53,6 +53,7 @@ mod sphinx;
 mod table;
 mod terraform;
 mod toolchains;
+mod unity;
 
 #[cfg(test)]
 mod tests;
@@ -125,6 +126,7 @@ pub(crate) const TOOLS: &[&str] = &[
     "swift",
     "terraform",
     "typescript",
+    "unity",
     "vcpkg",
     "vscode",
     WORKTREE,
@@ -435,6 +437,7 @@ const RULES: &[(&str, Rule)] = &[
     ("ruby", Rule::Check(bundler::recognize)),
     ("dart", Rule::Check(dart::recognize)),
     ("godot", Rule::Check(godot::recognize)),
+    ("unity", Rule::Check(unity::recognize)),
     (
         "stack",
         Rule::build(
