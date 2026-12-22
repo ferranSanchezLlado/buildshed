@@ -253,6 +253,13 @@ fn rules_accept_signatures_and_reject_near_misses() {
             ".turbo/cache",
             &["project:turbo.json", "output:de1a4d6b8aa29f90.tar.zst"],
         ),
+        (
+            ".angular/cache",
+            &[
+                "project:angular.json",
+                "output:22.3.2/demo/application/.tsbuildinfo",
+            ],
+        ),
         // Yarn 4 with `nodeLinker: pnpm`.
         (
             "node_modules",
@@ -336,6 +343,11 @@ fn rules_accept_signatures_and_reject_near_misses() {
             .unwrap()
             .unwrap_or_else(|| panic!("{name}"));
         assert_eq!(result.rule.nested_projects, policy, "{name}");
+        if name.contains('/') {
+            // The project is above the scan root.
+            let scope = output.parent().unwrap();
+            assert!(recognize(&output, scope).unwrap().is_none(), "{name}");
+        }
 
         let held = root.path().join("withheld-marker");
         for marker in *markers {

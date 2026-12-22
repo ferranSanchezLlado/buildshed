@@ -57,7 +57,7 @@ deleted out from under you. The summary counts them, for example
 | Area | Examples |
 |---|---|
 | Rust, PHP, Go | Cargo `target/` and split build caches, Composer `vendor/`, Go `vendor/` |
-| JavaScript | `node_modules/` (npm, pnpm, Yarn, Bun), Next.js `.next/`, Turborepo and bundler caches, project-local npm caches, `.tsbuildinfo` |
+| JavaScript | `node_modules/` (npm, pnpm, Yarn, Bun), Next.js `.next/`, Turborepo, Angular and bundler caches, project-local npm caches, `.tsbuildinfo` |
 | Python | Virtualenvs, `__pycache__/`, pytest, mypy and Ruff caches, tox environments, pip wheel caches |
 | JVM and .NET | Maven, Gradle and sbt outputs, individual `.class` files, restored `obj/` |
 | C and C++ | CMake and Meson build directories, Ninja and SCons logs, relocatable objects beside their source |

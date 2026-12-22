@@ -77,6 +77,13 @@ pub(crate) fn recognize(ctx: &Context<'_>) -> crate::Result<Option<Match>> {
         {
             return Ok(Some(Match::cache("rerun the turbo tasks")));
         }
+        "cache"
+            if layout(parent, &[".angular"]).is_some_and(|project| {
+                project.starts_with(ctx.scope) && file(project, "angular.json")
+            }) && holds(output, |path| path.ends_with(".tsbuildinfo"), 4) =>
+        {
+            return Ok(Some(Match::cache("ng build or ng serve")));
+        }
         "webpack"
             if file(output, "client-production/index.pack")
                 && layout(parent, &[".next", "cache"]).is_some_and(|project| {

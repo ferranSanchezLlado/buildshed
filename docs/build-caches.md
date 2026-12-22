@@ -38,7 +38,7 @@
 | `java`, `ninja`, `object`, `scons`, `typescript` | Individual generated files (`.class`, Ninja logs, objects, `.sconsign.dblite`, `.tsbuildinfo`) |
 | `julia`, `pre-commit`, `terraform` | The caches above |
 | `mix`, `rebar3` | Elixir and Erlang compiled apps |
-| `node` | `node_modules/` (npm, pnpm, Bun, and Yarn including `nodeLinker: pnpm` since 4.17), project npm caches, Turborepo, Parcel, Next.js, Vite and bundler caches |
+| `node` | `node_modules/` (npm, pnpm, Bun, and Yarn including `nodeLinker: pnpm` since 4.17), project npm caches, Turborepo, Angular, Parcel, Next.js, Vite and bundler caches |
 | `php` | Composer `vendor/` and the PHPUnit cache |
 | `python` | Virtualenvs, `__pycache__/`, pytest, mypy and Ruff caches, pip wheel caches, tox environments |
 | `r` | `*.Rcheck/` |
