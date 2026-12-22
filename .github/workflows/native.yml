@@ -2,6 +2,7 @@ name: Native validation
 
 on:
   push:
+    branches: [main]
   pull_request:
 
 permissions:
