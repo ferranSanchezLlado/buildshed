@@ -10,6 +10,8 @@
 | CMake / Meson | `cmake`, `meson` | Build directory | Project descriptor and generated CMake metadata, or Meson `coredata.dat` and `build.ninja`. A Meson build directory under any name (such as `builddir/`) qualifies when its `meson-info/meson-info.json` records it and an in-scope ancestor holding `meson.build`, and it holds `meson-private/coredata.dat`. A dependency that CMake's FetchContent (or CPM) downloaded into `_deps/` goes with the build only if CMake's own record names a remote source and nothing has changed since: a Git clone without local changes, commits, stashes, submodules or linked worktrees, or an unpacked archive with nothing newer than its download stamp. Any other project inside a build keeps it. A build that may hold settings saved by `menuconfig` stays: Zephyr (`zephyr/.config`), NuttX (`.config`) and ESP-IDF with a preset (`sdkconfig`) |
 | Meson wraps | `meson` | One `subprojects/<name>/` | The hash Meson leaves in it equals that of a `[wrap-file]` with a download URL beside it, and nothing in it is newer. Clones of `[wrap-git]`, and a directory that a `[wrap-redirect]` points into, stay |
 | Bazel | `bazel` | `execroot/<workspace>/bazel-out/` under a project-local output base | Workspace path recorded by Bazel, generated status files and no server PID file; convenience symlinks are skipped |
+| Waf / xmake | `waf`, `xmake` | `build/` | `wscript` and the configuration in `c4che/`, or `xmake.lua` with `.objs/` and `.deps/`. Other output directories are not recognized |
+| Buck2 | `buck2` | `buck-out/v2/` | `.buckconfig` and Buck2's `CACHEDIR.TAG`. Stop the daemon first |
 | Zig | `zig` | `.zig-cache/`, `zig-cache/` | `build.zig`, hash manifests and a cached build runner of the same release line: `h/<hash>.txt` with `o/<hash>/build` (Zig 0.16 and earlier), or bare `h/<hash>` with `o/<hash>/configurer` (Zig 0.17). Mixed global caches and installed `zig-out/` binaries stay |
 | Mix / rebar3 | `mix`, `rebar3` | One compiled app (Mix) or one `ebin/` (rebar3) under `_build/` | Generated `.app` and BEAM files plus a Mix compiler manifest or corresponding local Erlang sources; the shared `_build/` stays, and so does a Mix app whose `priv` is a real directory instead of a link, because the application may have stored files there |
 | tox | `python` | One `.tox/<env>/` | `tox.ini`, `tox.toml` or `[tool.tox]` in `pyproject.toml`; virtualenv metadata and a matching tox runner identity (virtualenv or tox-uv); sibling environments stay |
@@ -56,7 +58,7 @@
 | `--only` | Covers |
 |---|---|
 | `autoconf` | `autom4te.cache/` |
-| `bazel`, `cabal`, `cmake`, `dune`, `elm`, `fpm`, `gleam`, `lean`, `leiningen`, `meson`, `mill`, `purescript`, `rescript`, `shadow-cljs`, `stack`, `xcode`, `msbuild`, `zig` | The build outputs above, and Lean toolchains |
+| `bazel`, `buck2`, `cabal`, `cmake`, `dune`, `elm`, `fpm`, `gleam`, `lean`, `leiningen`, `meson`, `waf`, `mill`, `purescript`, `rescript`, `shadow-cljs`, `stack`, `xcode`, `xmake`, `msbuild`, `zig` | The build outputs above, and Lean toolchains |
 | `cargo` | `target/`, a configured target directory, or the intermediate cache of a split build |
 | `cdk`, `cocoapods`, `pixi`, `platformio`, `vcpkg` | The outputs above |
 | `dart` | `.dart_tool/`, Flutter `build/`, build_runner and Flutter test caches |

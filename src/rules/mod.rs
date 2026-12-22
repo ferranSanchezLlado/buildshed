@@ -81,6 +81,7 @@ impl<'a> Context<'a> {
 pub(crate) const TOOLS: &[&str] = &[
     "autoconf",
     "bazel",
+    "buck2",
     "cabal",
     "cargo",
     "cdk",
@@ -131,8 +132,10 @@ pub(crate) const TOOLS: &[&str] = &[
     "unity",
     "vcpkg",
     "vscode",
+    "waf",
     WORKTREE,
     "xcode",
+    "xmake",
     "zig",
 ];
 
@@ -353,6 +356,34 @@ const RULES: &[(&str, Rule)] = &[
             &["cabal.project", "*.cabal"],
             &["cache/plan.json", "cache/compiler"],
             "cabal build",
+        ),
+    ),
+    (
+        "waf",
+        Rule::build(
+            "build",
+            &["wscript"],
+            &["c4che/_cache.py", "c4che/build.config.py"],
+            "waf configure build, with the project's options",
+        ),
+    ),
+    // Its cached detection, in `.xmake`, may name files that were in `build`.
+    (
+        "xmake",
+        Rule::build(
+            "build",
+            &["xmake.lua"],
+            &[".objs/", ".deps/"],
+            "xmake config --clean, with the project's options, then xmake",
+        ),
+    ),
+    (
+        "buck2",
+        Rule::cache(
+            "buck-out/v2",
+            &[".buckconfig"],
+            &["CACHEDIR.TAG"],
+            "buck2 kill, then buck2 build",
         ),
     ),
     ("python", Rule::Fallible(python::cache::recognize)),
