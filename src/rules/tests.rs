@@ -144,6 +144,16 @@ fn rules_accept_signatures_and_reject_near_misses() {
                 "output:kotlin/compileKotlin/classpath-snapshot/shrunk-classpath-snapshot.bin",
             ],
         ),
+        // Kotlin 2.5 with Gradle 9.
+        (
+            "build",
+            &[
+                "project:build.gradle.kts",
+                "output:classes/kotlin/main/",
+                "output:kotlin/compileKotlin/cacheable/last-build.bin",
+                "output:kotlin/compileKotlin/cacheable/shrunk-classpath-snapshot.bin",
+            ],
+        ),
         (
             "build",
             &["project:CMakeLists.txt", "output:CMakeCache.txt"],

@@ -5,7 +5,8 @@ use std::path::{Path, PathBuf};
 /// Compiler state that Gradle keeps in its build directory; any one set will do.
 ///
 /// The Kotlin plugin writes `previous-compilation-data.bin` before Kotlin 2.4.
-/// Kotlin 2.4 keeps the classpath snapshot in its own directory.
+/// Kotlin 2.4 keeps the classpath snapshot in its own directory, Kotlin 2.5
+/// beside `last-build.bin`.
 const GRADLE_STATE: &[&[&str]] = &[
     &["intermediates/"],
     &["generated/sources/"],
@@ -21,6 +22,11 @@ const GRADLE_STATE: &[&[&str]] = &[
         "classes/kotlin/main/",
         "kotlin/compileKotlin/cacheable/last-build.bin",
         "kotlin/compileKotlin/classpath-snapshot/shrunk-classpath-snapshot.bin",
+    ],
+    &[
+        "classes/kotlin/main/",
+        "kotlin/compileKotlin/cacheable/last-build.bin",
+        "kotlin/compileKotlin/cacheable/shrunk-classpath-snapshot.bin",
     ],
 ];
 
