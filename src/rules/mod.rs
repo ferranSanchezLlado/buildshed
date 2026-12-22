@@ -85,11 +85,13 @@ pub(crate) const TOOLS: &[&str] = &[
     "dart",
     "dotnet",
     "dune",
+    "fpm",
     "go",
     "gradle",
     "java",
     "julia",
     "lean",
+    "leiningen",
     "maven",
     "meson",
     "mix",
@@ -104,12 +106,15 @@ pub(crate) const TOOLS: &[&str] = &[
     "python",
     "r",
     "rebar3",
+    "rescript",
     "ruby",
     "rustup",
     "sbt",
     "scons",
+    "shadow-cljs",
     "snakemake",
     "sphinx",
+    "stack",
     "swift",
     "terraform",
     "typescript",
@@ -423,6 +428,76 @@ const RULES: &[(&str, Rule)] = &[
     ("ruby", Rule::Check(bundler::recognize)),
     ("dart", Rule::Check(dart::recognize)),
     (
+        "stack",
+        Rule::build(
+            ".stack-work",
+            &["stack.yaml"],
+            &["stack.sqlite3=SQLite format 3", "install/"],
+            "stack build",
+        ),
+    ),
+    // Stack: a package of a project whose `stack.yaml` lies elsewhere.
+    (
+        "stack",
+        Rule::build(
+            ".stack-work",
+            &["*.cabal", "package.yaml"],
+            &["dist/*/*/stack-project-root"],
+            "stack build",
+        ),
+    ),
+    (
+        "shadow-cljs",
+        Rule::build(
+            ".shadow-cljs",
+            &["shadow-cljs.edn"],
+            &["jar-manifest/*.manifest", "builds/"],
+            "shadow-cljs compile <build>",
+        ),
+    ),
+    // Beside it, `build/dependencies` holds Git checkouts.
+    (
+        "fpm",
+        Rule::build("build/*", &["fpm.toml"], &["*/*.o.digest"], "fpm build"),
+    ),
+    (
+        "leiningen",
+        Rule::build(
+            "target",
+            &["project.clj"],
+            &["stale/leiningen.core.classpath.extract-native-dependencies"],
+            "lein compile or lein uberjar",
+        ),
+    ),
+    (
+        "rescript",
+        Rule::build(
+            "lib/bs",
+            &["rescript.json", "bsconfig.json"],
+            &["compiler-info.json"],
+            "rescript build",
+        ),
+    ),
+    // ReScript 11 and earlier, which builds with Ninja.
+    (
+        "rescript",
+        Rule::build(
+            "lib/bs",
+            &["rescript.json", "bsconfig.json"],
+            &[".bsbuild", ".sourcedirs.json"],
+            "rescript build",
+        ),
+    ),
+    (
+        "rescript",
+        Rule::build(
+            "lib/ocaml",
+            &["rescript.json", "bsconfig.json"],
+            &["*.cmj"],
+            "rescript build",
+        ),
+    ),
+    (
         "r",
         Rule::cache(
             "*.Rcheck",
@@ -570,6 +645,11 @@ const PROJECT_MANIFESTS: &[&str] = &[
     "pixi.toml",
     "platformio.ini",
     "vcpkg.json",
+    // shadow-cljs, fpm, ReScript
+    "shadow-cljs.edn",
+    "fpm.toml",
+    "rescript.json",
+    "bsconfig.json",
 ];
 
 /// Reports whether a filename marks a project, including .NET and Cabal project files.

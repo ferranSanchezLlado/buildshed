@@ -20,6 +20,11 @@
 | Julia | `julia` | `.julia/compiled/vX.Y/<package>/` inside a project | Package UUID, Julia cache filename and binary precompile header agree. Mixed directories, native package images and the user's default depot stay |
 | Dune | `dune` | `_build/` | `dune-project`, plus a `.db` with Dune's header. Manifests in `default/` and `install/`, where Dune deletes what it did not write, don't protect it, nor do the fake `.git` and `.hg` in `.sandbox/`. Any other project or repository inside does, such as a context named in `dune-workspace` or a package that Dune itself builds |
 | Cabal | `cabal` | `dist-newstyle/` | `cabal.project` or a `*.cabal` beside it, plus Cabal's build plan and compiler cache |
+| Stack | `stack` | `.stack-work/` | `stack.yaml`, plus Stack's `stack.sqlite3` and `install/`. In a package of a larger project: its `*.cabal` or `package.yaml`, plus `dist/<platform>/<compiler>/stack-project-root` (not on Windows, where Stack shortens that path) |
+| shadow-cljs | `shadow-cljs` | `.shadow-cljs/` | `shadow-cljs.edn`, plus `builds/` and the `jar-manifest/*.manifest` files. Compiled JavaScript such as `public/js/` stays |
+| fpm (Fortran) | `fpm` | One `build/<compiler>_<hash>/` | `fpm.toml` beside `build/`, plus an `*.o.digest` that fpm writes for each object. `build/dependencies/` stays, so a rebuild needs no network |
+| Leiningen | `leiningen` | `target/` | `project.clj`, plus Leiningen's own record in `stale/`. Built jars go too, as with Cargo |
+| ReScript | `rescript` | `lib/bs/`, `lib/ocaml/` | `rescript.json` or `bsconfig.json`, plus `compiler-info.json` (ReScript 12) or `.bsbuild` and `.sourcedirs.json` (11) in `lib/bs/`, and compiled `*.cmj` modules in `lib/ocaml/`. The rest of `lib/` stays, and so does the generated JavaScript |
 | Lean (Lake) | `lean` | `.lake/build/` | `lakefile.lean` or `lakefile.toml` above `.lake/`, plus the compiled `lib/` and `ir/`. Dependency checkouts in `.lake/packages/` stay; each one's own `.lake/build/` can match. A custom `buildDir` is not recognized. When `lake-manifest.json` names Mathlib, the hint starts with `lake exe cache get`, which downloads what would take hours to build |
 | Maven / sbt / Gradle | `maven`, `sbt`, `gradle` | `target/`, `build/` | Project manifest and tool-specific compiler or build metadata. Kotlin-only Gradle builds qualify with `classes/kotlin/main/` plus either `tmp/compileKotlin/previous-compilation-data.bin` or `kotlin/compileKotlin/cacheable/last-build.bin` with `shrunk-classpath-snapshot.bin` in `classpath-snapshot/` (Kotlin 2.4) or `cacheable/` (Kotlin 2.5). An APK, app bundle, `mapping.txt` or `native-debug-symbols.zip` of any variant but debug under `outputs/` keeps the directory: a new build does not reproduce what was shipped, and its crash reports need those files |
 | sbt meta-build | `sbt` | `project/target/` | `project/build.properties`, `build.sbt` in the project above, and the meta-build's `config-classes/` and `streams/` |
@@ -42,7 +47,7 @@
 | `--only` | Covers |
 |---|---|
 | `autoconf` | `autom4te.cache/` |
-| `bazel`, `cabal`, `cmake`, `dune`, `lean`, `meson`, `xcode`, `msbuild`, `zig` | The build outputs above, and Lean toolchains |
+| `bazel`, `cabal`, `cmake`, `dune`, `fpm`, `lean`, `leiningen`, `meson`, `rescript`, `shadow-cljs`, `stack`, `xcode`, `msbuild`, `zig` | The build outputs above, and Lean toolchains |
 | `cargo` | `target/`, a configured target directory, or the intermediate cache of a split build |
 | `cdk`, `cocoapods`, `pixi`, `platformio`, `vcpkg` | The outputs above |
 | `dart` | `.dart_tool/`, build_runner and Flutter test caches |
