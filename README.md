@@ -200,7 +200,7 @@ $ buildshed restore projects
 UNPACK    "logs/server.log"
 Unpack 1 file and remove the archives? [y/N] y
 UNPACKED  "logs/server.log"
-WORKTREE  git -C '/home/me/projects/' worktree add -- '/home/me/projects/.worktrees/old-experiment' 'old-experiment'
+WORKTREE  git -C '/home/me/projects' worktree add -- '/home/me/projects/.worktrees/old-experiment' 'old-experiment'
 REBUILD   "cargo build [--release]"
           "api/target"
 REBUILD   "npm ci"
@@ -223,8 +223,8 @@ that same directory.
 - **Archives.** An archive is removed once its file is unpacked and on disk. A file
   that exists is never replaced: if its archive exists too, both stay and are listed
   as `KEPT`. An archive that has gained links, permissions or attributes the file
-  would not keep stays too. After a problem, such as a damaged archive, the rest go on, and
-  `restore` ends with the errors and a non-zero status.
+  would not keep stays too. After a problem, such as a damaged archive, the rest go
+  on, and `restore` ends with the errors and a non-zero status.
 - **Commands.** `restore` prints commands and never runs them. They come from the
   log, so read them first if the tree came from someone else. A worktree whose path
   or branch a terminal would not show as it is gets no command.

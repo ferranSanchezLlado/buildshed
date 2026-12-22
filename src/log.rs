@@ -213,7 +213,9 @@ impl Restore {
             if exists(&path) != Some(false) {
                 continue;
             }
-            let (owner, path) = (shown.join(owner), shown.join(path));
+            // Joining an empty owner would leave a trailing separator.
+            let owner = shown.join(owner).components().collect::<PathBuf>();
+            let path = shown.join(path);
             let quoted = [owner.as_os_str(), path.as_os_str(), branch.as_ref()].map(quoted);
             let line = match quoted {
                 [Some(owner), Some(path), Some(branch)] => {
