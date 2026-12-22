@@ -396,7 +396,8 @@ const RULES: &[(&str, Rule)] = &[
     ("sbt", Rule::Check(jvm::sbt_meta_build)),
     ("gradle", Rule::Check(jvm::gradle)),
     ("cmake", Rule::Check(native::cmake::conventional)),
-    ("dotnet", Rule::Fallible(platform::dotnet::recognize)),
+    ("dotnet", Rule::Fallible(platform::dotnet::obj)),
+    ("dotnet", Rule::Check(platform::dotnet::bin)),
     // SwiftPM: a build database marks a cache, before the build-output check.
     (
         "swift",

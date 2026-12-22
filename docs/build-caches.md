@@ -40,6 +40,7 @@
 | Godot 4 | `godot` | `.godot/imported/` | `project.godot`, and only files that Godot named after an asset and its hash, with the `.md5` records of their sources. The import of an asset you deleted goes too. The rest of `.godot/` stays: it may hold export passwords |
 | Unity 2019.3+ | `unity` | `Library/` | `Assets/`, `Packages/manifest.json` and `ProjectSettings/ProjectVersion.txt` beside it, and LMDB headers in both `ArtifactDB` and `SourceAssetDB`. A project open in the editor (`Temp/UnityLockfile`) stays, and so does an Android release under `Library/Bee/`. What Unity does not derive from the project is lost: the window layout of older versions, the last open scene, the selected platform and its build options, edits made inside `PackageCache/`, and the import of an asset you deleted |
 | ESP-IDF component manager | `esp-idf` | One `managed_components/<name>/` | Its `.component_hash` is in `dependencies.lock`, and every file matches the SHA-256 in its `CHECKSUMS.json`. A component that is edited, or without checksums, stays |
+| .NET | `dotnet` | `bin/`, `obj/` | A project file beside them. `obj/`: NuGet's `project.assets.json`. `bin/`: every file in it is on the list that MSBuild keeps in `obj/` for `dotnet clean`, wherever the tree was then. See [.NET](#net). In an artifacts layout, `artifacts/bin/<project>/` and `artifacts/obj/<project>/`, with the project where `project.assets.json` says |
 | SwiftPM | `swift` | `.build/` | `Package.swift` plus the native build system's `build.db`, or its `workspace-state.json` and `debug.yaml`; or, for Swift 6's default Swift Build system, `workspace-state.json`, `manifest.pif` and `out/Intermediates.noindex/XCBuildData/build.db` |
 | AWS CDK | `cdk` | `cdk.out/` | `cdk.json`, plus the assembly's `manifest.json` and inner `cdk.out` version file. Another `output` directory is not recognized |
 | CocoaPods | `cocoapods` | `Pods/` | `Podfile`, and a `Pods/Manifest.lock` byte-for-byte equal to `Podfile.lock`. Edits made inside installed pods are lost, as with `node_modules/` |
@@ -62,7 +63,7 @@
 | `cargo` | `target/`, a configured target directory, or the intermediate cache of a split build |
 | `cdk`, `cocoapods`, `pixi`, `platformio`, `vcpkg` | The outputs above |
 | `dart` | `.dart_tool/`, Flutter `build/`, build_runner and Flutter test caches |
-| `dotnet` | Restored `obj/` |
+| `dotnet` | Restored `obj/`, and `bin/` |
 | `go` | `vendor/`, but not those of Go itself. A module cache (`pkg/mod/`) stays, contents included |
 | `gradle`, `maven`, `sbt` | JVM build outputs and Gradle distributions above |
 | `esp-idf` | Downloaded components |
@@ -81,6 +82,23 @@
 | `swift` | SwiftPM `.build/` |
 | `unity` | `Library/` |
 | `worktree` | Inactive linked Git worktrees |
+
+### .NET
+
+The list lies in `obj/`, so `clean` deletes `bin/` first. Once `obj/` alone is gone, for
+example with `--candidate`, `bin/` stays until the next build writes a new list.
+
+`bin/` stays if anything in it could be more than build output:
+
+- a file that is not listed, such as a log, an upload or a new database. Only what the
+  packages of xUnit, ASP.NET's tests, SqlClient and code coverage write on their own may be
+  missing from the list;
+- `publish/` and packages (`.nupkg`, `.vsix`, `.msi`, `.msix`, `.appx`, `.apk`, `.aab`, `.ipa`),
+  which may be what was shipped;
+- a file that differs from the project's own at the same relative path, such as an edited
+  `appsettings.json` or a database that the program has written to since;
+- any other file changed after the last build. A change before it goes unnoticed if the
+  file came from another project.
 
 ### Toolchains inside a project
 
