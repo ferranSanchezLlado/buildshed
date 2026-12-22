@@ -1,9 +1,17 @@
 //! Node.js dependency installs and selected bundler caches.
 use crate::protection::Protection;
 use crate::rules::{
-    Context, Match, all, any, directory, file, holds, layout, lower_hex, read_json,
+    Context, Match, all, any, directory, file, holds, layout, lower_hex, owner, read_json,
+    read_text,
 };
-use std::{ffi::OsStr, fs, io, path::Path};
+use std::{
+    collections::HashSet,
+    ffi::OsStr,
+    fs, io,
+    path::{MAIN_SEPARATOR, Path},
+};
+
+const STATE_LIMIT: u64 = 32 * 1024 * 1024;
 
 // These packages use the conventional `find-cache-dir` location
 // `node_modules/.cache/<package>`. Keep this an explicit allowlist: the
@@ -47,6 +55,26 @@ const INSTALLS: &[(&str, &[&str], &str)] = &[
         "deno.lock",
         &[".deno/.setup-cache.bin"],
         "deno install --frozen",
+    ),
+];
+
+/// The lockfile of a workspace, the state file in the root's `node_modules` that also
+/// names those of its members, and the command that restores them all.
+const WORKSPACES: &[(&str, &str, &str)] = &[
+    (
+        "package-lock.json",
+        "node_modules/.package-lock.json",
+        "npm ci in the workspace root",
+    ),
+    (
+        "yarn.lock",
+        "node_modules/.yarn-state.yml",
+        "yarn install --immutable in the workspace root",
+    ),
+    (
+        "yarn.lock",
+        "node_modules/.yarn-integrity",
+        "yarn install --frozen-lockfile in the workspace root (Yarn Classic)",
     ),
 ];
 
@@ -141,6 +169,9 @@ pub(crate) fn recognize(ctx: &Context<'_>) -> crate::Result<Option<Match>> {
             return Ok(Some(install(if rush { RUSH } else { hint }, output)));
         }
     }
+    if let Some(hint) = member_install(ctx) {
+        return Ok(Some(Match::cache(hint).first()));
+    }
     let bun = file(parent, "bun.lock") && directory(output, ".bun/node_modules");
     Ok((bun && bun_install(output)?).then(|| Match::cache("bun install --frozen-lockfile")))
 }
@@ -150,6 +181,44 @@ fn install(hint: &'static str, modules: &Path) -> Match {
     // `pnpm patch` unpacks the package to edit here until `patch-commit`.
     let patching = directory(modules, ".pnpm_patches");
     Match::cache(hint).protected_if(patching, Protection::UnexpectedEntry)
+}
+
+/// Returns the command that restores the `node_modules` of a workspace member, if the
+/// state file in the root's names it and every package at its top.
+fn member_install(ctx: &Context<'_>) -> Option<&'static str> {
+    let locks = ["package-lock.json", "yarn.lock"];
+    let root = owner(ctx.parent.parent()?, ctx.scope, &locks)?;
+    let (_, state, hint) = WORKSPACES
+        .iter()
+        .find(|(lock, state, _)| file(root, lock) && file(root, state))?;
+    let state = read_text(&root.join(state), STATE_LIMIT)?;
+    let path = ctx.output.strip_prefix(root).ok()?.to_str()?;
+    let path = format!("\"{}", path.replace(MAIN_SEPARATOR, "/"));
+    // Yarn Classic lists the directories, the others each package.
+    if state.contains(&format!("{path}\"")) {
+        return Some(hint);
+    }
+    let packages: HashSet<_> = state
+        .split(&format!("{path}/"))
+        .skip(1)
+        .filter_map(|rest| rest.split('"').next())
+        .collect();
+    let each = |scope: &str, known: &dyn Fn(&str) -> bool| {
+        fs::read_dir(ctx.output.join(scope)).is_ok_and(|mut entries| {
+            entries
+                .all(|entry| entry.is_ok_and(|entry| entry.file_name().to_str().is_some_and(known)))
+        })
+    };
+    let known = |name: &str| {
+        // No package starts with a dot, only what tools keep here.
+        name.starts_with('.')
+            || packages.contains(name)
+            || name.starts_with('@')
+                && each(name, &|inner| {
+                    packages.contains(format!("{name}/{inner}").as_str())
+                })
+    };
+    (!packages.is_empty() && each("", &known)).then_some(hint)
 }
 
 /// Tests for the `common/temp` that `rush install` filled for this very `project`,

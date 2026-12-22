@@ -1,5 +1,5 @@
 //! What package managers and web frameworks leave in a project.
-use crate::common::{candidates, run_ok, write};
+use crate::common::{candidates, clean, run_ok, write};
 use std::{fs, path::Path};
 
 #[test]
@@ -87,4 +87,49 @@ __metadata:
     write(&manifest, "{}");
     fs::create_dir(unplugged.join("by-hand")).unwrap();
     assert!(candidates(root).is_empty());
+}
+
+#[test]
+fn members_of_a_workspace_go_before_the_state_file_that_names_them() {
+    let npm =
+        r#"{"packages":{"packages/a/node_modules/ms":{},"packages/a/node_modules/@types/ms":{}}}"#;
+    let berry = "\"ms@npm:2.1.3\":\n  locations:\n    - \"packages/a/node_modules/ms\"\n    - \"packages/a/node_modules/@types/ms\"\n";
+    let classic = r#"{"modulesFolders":["node_modules","packages/a/node_modules"]}"#;
+    for (lock, state, text) in [
+        ("package-lock.json", ".package-lock.json", npm),
+        ("yarn.lock", ".yarn-state.yml", berry),
+        ("yarn.lock", ".yarn-integrity", classic),
+    ] {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        for file in [
+            "package.json",
+            lock,
+            "packages/a/package.json",
+            "packages/a/node_modules/.bin/ms",
+            "packages/a/node_modules/ms/index.js",
+            "packages/a/node_modules/@types/ms/index.d.ts",
+            // No state file names these.
+            "packages/b/package.json",
+            "packages/b/node_modules/ms/index.js",
+        ] {
+            write(&root.join(file), text);
+        }
+        write(&root.join("node_modules").join(state), text);
+        let (outer, member) = (
+            Path::new("node_modules"),
+            Path::new("packages/a/node_modules"),
+        );
+        assert_eq!(candidates(root), [member, outer], "{state}");
+        if state != ".yarn-integrity" {
+            for by_hand in ["mine", "@types/mine"] {
+                fs::create_dir(root.join(member).join(by_hand)).unwrap();
+                assert_eq!(candidates(root), [outer], "{by_hand}");
+                fs::remove_dir(root.join(member).join(by_hand)).unwrap();
+            }
+        }
+        clean(root);
+        assert!(!root.join(outer).exists() && !root.join(member).exists());
+        assert!(root.join("packages/b/node_modules").exists());
+    }
 }

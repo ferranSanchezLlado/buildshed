@@ -91,6 +91,11 @@ impl Removal {
         self.rule.rule.hint
     }
 
+    /// Whether its evidence lies in another candidate, which must outlive it.
+    pub(crate) fn first(&self) -> bool {
+        self.rule.rule.first
+    }
+
     /// Check `path` again on the live tree. `verified` must not date from
     /// discovery, whose Git state may be out of date.
     ///

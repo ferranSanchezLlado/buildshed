@@ -76,8 +76,9 @@ impl Candidate {
     fn apply_order(&self) -> u8 {
         match self {
             Self::Worktree(_) => 0,
-            Self::Directory(_) => 1,
-            Self::File(_) => 2,
+            Self::Directory(item) if item.removal.first() => 1,
+            Self::Directory(_) => 2,
+            Self::File(_) => 3,
         }
     }
 }

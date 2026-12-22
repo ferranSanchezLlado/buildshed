@@ -184,6 +184,8 @@ pub(crate) struct Match {
     pub(crate) nested_projects: NestedProjectPolicy,
     /// A reason found by the recognizer itself to keep the claimed output.
     pub(crate) protection: Option<Protection>,
+    /// Its evidence lies in another output, so it must be deleted first.
+    pub(crate) first: bool,
 }
 
 /// How removal treats project manifests found inside a matched output.
@@ -202,6 +204,7 @@ impl Match {
             hint,
             nested_projects: NestedProjectPolicy::Protect,
             protection: None,
+            first: false,
         }
     }
 
@@ -211,6 +214,15 @@ impl Match {
             hint,
             nested_projects: NestedProjectPolicy::IncludeContents,
             protection: None,
+            first: false,
+        }
+    }
+
+    /// Delete the output before any that is not `first` and may hold its evidence.
+    pub(crate) fn first(self) -> Self {
+        Self {
+            first: true,
+            ..self
         }
     }
 
