@@ -198,16 +198,16 @@ fn verify(root: &Path) -> Result<()> {
         .ok_or_else(|| format!("could not verify Git worktree at {root:?}"))?;
     // Without an index nothing looks tracked. Only a repository that never stored
     // an object, not even a borrowed one, is known to track nothing. Objects that
-    // are gone or unreadable count as none, but the branches still name them.
+    // are gone or unreadable count as none, but HEAD or a branch still names them.
     if !index_exists(index)? {
         let objects = git(root, &["count-objects", "-v"], None)?;
         let text = String::from_utf8_lossy(&objects.stdout);
         let none = |line: &&str| matches!(*line, "count: 0" | "in-pack: 0");
-        let refs = git(root, &["for-each-ref", "--count=1"], None)?;
+        // Fails with 1 if there are no references, and otherwise if one is broken.
+        let refs = git(root, &["show-ref", "--head"], None)?;
         if text.lines().filter(none).count() != 2
             || text.contains("\nalternate: ")
-            || !refs.status.success()
-            || !refs.stdout.is_empty()
+            || refs.status.code() != Some(1)
         {
             return Err(format!("the Git index is missing: {index:?}").into());
         }

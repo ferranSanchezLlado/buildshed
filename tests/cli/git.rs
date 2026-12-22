@@ -101,5 +101,9 @@ fn a_commit_without_an_index_protects_ignored_outputs() {
     fs::remove_dir_all(root.join(".git/objects")).unwrap();
     fs::create_dir(root.join(".git/objects")).unwrap();
     assert!(run_ok("clean", root, &[]).contains("Nothing to clean."));
+    // Without any branch, a detached HEAD does.
+    let main = root.join(".git/refs/heads/main");
+    fs::rename(main, root.join(".git/HEAD")).unwrap();
+    assert!(run_ok("clean", root, &[]).contains("Nothing to clean."));
     assert!(root.join("target/release/app").exists());
 }
