@@ -1,6 +1,6 @@
 //! Node.js dependency installs and selected bundler caches.
 use crate::rules::{Context, Match, all, any, directory, file, layout};
-use std::{fs, io, path::Path};
+use std::{ffi::OsStr, fs, io, path::Path};
 
 // These packages use the conventional `find-cache-dir` location
 // `node_modules/.cache/<cache-name>`. Keep this an explicit allowlist: the
@@ -48,6 +48,9 @@ pub(crate) fn recognize(ctx: &Context<'_>) -> crate::Result<Option<Match>> {
         {
             return Ok(Some(Match::build("rerun the Parcel build")));
         }
+        ".next" if next_output(parent, output) => {
+            return Ok(Some(Match::cache("next build or next dev")));
+        }
         "webpack"
             if file(output, "client-production/index.pack")
                 && layout(parent, &[".next", "cache"]).is_some_and(|project| {
@@ -74,6 +77,56 @@ pub(crate) fn recognize(ctx: &Context<'_>) -> crate::Result<Option<Match>> {
     }
     let bun = file(parent, "bun.lock") && directory(output, ".bun/node_modules");
     Ok((bun && bun_install(output)?).then(|| Match::cache("bun install --frozen-lockfile")))
+}
+
+/// Tests for the output of `next build`, or of `next dev` since Next.js 16.
+///
+/// By default `next build` itself empties `.next` apart from its own caches, so
+/// nothing else can be kept there. A deployed copy, such as `.next/standalone`,
+/// has the same manifest and output but cannot rebuild it: its `app/` is
+/// missing or holds only data that the pages read, so look for their source.
+fn next_output(project: &Path, output: &Path) -> bool {
+    let built = [
+        "server/",
+        "BUILD_ID",
+        "routes-manifest.json",
+        "required-server-files.json",
+    ];
+    let served = ["dev/server/", "dev/build-manifest.json"];
+    (all(output, &built) || all(output, &served))
+        && package_has_dependency(project, "next")
+        && [
+            ("app", is_route as fn(&Path) -> bool),
+            ("src/app", is_route),
+            ("pages", is_script),
+            ("src/pages", is_script),
+        ]
+        .iter()
+        .any(|&(dir, wanted)| directory(project, dir) && holds(&project.join(dir), wanted, 4))
+}
+
+fn is_script(path: &Path) -> bool {
+    let extension = path.extension().and_then(OsStr::to_str);
+    matches!(extension, Some("js" | "jsx" | "ts" | "tsx"))
+}
+
+/// Tests for a file that the App Router compiles; others may be mere data.
+fn is_route(path: &Path) -> bool {
+    let stem = path.file_stem().and_then(OsStr::to_str);
+    is_script(path) && matches!(stem, Some("page" | "layout" | "route"))
+}
+
+/// Searches `dir` and `depth` levels below it for a `wanted` regular file.
+fn holds(dir: &Path, wanted: fn(&Path) -> bool, depth: u8) -> bool {
+    fs::read_dir(dir).is_ok_and(|entries| {
+        entries.flatten().any(|entry| {
+            let path = entry.path();
+            entry.file_type().is_ok_and(|kind| {
+                (kind.is_file() && wanted(&path))
+                    || (kind.is_dir() && depth > 0 && holds(&path, wanted, depth - 1))
+            })
+        })
+    })
 }
 
 /// Requires one registry package laid out as `.bun/NAME@VERSION/node_modules/NAME`.
@@ -235,7 +288,59 @@ mod tests {
     }
 
     #[test]
-    fn next_matches_only_the_webpack_cache_in_a_confirmed_build() {
+    fn next_output_requires_build_markers_page_sources_and_the_dependency() {
+        let project = tempfile::tempdir().unwrap();
+        let root = project.path();
+        let output = root.join(".next");
+        let manifest = root.join("package.json");
+        let next = r#"{"dependencies":{"next":"^16"}}"#;
+        let layout = root.join("src/app/[lang]/layout.tsx");
+        fs::write(&manifest, next).unwrap();
+        fs::create_dir_all(layout.parent().unwrap()).unwrap();
+        fs::write(&layout, "").unwrap();
+        fs::create_dir_all(output.join("server")).unwrap();
+        let decide = || {
+            crate::rules::recognize(&output, root)
+                .unwrap()
+                .map(|found| found.rule)
+        };
+        let expected = Some(Match::cache("next build or next dev"));
+        for marker in [
+            "BUILD_ID",
+            "routes-manifest.json",
+            "required-server-files.json",
+        ] {
+            assert_eq!(decide(), None, "before {marker}");
+            fs::write(output.join(marker), "").unwrap();
+        }
+        assert_eq!(decide(), expected);
+
+        // `next dev` alone.
+        fs::remove_file(output.join("BUILD_ID")).unwrap();
+        fs::create_dir_all(output.join("dev/server")).unwrap();
+        assert_eq!(decide(), None);
+        fs::write(output.join("dev/build-manifest.json"), "{}").unwrap();
+        assert_eq!(decide(), expected);
+
+        fs::write(&manifest, r#"{"dependencies":{"next-auth":"^5"}}"#).unwrap();
+        assert_eq!(decide(), None);
+        fs::write(&manifest, next).unwrap();
+
+        // A deployment: its directories are empty or hold what the pages read.
+        fs::remove_file(&layout).unwrap();
+        fs::create_dir_all(root.join("app/blog/posts")).unwrap();
+        fs::create_dir(root.join("pages")).unwrap();
+        assert_eq!(decide(), None);
+        fs::write(root.join("app/blog/posts/page.mdx"), "").unwrap();
+        fs::write(root.join("app/blog/posts/data.js"), "").unwrap();
+        fs::write(root.join("pages/about.mdx"), "").unwrap();
+        assert_eq!(decide(), None);
+        fs::write(root.join("pages/index.jsx"), "").unwrap();
+        assert_eq!(decide(), expected);
+    }
+
+    #[test]
+    fn next_matches_only_the_webpack_cache_without_a_direct_dependency() {
         let project = tempfile::tempdir().unwrap();
         let root = project.path();
         let parent = root.join(".next/cache");

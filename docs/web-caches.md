@@ -17,6 +17,29 @@ and keep rules remain enforced by the scanner/removal layer.
 | `node_modules/.cache/storybook` | `storybook` | [Storybook cache configuration](https://storybook.js.org/docs/configure/overview) |
 | `node_modules/.vite/deps/_metadata.json` | `vite` | [Vite dependency pre-bundling](https://vite.dev/guide/dep-pre-bundling.html) |
 
+### Next.js: the whole `.next/`
+
+| Requirement | Evidence |
+|---|---|
+| Project | `next` in `package.json` dependencies, and page source: a `page`, `layout` or `route` file (`.js`, `.jsx`, `.ts`, `.tsx`) under `app/` or `src/app/`, or any such script under `pages/` or `src/pages/`, at most four directories down |
+| `next build` output | `BUILD_ID`, `routes-manifest.json`, `required-server-files.json` and `server/` |
+| or `next dev` output (Next.js 16) | `dev/build-manifest.json` and `dev/server/` |
+
+By default `next build` empties `.next/` itself, apart from its caches, dev
+output and traces. Files put there by hand, or written by a server run from
+`.next/standalone/`, do not survive a build either.
+
+A deployed copy of `.next/standalone` holds the same markers but not the pages
+it was built from, so it is kept. Its `app/` can exist and hold only data that
+the pages read, such as posts, which is why the directory alone is not enough.
+A static export (`output: "export"`) goes to `out/` or a
+custom `distDir`; those directories are never matched. Without a direct `next`
+dependency, only `.next/cache/webpack` can match.
+
+**Checked with Next.js 16.5.3:** default, `output: "export"` and
+`output: "standalone"` builds, with Turbopack and webpack. After cleaning,
+`next build` recreated `.next/`.
+
 ### TypeScript: follow the cache setting, not the output directory
 
 For example, a `tsconfig.json` can put incremental state somewhere other than
