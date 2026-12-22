@@ -299,6 +299,7 @@ const RULES: &[(&str, Rule)] = &[
     ("php", Rule::Holding(&["CACHEDIR.TAG"], composer::symfony)),
     ("node", Rule::Check(javascript::node::tool_cache)),
     ("node", Rule::Check(javascript::npm_cache::recognize)),
+    ("node", Rule::Check(javascript::yarn::recognize)),
     (
         "cmake",
         Rule::Holding(&["CMakeCache.txt"], native::cmake::configured),
