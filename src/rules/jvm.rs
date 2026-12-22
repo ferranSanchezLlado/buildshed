@@ -60,13 +60,15 @@ pub(super) fn gradle(ctx: &Context<'_>) -> Option<Match> {
 ///
 /// The plugin names the directory after the variant, such as `apk/free/release`,
 /// `bundle/freeDebug` or `mapping/release`; only debug variants are disposable.
-fn is_android_release(path: &Path) -> bool {
+/// Flutter copies every APK to `flutter-apk`, where its own name ends in the variant.
+pub(super) fn is_android_release(path: &Path) -> bool {
     let name = path.file_name().unwrap_or_default();
     let variant = path.parent().and_then(Path::file_name).unwrap_or_default();
     // A build type may be called `nonDebug`.
     let debug = variant == "debug"
         || variant.to_str().is_some_and(|name| name.ends_with("Debug"))
-            && !ends_with_ci(variant, "nondebug");
+            && !ends_with_ci(variant, "nondebug")
+        || variant == "flutter-apk" && ends_with_ci(name, "-debug.apk");
     (name == "mapping.txt"
         || name == "native-debug-symbols.zip"
         || ends_with_ci(name, ".apk")

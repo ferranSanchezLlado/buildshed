@@ -33,6 +33,7 @@
 | Maven / sbt / Gradle | `maven`, `sbt`, `gradle` | `target/`, `build/` | Project manifest and tool-specific compiler or build metadata. Kotlin-only Gradle builds qualify with `classes/kotlin/main/` and `tmp/compileKotlin/previous-compilation-data.bin`, or with `classes/kotlin/` and `kotlin/compileKotlin/cacheable/last-build.bin` with `shrunk-classpath-snapshot.bin` in `classpath-snapshot/` (Kotlin 2.4) or `cacheable/` (Kotlin 2.5). In multiplatform projects the task is `compileKotlinJvm` or the like. An APK, app bundle, `mapping.txt` or `native-debug-symbols.zip` of any variant but debug under `outputs/` keeps the directory: a new build does not reproduce what was shipped, and its crash reports need those files |
 | sbt meta-build | `sbt` | `project/target/` | `project/build.properties`, `build.sbt` in the project above, and the meta-build's `config-classes/` and `streams/` |
 | Gradle | `gradle` | `.gradle/buildOutputCleanup/` | Settings file plus `cache.properties`; the rest of `.gradle` stays |
+| Flutter | `dart` | `build/` | `pubspec.yaml`, and the `.last_build_id` that Flutter writes where it assembles an app. A release for Android, Apple or desktop systems, a store archive (`.ipa`, `.xcarchive`) or debug symbols (`.dSYM`, `.symbols`) keeps the directory, as with Gradle; a web build goes |
 | SwiftPM | `swift` | `.build/` | `Package.swift` plus the native build system's `build.db`, or its `workspace-state.json` and `debug.yaml`; or, for Swift 6's default Swift Build system, `workspace-state.json`, `manifest.pif` and `out/Intermediates.noindex/XCBuildData/build.db` |
 | AWS CDK | `cdk` | `cdk.out/` | `cdk.json`, plus the assembly's `manifest.json` and inner `cdk.out` version file. Another `output` directory is not recognized |
 | CocoaPods | `cocoapods` | `Pods/` | `Podfile`, and a `Pods/Manifest.lock` byte-for-byte equal to `Podfile.lock`. Edits made inside installed pods are lost, as with `node_modules/` |
@@ -54,7 +55,7 @@
 | `bazel`, `cabal`, `cmake`, `dune`, `elm`, `fpm`, `gleam`, `lean`, `leiningen`, `meson`, `mill`, `purescript`, `rescript`, `shadow-cljs`, `stack`, `xcode`, `msbuild`, `zig` | The build outputs above, and Lean toolchains |
 | `cargo` | `target/`, a configured target directory, or the intermediate cache of a split build |
 | `cdk`, `cocoapods`, `pixi`, `platformio`, `vcpkg` | The outputs above |
-| `dart` | `.dart_tool/`, build_runner and Flutter test caches |
+| `dart` | `.dart_tool/`, Flutter `build/`, build_runner and Flutter test caches |
 | `dotnet` | Restored `obj/` |
 | `go` | `vendor/`, but not those of Go itself. A module cache (`pkg/mod/`) stays, contents included |
 | `gradle`, `maven`, `sbt` | JVM build outputs and Gradle distributions above |

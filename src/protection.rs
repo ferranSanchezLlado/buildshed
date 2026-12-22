@@ -229,7 +229,7 @@ impl fmt::Display for Protection {
             Self::Virtualenv => {
                 "virtualenv or Conda environment without a known way to recreate it"
             }
-            Self::ReleaseBuild => "holds an Android release or its debug symbols",
+            Self::ReleaseBuild => "holds a release or its debug symbols",
             Self::SavedSettings => "may hold settings saved by menuconfig",
             Self::MissingSource => "holds bytecode without its source file",
             Self::GlobalInstall => "globally installed tools, not a project",

@@ -1,6 +1,9 @@
-//! Dart and Flutter package state, build-runner output, and test caches.
-use super::{Context, Match, any, directory, file, holds, layout, lower_hex};
-use crate::protection::Protection;
+//! Dart and Flutter package state, Flutter and build-runner output, and test caches.
+use super::{
+    Context, Match, any, directory, ends_with_ci, file, holds, jvm::is_android_release, layout,
+    lower_hex,
+};
+use crate::{fs::read_regular, protection::Protection};
 use std::{ffi::OsStr, path::Path};
 
 pub(super) fn recognize(ctx: &Context<'_>) -> Option<Match> {
@@ -22,6 +25,14 @@ pub(super) fn recognize(ctx: &Context<'_>) -> Option<Match> {
         {
             Some(Match::build("dart run build_runner build"))
         }
+        "build" if file(parent, "pubspec.yaml") && holds(output, is_build_id, 4) => {
+            let released = holds(output, |path| is_release(path, output), u8::MAX);
+            // With what `.dart_tool` remembers of it, a desktop build would fail.
+            Some(
+                Match::build("flutter clean, then the project's flutter build or run command")
+                    .protected_if(released, Protection::ReleaseBuild),
+            )
+        }
         "test_cache"
             if layout(parent, &["build"]).is_some_and(|project| {
                 file(project, "pubspec.yaml") && file(project, ".dart_tool/package_config.json")
@@ -31,6 +42,33 @@ pub(super) fn recognize(ctx: &Context<'_>) -> Option<Match> {
         }
         _ => None,
     }
+}
+
+/// Tests for the `.last_build_id` that Flutter leaves in the directory it
+/// assembles into, such as `build/web` or `build/app/intermediates/flutter/debug`.
+fn is_build_id(path: &Path) -> bool {
+    path.file_name() == Some(OsStr::new(".last_build_id"))
+        && read_regular(path, 32).is_some_and(|id| lower_hex(&id, 32))
+}
+
+/// Tests for what a release leaves in `output`: anything built for an Android,
+/// Apple or desktop release, an archive for a store, and the symbols that read
+/// crash reports. A release for the web leaves nothing of the kind.
+fn is_release(path: &Path, output: &Path) -> bool {
+    let dirs = path.parent().and_then(|dir| dir.strip_prefix(output).ok());
+    let named = |name: &OsStr| {
+        let name = name.to_string_lossy().to_ascii_lowercase();
+        name.starts_with("release")
+            || [".xcarchive", ".dsym", "release"]
+                .iter()
+                .any(|end| name.ends_with(end))
+    };
+    // Every web build comes with the symbols of its engine, `canvaskit.js.symbols`.
+    let file = path.file_name().unwrap_or_default();
+    is_android_release(path)
+        || ends_with_ci(file, ".ipa")
+        || ends_with_ci(file, ".symbols") && !ends_with_ci(file, ".js.symbols")
+        || dirs.is_some_and(|dirs| dirs.iter().any(named))
 }
 
 /// Checks for a Flutter test kernel cache file in the expected build subdirectory.
@@ -50,6 +88,39 @@ fn flutter_test_kernel(output: &Path) -> bool {
 mod tests {
     use super::*;
     use std::fs;
+
+    #[test]
+    fn a_flutter_build_goes_unless_it_holds_a_release() {
+        let project = tempfile::tempdir().unwrap();
+        let output = project.path().join("build");
+        let write = |path: &Path, text: &str| {
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, text).unwrap();
+        };
+        let recognize = || super::super::recognize(&output, project.path()).unwrap();
+        write(&project.path().join("pubspec.yaml"), "name: example\n");
+        let id = output.join("app/intermediates/flutter/debug/.last_build_id");
+        write(&id, "last");
+        assert_eq!(recognize(), None);
+        write(&id, "057f2cb824822d806818f0aa5e787fab");
+        for (path, released) in [
+            ("web/canvaskit/canvaskit.js.symbols", false),
+            ("app/outputs/flutter-apk/app-debug.apk", false),
+            ("ios/Debug-iphonesimulator/Runner.app/Runner", false),
+            ("app/outputs/flutter-apk/app-staging.apk", true),
+            ("symbols/app.android-arm64.symbols", true),
+            ("ios/ipa/example.ipa", true),
+            ("ios/archive/Runner.xcarchive/Info.plist", true),
+            ("ios/Release-iphoneos/Runner.app/Runner", true),
+            ("macos/App.app.dSYM/Contents/Info.plist", true),
+            ("linux/x64/release/bundle/example", true),
+        ] {
+            write(&output.join(path), "");
+            let expected = released.then_some(Protection::ReleaseBuild);
+            assert_eq!(recognize().unwrap().rule.protection, expected, "{path}");
+            fs::remove_file(output.join(path)).unwrap();
+        }
+    }
 
     #[test]
     fn application_data_protects_dart_tool() {
