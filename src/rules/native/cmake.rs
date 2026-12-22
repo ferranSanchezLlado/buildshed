@@ -1,6 +1,6 @@
 //! CMake build directories, by name or by what their cache records.
 use crate::protection::Protection;
-use crate::rules::{Context, Match, any, file, owner};
+use crate::rules::{Context, Match, any, file, holds, owner};
 use std::path::Path;
 
 /// Matches `build` or `out` beside a `CMakeLists.txt`, holding CMake's cache or
@@ -17,9 +17,11 @@ pub(crate) fn conventional(ctx: &Context<'_>) -> Option<Match> {
 
 /// Claims `output`, but keeps one where `menuconfig` saves the user's settings:
 /// a build of Zephyr, NuttX, or ESP-IDF with a preset. Every such build writes
-/// the file, and nothing beside it tells whether it was edited since.
+/// the file, and nothing beside it tells whether it was edited since. Zephyr's
+/// sysbuild configures each image in a directory of its own.
 fn build(output: &Path) -> Match {
-    let settings = any(output, &["zephyr/.config", ".config", "sdkconfig"]);
+    let settings = any(output, &[".config", "sdkconfig"])
+        || holds(output, |path| path.ends_with("zephyr/.config"), 2);
     Match::build("configure and build with the project's CMake options")
         .protected_if(settings, Protection::SavedSettings)
 }
@@ -107,7 +109,13 @@ mod tests {
         };
         assert_eq!(conventional(&ctx).unwrap().protection, None);
         fs::create_dir(output.join("zephyr")).unwrap();
-        for settings in ["zephyr/.config", ".config", "sdkconfig"] {
+        fs::create_dir_all(output.join("mcuboot/zephyr")).unwrap();
+        for settings in [
+            "zephyr/.config",
+            "mcuboot/zephyr/.config",
+            ".config",
+            "sdkconfig",
+        ] {
             fs::write(output.join(settings), "").unwrap();
             let kept = conventional(&ctx).unwrap().protection;
             assert_eq!(kept, Some(Protection::SavedSettings), "{settings}");
