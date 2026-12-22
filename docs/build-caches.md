@@ -57,7 +57,7 @@
 | Tool | Reads | Limits |
 |---|---|---|
 | Cargo | `[build].target-dir` and `build-dir` in project `.cargo/config` (preferred) or `.cargo/config.toml` | Literal project-relative paths; a configured directory needs the tag Cargo writes when it creates one |
-| Composer | `config.vendor-dir` in `composer.json`, plus `composer.lock` | Every directory in it must belong to an installed package |
+| Composer | `config.vendor-dir` in `composer.json`, plus `composer.lock` | It may hold only installed packages, their commands in `bin/`, and what Composer and well-known plugins generate; anything else, such as `lib/helpers.php`, keeps it |
 | npm | Literal project `.npmrc` cache setting and lockfile integrity | The user's shared cache stays |
 | pre-commit | The store database, wherever the store lies in the project | It must register this project's config and no other. The user's default store stays |
 | Maven | Literal project-relative `<build><directory>` in the nearest `pom.xml` | Requires generated `maven-status/`; does not evaluate plugins, profiles or `${…}` |

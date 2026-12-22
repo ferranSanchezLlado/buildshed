@@ -9,6 +9,72 @@ use std::{
 const MANIFEST_LIMIT: u64 = 256 * 1024;
 const INSTALLED_LIMIT: u64 = 16 * 1024 * 1024;
 
+/// What Composer writes into `vendor-dir` besides the packages: its
+/// `AutoloadGenerator` and `FilesystemRepository`, in Composer 1 and 2.
+const COMPOSER_FILES: &[&str] = &[
+    "autoload.php",
+    "composer/autoload_classmap.php",
+    "composer/autoload_files.php",
+    "composer/autoload_namespaces.php",
+    "composer/autoload_psr4.php",
+    "composer/autoload_real.php",
+    "composer/autoload_static.php",
+    "composer/ClassLoader.php",
+    "composer/include_paths.php",
+    "composer/installed.json",
+    "composer/installed.php",
+    "composer/InstalledVersions.php",
+    "composer/LICENSE",
+    "composer/platform_check.php",
+];
+
+/// What installed packages generate outside their own directory.
+const PLUGIN_FILES: &[(&str, &[&str])] = &[
+    (
+        "automattic/jetpack-autoloader",
+        &[
+            "autoload_packages.php",
+            "jetpack-autoloader",
+            "composer/jetpack_autoload_classmap.php",
+            "composer/jetpack_autoload_filemap.php",
+            "composer/jetpack_autoload_psr4.php",
+        ],
+    ),
+    ("cakephp/plugin-installer", &["cakephp-plugins.php"]),
+    ("craftcms/plugin-installer", &["craftcms/plugins.php"]),
+    (
+        "drupal/core-composer-scaffold",
+        &["drupal/DrupalInstalled.php"],
+    ),
+    ("drupal/core-vendor-hardening", &[".htaccess", "web.config"]),
+    ("pestphp/pest-plugin", &["pest-plugins.json"]),
+    (
+        "php-http/discovery",
+        &["composer/GeneratedDiscoveryStrategy.php"],
+    ),
+    // `simple-phpunit` installs PHPUnit there.
+    ("symfony/phpunit-bridge", &["bin/.phpunit"]),
+    ("symfony/runtime", &["autoload_runtime.php"]),
+    (
+        "tbachert/spi",
+        &["composer/GeneratedServiceProviderData.php"],
+    ),
+    (
+        "typo3/class-alias-loader",
+        &[
+            "composer/autoload_classaliasmap.php",
+            "composer/autoload_classaliasmap_static.php",
+            "typo3/alias-loader-include.php",
+        ],
+    ),
+    (
+        "typo3/cms-composer-installers",
+        &["typo3/autoload-include.php"],
+    ),
+    ("typo3/cms-core", &["typo3/PackageArtifact.php"]),
+    ("yiisoft/yii2-composer", &["yiisoft/extensions.php"]),
+];
+
 /// Matches PHPUnit's result cache directory.
 pub(super) fn phpunit(ctx: &Context<'_>) -> Option<Match> {
     (ctx.name == ".phpunit.cache"
@@ -43,9 +109,9 @@ pub(super) fn vendor(ctx: &Context<'_>) -> Option<Match> {
     })
 }
 
-/// Tests that every directory in `vendor` belongs to a package of the install
-/// record, and that no PHP file but Composer's own lies beside them. A project
-/// may keep its own code there, above all when `vendor-dir` is, say, `lib`.
+/// Tests that `vendor` holds nothing but the packages of the install record,
+/// their commands, and [`COMPOSER_FILES`] and [`PLUGIN_FILES`]. A project may
+/// keep files of its own there, above all when `vendor-dir` is, say, `lib`.
 fn only_installed_packages(vendor: &Path) -> bool {
     let record = vendor.join("composer/installed.json");
     let Some(record) = crate::fs::read_regular(&record, INSTALLED_LIMIT)
@@ -53,42 +119,44 @@ fn only_installed_packages(vendor: &Path) -> bool {
     else {
         return false;
     };
+    let mut expected = HashSet::new();
+    let mut expect = |path: &str| {
+        expected.insert(path.to_ascii_lowercase());
+    };
+    COMPOSER_FILES.iter().for_each(|file| expect(file));
     // Composer 1 wrote the bare list.
     let packages = record.get("packages").unwrap_or(&record).as_array();
-    let names: HashSet<String> = packages
-        .into_iter()
-        .flatten()
-        .filter_map(|package| Some(package.get("name")?.as_str()?.to_ascii_lowercase()))
-        .collect();
-    let list = |dir: &Path| -> std::io::Result<Vec<_>> {
-        std::fs::read_dir(dir)?
-            .map(|entry| {
-                let entry = entry?;
-                let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
-                Ok((name, entry.path(), entry.file_type()?.is_dir()))
-            })
-            .collect()
-    };
-    let known = || -> std::io::Result<bool> {
-        for (vendor, path, is_dir) in list(vendor)? {
-            let expected = match vendor.as_str() {
-                "composer" | "bin" | "autoload.php" | "autoload_runtime.php" => true,
-                _ if is_dir => {
-                    let prefix = format!("{vendor}/");
-                    names.iter().any(|name| name.starts_with(&prefix))
-                        && list(&path)?.iter().all(|(name, _, is_dir)| {
-                            !is_dir || names.contains(&(prefix.clone() + name))
-                        })
-                }
-                _ => !vendor.ends_with(".php"),
-            };
-            if !expected {
-                return Ok(false);
+    for package in packages.into_iter().flatten() {
+        let Some(name) = package["name"].as_str() else {
+            continue;
+        };
+        expect(name);
+        for command in package["bin"].as_array().into_iter().flatten() {
+            let path = command.as_str().unwrap_or_default();
+            let link = format!("bin/{}", path.rsplit('/').next().unwrap_or(path));
+            expect(&link);
+            // Written beside it for Windows.
+            expect(&format!("{link}.bat"));
+        }
+        for (plugin, files) in PLUGIN_FILES {
+            if name.eq_ignore_ascii_case(plugin) {
+                files.iter().for_each(|file| expect(file));
             }
         }
-        Ok(true)
+    }
+    let expected = |path: &str| expected.contains(&path.to_ascii_lowercase());
+    let names = |dir: &Path| -> std::io::Result<Vec<String>> {
+        std::fs::read_dir(dir)?
+            .map(|entry| Ok(entry?.file_name().to_string_lossy().into_owned()))
+            .collect()
     };
-    known().unwrap_or(false)
+    // Only a directory can be listed, so any other file at the top fails here.
+    let known = |top: &String| {
+        expected(top)
+            || names(&vendor.join(top))
+                .is_ok_and(|names| names.iter().all(|name| expected(&format!("{top}/{name}"))))
+    };
+    names(vendor).is_ok_and(|names| names.iter().all(known))
 }
 
 /// Reads `config.vendor-dir` from `composer.json`, defaulting to `vendor`.
@@ -150,10 +218,25 @@ mod tests {
         write("composer.lock", "{}");
         write(
             "lib/composer/installed.json",
-            r#"{"packages":[{"name":"Monolog/monolog"}]}"#,
+            r#"{"packages":[
+                {"name":"Monolog/monolog"},
+                {"name":"composer/semver"},
+                {"name":"phpunit/phpunit","bin":["bin/PHPUnit"]},
+                {"name":"yiisoft/yii2-composer"}
+            ]}"#,
         );
-        write("lib/autoload.php", "");
-        write("lib/monolog/monolog/src/Logger.php", "");
+        for installed in [
+            "autoload.php",
+            "bin/PHPUnit",
+            "bin/PHPUnit.bat",
+            "composer/ClassLoader.php",
+            "composer/semver/src/Semver.php",
+            "monolog/monolog/src/Logger.php",
+            "phpunit/phpunit/bin/PHPUnit",
+            "yiisoft/extensions.php",
+        ] {
+            write(&format!("lib/{installed}"), "");
+        }
         let protection = || {
             let found = recognize(&output, &parent).unwrap().unwrap();
             found.rule.protection
@@ -162,14 +245,23 @@ mod tests {
         for own in [
             "lib/Invoice/Rate.php",
             "lib/monolog/fork/a.php",
-            "lib/helpers.php",
+            "lib/monolog/Helpers.php",
+            "lib/composer/Mine/Own.php",
+            "lib/bin/deploy.sh",
+            "lib/data.sqlite",
+            "lib/.env",
+            // Only the Drupal plugin writes it.
+            "lib/.htaccess",
         ] {
+            let path = parent.join(own);
+            let dir = path.parent().unwrap();
+            let new_dir = !dir.exists();
             write(own, "");
             assert_eq!(protection(), Some(Protection::UnexpectedEntry), "{own}");
-            let own = parent.join(own);
-            match own.parent().unwrap() {
-                dir if dir == output => fs::remove_file(own).unwrap(),
-                dir => fs::remove_dir_all(dir).unwrap(),
+            if new_dir {
+                fs::remove_dir_all(dir).unwrap();
+            } else {
+                fs::remove_file(path).unwrap();
             }
         }
     }
