@@ -323,7 +323,7 @@ def check_scan(stdout, outcomes, reviews, label):
             expected.append((b"CANDIDATE", json.dumps(str(path)).encode()))
         elif role == "remove clean checkout":
             expected.append((b"WORKTREE", json.dumps(str(path)).encode()))
-        elif role != "retain dirty checkout":
+        else:
             expected.append((b"PROTECTED", json.dumps(str(path)).encode()))
     expected.extend((b"REVIEW", json.dumps(str(path)).encode()) for path in reviews)
 
