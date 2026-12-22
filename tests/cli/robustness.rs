@@ -269,6 +269,8 @@ mod unix {
             .arg(env!("CARGO_BIN_EXE_purgo"))
             .args(args)
             .env_remove("CARGO_TARGET_DIR")
+            .env_remove("CARGO_BUILD_TARGET_DIR")
+            .env_remove("CARGO_BUILD_BUILD_DIR")
             .output()
             .unwrap()
     }

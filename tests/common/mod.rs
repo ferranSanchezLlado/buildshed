@@ -10,10 +10,13 @@ use std::{
 
 /// The purgo binary under test, with no arguments.
 ///
-/// The Cargo rule honors `CARGO_TARGET_DIR`, so a developer's setting must not leak in.
+/// A developer's Cargo output settings must not leak into fixtures.
 pub fn bin() -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_purgo"));
-    command.env_remove("CARGO_TARGET_DIR");
+    command
+        .env_remove("CARGO_TARGET_DIR")
+        .env_remove("CARGO_BUILD_TARGET_DIR")
+        .env_remove("CARGO_BUILD_BUILD_DIR");
     command
 }
 

@@ -46,7 +46,7 @@ deleted out from under you. The summary counts them, for example
 
 | Area | Examples |
 |---|---|
-| Rust, PHP, Go | Cargo `target/`, Composer `vendor/`, Go `vendor/` |
+| Rust, PHP, Go | Cargo `target/` and split build caches, Composer `vendor/`, Go `vendor/` |
 | JavaScript | `node_modules/` (npm, pnpm, Yarn, Bun), bundler caches, project-local npm caches, `.tsbuildinfo` |
 | Python | Virtualenvs, `__pycache__/`, pytest, mypy and Ruff caches, tox environments, pip wheel caches |
 | JVM and .NET | Maven, Gradle and sbt outputs, individual `.class` files, restored `obj/` |

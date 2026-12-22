@@ -1,6 +1,6 @@
 //! Output directories relocated by tool configuration or environment variables.
 
-use crate::common::{git, ok, purgo, write};
+use crate::common::{candidates, git, ok, purgo, write};
 use std::{fs, path::Path};
 use tempfile::tempdir;
 
@@ -73,6 +73,72 @@ fn configured_and_environment_cargo_target_dirs_clean_only_the_selected_output()
         default.exists(),
         "neither config nor default output is bypassed"
     );
+}
+
+#[test]
+fn split_cargo_builds_clean_only_the_active_intermediate_cache() {
+    let temp = tempdir().unwrap();
+    let root = temp.path();
+    write(&root.join("Cargo.toml"), "[package]\nname='app'\n");
+    write(
+        &root.join(".cargo/config.toml"),
+        "[build]\nbuild-dir='cache/rust'\ntarget-dir='product'\n",
+    );
+    write(&root.join("product/debug/app"), "deliverable");
+    for path in ["cache/rust", "override", "target", "product"] {
+        let output = root.join(path);
+        write(&output.join(".rustc_info.json"), "{}");
+        write(&output.join("debug/.cargo-build-lock"), "");
+        fs::create_dir_all(output.join("debug/.fingerprint")).unwrap();
+        fs::create_dir_all(output.join("release/deps")).unwrap();
+    }
+    // Neither rustc metadata nor markers split across profiles suffice.
+    assert!(candidates(root).is_empty());
+    for path in ["cache/rust", "override"] {
+        fs::create_dir_all(root.join(path).join("debug/deps")).unwrap();
+    }
+    assert_eq!(candidates(root), [Path::new("cache/rust")]);
+    ok(purgo("clean", root, &["--only", "cargo"])
+        .current_dir(root)
+        .env("CARGO_BUILD_BUILD_DIR", "override"));
+    assert!(!root.join("override").exists());
+    assert!(root.join("cache/rust").exists());
+    ok(&mut purgo("clean", root, &[]));
+    assert!(!root.join("cache/rust").exists());
+    assert!(root.join("target").exists());
+    assert!(root.join("product/debug/app").exists());
+}
+
+#[test]
+fn cargo_uses_legacy_config_and_environment_precedence_and_rejects_unknown_settings() {
+    let temp = tempdir().unwrap();
+    let root = temp.path();
+    write(&root.join("Cargo.toml"), "[package]\nname='app'\n");
+    write(
+        &root.join(".cargo/config.toml"),
+        "[build]\ntarget-dir='modern'\n",
+    );
+    let config = root.join(".cargo/config");
+    write(&config, "[build]\ntarget-dir='legacy'\n");
+    for name in ["legacy", "modern", "target"] {
+        write(&root.join(name).join(".rustc_info.json"), "{}");
+    }
+    assert_eq!(candidates(root), [Path::new("legacy")]);
+    ok(purgo("clean", root, &[])
+        .current_dir(root)
+        .env("CARGO_BUILD_TARGET_DIR", "modern")
+        .env("CARGO_TARGET_DIR", "target"));
+    assert!(!root.join("target").exists());
+    assert!(root.join("modern").exists());
+    ok(purgo("clean", root, &[])
+        .current_dir(root)
+        .env("CARGO_BUILD_TARGET_DIR", "modern"));
+    assert!(!root.join("modern").exists());
+    for invalid in ["include=['more.toml']", "[build]\nbuild-dir=1", "[broken"] {
+        write(&config, invalid);
+        write(&root.join("target/.rustc_info.json"), "{}");
+        assert!(candidates(root).is_empty(), "{invalid}");
+    }
 }
 
 #[test]

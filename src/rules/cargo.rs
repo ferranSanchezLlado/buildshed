@@ -1,10 +1,11 @@
-//! Cargo target directories, at the default or a configured location.
+//! Cargo's combined target directory or a separately configured build cache.
 //!
 //! [`has_output_markers`] claims a candidate before any project lookup, so a
 //! Cargo-shaped directory never falls through to another tool's rule.
+use crate::fs::{EntryKind, EntryMetadata, read_regular};
+use serde::Deserialize;
 use std::{
-    ffi::OsString,
-    fs, io,
+    io::ErrorKind,
     path::{Path, PathBuf},
 };
 
@@ -12,107 +13,114 @@ use super::{Context, Match, directory, file, owner, plain_relative};
 
 const CONFIG_LIMIT: u64 = 128 * 1024;
 
-/// Matches the one target directory Cargo would use for the owning project.
+/// With split outputs, only the intermediate directory is a cache. The
+/// separate target directory can hold deliverables and stays in place.
 pub(super) fn recognize(ctx: &Context<'_>) -> Option<Match> {
-    if !ctx.output.starts_with(ctx.scope) {
-        return None;
-    }
     let project = owner(ctx.parent, ctx.scope, &["Cargo.toml"])?;
-    let expected = target_dir(project)?;
-    (expected.starts_with(project) && expected == ctx.output)
-        .then(|| Match::build("cargo build [--release]"))
+    let build = config(project)?.build;
+    // Keep developer settings out of unit fixtures; CLI tests cover overrides.
+    let env = |name| {
+        if cfg!(test) {
+            None
+        } else {
+            std::env::var_os(name)
+        }
+    };
+    let cache = env("CARGO_BUILD_BUILD_DIR");
+    let expected = if cache.is_some() || build.build_dir.is_some() {
+        // A stray .rustc_info.json alone is not evidence of a split cache.
+        if !file(ctx.output, ".rustc_info.json") || !has_profile(ctx.output, ".cargo-build-lock") {
+            return None;
+        }
+        output_dir(project, cache, build.build_dir)?
+    } else {
+        let target = env("CARGO_TARGET_DIR").or_else(|| env("CARGO_BUILD_TARGET_DIR"));
+        output_dir(project, target, build.target_dir)?
+    };
+    (expected == ctx.output).then(|| Match::build("cargo build [--release]"))
 }
 
 /// Detects Cargo's own bookkeeping: rustc metadata or one complete profile.
 pub(super) fn has_output_markers(output: &Path) -> bool {
-    file(output, ".rustc_info.json")
-        || ["debug", "release"].iter().any(|p| {
-            let profile = output.join(p);
-            directory(output, p)
-                && directory(&profile, ".fingerprint")
-                && directory(&profile, "deps")
-                && file(&profile, ".cargo-lock")
-        })
+    file(output, ".rustc_info.json") || has_profile(output, ".cargo-lock")
 }
 
-/// Where Cargo writes `project`'s output, or `None` when that is unknowable.
-///
-/// A configured location is canonicalized; the default is the literal
-/// `project/target`, as the scanner reached it without following links.
-fn target_dir(project: &Path) -> Option<PathBuf> {
-    if let Some(raw) = target_dir_env() {
-        let path = PathBuf::from(raw);
-        if path.is_absolute() {
-            return path.canonicalize().ok();
-        }
-        // A relative override resolves against Cargo's working directory,
-        // which is only meaningful inside this project.
-        let cwd = std::env::current_dir()
-            .and_then(|cwd| cwd.canonicalize())
-            .ok()?;
-        if !cwd.starts_with(project) {
-            return None;
-        }
-        return cwd.join(path).canonicalize().ok();
-    }
-    match config_target_dir(project) {
-        Some(Config::Value(path)) if plain_relative(Path::new(&path)) => {
-            project.join(path).canonicalize().ok()
-        }
-        Some(Config::Value(_) | Config::Invalid) => None,
-        Some(Config::Missing) => Some(project.join("target")),
-        // An unreadable or linked config may still set a target directory.
-        None => (!config_present_or_ambiguous(project)).then(|| project.join("target")),
-    }
-}
-
-/// `CARGO_TARGET_DIR`, ignored by unit tests so a developer's setting cannot
-/// change their outcome. Integration tests cover the override.
-///
-/// Reading it once in `main` would remove this test-only branch, but that
-/// needs plumbing through the scanner and removal modules.
-fn target_dir_env() -> Option<OsString> {
-    if cfg!(test) {
-        None
-    } else {
-        std::env::var_os("CARGO_TARGET_DIR")
-    }
-}
-
-/// `build.target-dir` in `.cargo/config.toml`.
-enum Config {
-    Missing,
-    Invalid,
-    Value(String),
-}
-
-/// Reads `build.target-dir`; `None` means the config is absent or unusable.
-fn config_target_dir(project: &Path) -> Option<Config> {
-    let dir = project.join(".cargo");
-    if !fs::symlink_metadata(&dir).ok()?.file_type().is_dir() {
-        return None;
-    }
-    let bytes = crate::fs::read_regular(&dir.join("config.toml"), CONFIG_LIMIT)?;
-    let value: toml::Value = toml::from_str(std::str::from_utf8(&bytes).ok()?).ok()?;
-    let Some(target_dir) = value.get("build").and_then(|build| build.get("target-dir")) else {
-        return Some(Config::Missing);
-    };
-    Some(match target_dir.as_str() {
-        Some(path) => Config::Value(path.to_owned()),
-        None => Config::Invalid,
+fn has_profile(output: &Path, lock: &str) -> bool {
+    ["debug", "release"].iter().any(|p| {
+        let profile = output.join(p);
+        directory(output, p)
+            && directory(&profile, ".fingerprint")
+            && directory(&profile, "deps")
+            && file(&profile, lock)
     })
 }
 
-/// Reports whether `.cargo/config.toml` may exist even though it was unreadable.
-fn config_present_or_ambiguous(project: &Path) -> bool {
-    let not_found = |result: io::Result<fs::Metadata>| matches!(result, Err(error) if error.kind() == io::ErrorKind::NotFound);
-    let dir = project.join(".cargo");
-    match fs::symlink_metadata(&dir) {
-        Ok(metadata) if metadata.file_type().is_dir() => {
-            !not_found(fs::symlink_metadata(dir.join("config.toml")))
-        }
-        result => !not_found(result),
+/// Config literals are project-relative, while relative environment overrides
+/// are meaningful only when invoked from inside the project.
+fn output_dir(
+    project: &Path,
+    env: Option<std::ffi::OsString>,
+    configured: Option<String>,
+) -> Option<PathBuf> {
+    let path = env
+        .as_deref()
+        .map(Path::new)
+        .unwrap_or_else(|| Path::new(configured.as_deref().unwrap_or("target")));
+    if path.to_string_lossy().contains(['{', '}']) {
+        return None;
     }
+    let path = path.strip_prefix(".").unwrap_or(path);
+    if env.is_some() {
+        if path.is_absolute() {
+            return path.canonicalize().ok();
+        }
+        let cwd = std::env::current_dir()
+            .and_then(|cwd| cwd.canonicalize())
+            .ok()?;
+        if !cwd.starts_with(project) || !plain_relative(path) {
+            return None;
+        }
+        return Some(cwd.join(path));
+    }
+    plain_relative(path).then(|| project.join(path))
+}
+
+#[derive(Default, Deserialize)]
+struct Config {
+    #[serde(default)]
+    build: Build,
+    include: Option<serde::de::IgnoredAny>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+struct Build {
+    target_dir: Option<String>,
+    build_dir: Option<String>,
+}
+
+/// Cargo prefers the extensionless file. Only a genuinely absent config
+/// permits falling back; linked, unreadable and indirect settings are unknown.
+fn config(project: &Path) -> Option<Config> {
+    let dir = project.join(".cargo");
+    let parent = EntryMetadata::read(project).ok()?;
+    let metadata = match EntryMetadata::read_child(&dir, &parent, EntryKind::is_dir) {
+        Ok(Some(metadata)) => metadata,
+        Err(e) if e.kind() == ErrorKind::NotFound => return Some(Config::default()),
+        _ => return None,
+    };
+    for name in ["config", "config.toml"] {
+        let path = dir.join(name);
+        match EntryMetadata::read_child(&path, &metadata, EntryKind::is_file) {
+            Ok(Some(_)) => (),
+            Err(e) if e.kind() == ErrorKind::NotFound => continue,
+            _ => return None,
+        }
+        let bytes = read_regular(&path, CONFIG_LIMIT)?;
+        let config: Config = toml::from_str(std::str::from_utf8(&bytes).ok()?).ok()?;
+        return config.include.is_none().then_some(config);
+    }
+    Some(Config::default())
 }
 
 #[cfg(test)]
