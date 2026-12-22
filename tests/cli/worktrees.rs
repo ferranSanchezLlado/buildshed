@@ -391,3 +391,19 @@ fn explicitly_selected_external_worktree_is_removed_without_deleting_branch() {
     assert!(!outside.exists());
     assert!(git(&main, &["branch", "--list", "external-topic"]).contains("external-topic"));
 }
+
+#[test]
+fn a_file_of_the_users_in_the_worktree_metadata_keeps_the_checkout() {
+    let temp = tempdir().unwrap();
+    let owner = temp.path().join("main");
+    let checkout = temp.path().join("topic");
+    repo(&owner);
+    linked(&owner, &checkout, "topic");
+    let own = owner.join(".git/worktrees/topic/investigation.patch");
+    fs::write(&own, "").unwrap();
+    run_ok("clean", temp.path(), ANY_AGE);
+    assert!(own.exists() && checkout.exists());
+    fs::remove_file(&own).unwrap();
+    run_ok("clean", temp.path(), ANY_AGE);
+    assert!(!checkout.exists());
+}

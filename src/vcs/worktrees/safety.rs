@@ -14,8 +14,7 @@ pub(super) fn is_safe(candidate: &Candidate) -> Result<bool> {
     let git_dir = &candidate.git_dir;
     // Most checkouts in use fail on status, so it runs before the other Git
     // queries. Clean filters must be ruled out first because status can run them.
-    Ok(no_operation_state(git_dir)?
-        && no_private_files(git_dir)?
+    Ok(only_idle_metadata(git_dir)?
         && no_external_filters(checkout)?
         && clean_status(checkout)?
         && not_sparse(checkout)?
@@ -23,43 +22,24 @@ pub(super) fn is_safe(candidate: &Candidate) -> Result<bool> {
         && no_private_history(checkout, git_dir)?)
 }
 
-/// Reject metadata indicating an in-progress Git operation or lock.
-fn no_operation_state(git_dir: &Path) -> Result<bool> {
-    for state in [
-        "locked",
-        "index.lock",
-        "HEAD.lock",
-        "MERGE_HEAD",
-        "MERGE_AUTOSTASH",
-        "MERGE_MODE",
-        "MERGE_MSG",
-        "AUTO_MERGE",
-        "SQUASH_MSG",
-        "REBASE_HEAD",
-        "rebase-apply",
-        "rebase-merge",
-        "CHERRY_PICK_HEAD",
-        "REVERT_HEAD",
-        "sequencer",
-        "BISECT_START",
-        "BISECT_LOG",
-    ] {
-        if present(&git_dir.join(state))? {
-            return Ok(false);
-        }
-    }
-    Ok(true)
-}
-
-/// Reject per-worktree configuration and sparse-checkout files.
-fn no_private_files(git_dir: &Path) -> Result<bool> {
-    for path in [
-        "config.worktree",
-        "config.worktree.lock",
-        "info/sparse-checkout",
-        "info/sparse-checkout.lock",
-    ] {
-        if present(&git_dir.join(path))? {
+/// Accept only what Git writes for an idle linked worktree: removal deletes this
+/// directory too, and Git's status does not look at it. Anything else is a lock,
+/// an operation in progress, private configuration, or someone's own file.
+fn only_idle_metadata(git_dir: &Path) -> Result<bool> {
+    const IDLE: &[&str] = &[
+        "COMMIT_EDITMSG",
+        "FETCH_HEAD",
+        "HEAD",
+        "ORIG_HEAD",
+        "commondir",
+        "gitdir",
+        "index",
+        "logs",
+        "refs",
+    ];
+    for entry in std::fs::read_dir(git_dir)? {
+        let name = entry?.file_name();
+        if !IDLE.iter().any(|known| name == *known) {
             return Ok(false);
         }
     }
