@@ -1,32 +1,35 @@
 //! Maven and Gradle build output.
-use super::{Context, Match, any, directory, file, layout, owner, plain_relative};
+use super::{Context, Match, all, any, directory, file, layout, owner, plain_relative};
 use std::path::{Path, PathBuf};
+
+/// Compiler state that Gradle keeps in its build directory; any one set will do.
+///
+/// The Kotlin plugin writes `previous-compilation-data.bin` before Kotlin 2.4.
+/// Kotlin 2.4 keeps the classpath snapshot in its own directory.
+const GRADLE_STATE: &[&[&str]] = &[
+    &["intermediates/"],
+    &["generated/sources/"],
+    &[
+        "classes/java/main/",
+        "tmp/compileJava/previous-compilation-data.bin",
+    ],
+    &[
+        "classes/kotlin/main/",
+        "tmp/compileKotlin/previous-compilation-data.bin",
+    ],
+    &[
+        "classes/kotlin/main/",
+        "kotlin/compileKotlin/cacheable/last-build.bin",
+        "kotlin/compileKotlin/classpath-snapshot/shrunk-classpath-snapshot.bin",
+    ],
+];
 
 /// Matches a Gradle build directory holding generated compiler state.
 pub(super) fn gradle(ctx: &Context<'_>) -> Option<Match> {
     (ctx.name == "build"
-        && (file(ctx.parent, "build.gradle") || file(ctx.parent, "build.gradle.kts"))
-        && (directory(ctx.output, "intermediates")
-            || directory(ctx.output, "generated/sources")
-            || (directory(ctx.output, "classes/java/main")
-                && file(ctx.output, "tmp/compileJava/previous-compilation-data.bin"))
-            || (directory(ctx.output, "classes/kotlin/main")
-                && file(
-                    ctx.output,
-                    "tmp/compileKotlin/previous-compilation-data.bin",
-                ))
-            || kotlin_incremental_state(ctx.output)))
+        && any(ctx.parent, &["build.gradle", "build.gradle.kts"])
+        && GRADLE_STATE.iter().any(|state| all(ctx.output, state)))
     .then(|| Match::build("use the project's Gradle build task"))
-}
-
-/// The Kotlin Gradle plugin's state beside main classes, as Kotlin 2.4 writes it.
-fn kotlin_incremental_state(output: &Path) -> bool {
-    directory(output, "classes/kotlin/main")
-        && file(output, "kotlin/compileKotlin/cacheable/last-build.bin")
-        && file(
-            output,
-            "kotlin/compileKotlin/classpath-snapshot/shrunk-classpath-snapshot.bin",
-        )
 }
 
 /// Matches an sbt meta-build's `project/target` beside `build.properties`,
@@ -36,8 +39,7 @@ pub(super) fn sbt_meta_build(ctx: &Context<'_>) -> Option<Match> {
         && file(ctx.parent, "build.properties")
         && layout(ctx.parent, &["project"])
             .is_some_and(|root| root.starts_with(ctx.scope) && file(root, "build.sbt"))
-        && directory(ctx.output, "config-classes")
-        && directory(ctx.output, "streams"))
+        && all(ctx.output, &["config-classes/", "streams/"]))
     .then(|| Match::build("sbt compile"))
 }
 

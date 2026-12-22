@@ -539,7 +539,20 @@ fn directory(dir: &Path, name: &str) -> bool {
     evidence(dir, name).is_some_and(|kind| kind.is_dir())
 }
 
-/// Returns true if any named regular-file marker exists beneath `dir`.
-fn any(dir: &Path, names: &[&str]) -> bool {
-    names.iter().any(|name| file(dir, name))
+/// Tests for a regular file beneath `dir`, or a directory when `name` ends in `/`.
+fn marker(dir: &Path, name: &str) -> bool {
+    match name.strip_suffix('/') {
+        Some(name) => directory(dir, name),
+        None => file(dir, name),
+    }
+}
+
+/// Returns true if any [`marker`] exists beneath `dir`.
+fn any(dir: &Path, markers: &[&str]) -> bool {
+    markers.iter().any(|name| marker(dir, name))
+}
+
+/// Returns true if every [`marker`] exists beneath `dir`.
+fn all(dir: &Path, markers: &[&str]) -> bool {
+    markers.iter().all(|name| marker(dir, name))
 }

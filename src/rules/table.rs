@@ -1,9 +1,9 @@
 //! Fixed on-disk signatures: an output name, a manifest beside it, and markers inside it.
-use super::{Context, Match, any, directory, file};
+use super::{Context, Match, all, any};
 
 /// A fixed signature: the output name, any one manifest beside it, and every
-/// marker inside it. A leading `*` in `output` matches a name suffix; a
-/// trailing `/` on a marker requires a directory instead of a regular file.
+/// [`marker`](super::marker) inside it. A leading `*` in `output` matches a
+/// name suffix.
 pub(super) struct Entry {
     pub(super) output: &'static str,
     pub(super) manifests: &'static [&'static str],
@@ -19,16 +19,8 @@ impl Entry {
             Some(suffix) => ctx.name.ends_with(suffix),
             None => ctx.name == self.output,
         };
-        (named
-            && any(ctx.parent, self.manifests)
-            && self
-                .markers
-                .iter()
-                .all(|marker| match marker.strip_suffix('/') {
-                    Some(dir) => directory(ctx.output, dir),
-                    None => file(ctx.output, marker),
-                }))
-        .then(|| (self.kind)(self.hint))
+        (named && any(ctx.parent, self.manifests) && all(ctx.output, self.markers))
+            .then(|| (self.kind)(self.hint))
     }
 }
 

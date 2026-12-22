@@ -1,5 +1,5 @@
 //! Node.js dependency installs and selected bundler caches.
-use crate::rules::{Context, Match, any, directory, file, layout};
+use crate::rules::{Context, Match, all, any, directory, file, layout};
 use std::{fs, io, path::Path};
 
 // These packages use the conventional `find-cache-dir` location
@@ -12,6 +12,28 @@ const TOOL_CACHES: &[(&str, &[&str])] = &[
     ("eslint-loader", &["eslint-loader"]),
     ("stylelint-webpack-plugin", &["stylelint-webpack-plugin"]),
     ("storybook", &["storybook"]),
+];
+
+/// The lockfile beside `node_modules`, what that package manager writes inside
+/// it, and the command that restores it.
+const INSTALLS: &[(&str, &[&str], &str)] = &[
+    ("package-lock.json", &[".package-lock.json"], "npm ci"),
+    ("npm-shrinkwrap.json", &[".package-lock.json"], "npm ci"),
+    (
+        "yarn.lock",
+        &[".yarn-state.yml"],
+        "yarn install --immutable",
+    ),
+    (
+        "yarn.lock",
+        &[".yarn-integrity"],
+        "yarn install --frozen-lockfile (Yarn Classic)",
+    ),
+    (
+        "pnpm-lock.yaml",
+        &[".modules.yaml"],
+        "pnpm install --frozen-lockfile",
+    ),
 ];
 
 /// Matches Node dependency installs and Parcel/Next.js generated caches.
@@ -45,22 +67,8 @@ pub(crate) fn recognize(ctx: &Context<'_>) -> crate::Result<Option<Match>> {
     if ctx.name != "node_modules" || !file(parent, "package.json") {
         return Ok(None);
     }
-    for (lockfile, install_marker, hint) in [
-        ("package-lock.json", ".package-lock.json", "npm ci"),
-        ("npm-shrinkwrap.json", ".package-lock.json", "npm ci"),
-        ("yarn.lock", ".yarn-state.yml", "yarn install --immutable"),
-        (
-            "pnpm-lock.yaml",
-            ".modules.yaml",
-            "pnpm install --frozen-lockfile",
-        ),
-        (
-            "yarn.lock",
-            ".yarn-integrity",
-            "yarn install --frozen-lockfile (Yarn Classic)",
-        ),
-    ] {
-        if file(parent, lockfile) && file(output, install_marker) {
+    for (lockfile, markers, hint) in INSTALLS {
+        if file(parent, lockfile) && all(output, markers) {
             return Ok(Some(Match::cache(hint)));
         }
     }
