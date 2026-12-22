@@ -1,4 +1,4 @@
-use crate::common::{candidates, clean, write};
+use crate::common::{candidates, clean, git, write};
 use std::{fs, path::Path};
 
 #[test]
@@ -124,4 +124,53 @@ fn sphinx_pages_go_unless_executed_notebooks_lie_beside_them() {
     assert!(root.join("docs/_build/dirhtml").exists());
     assert!(root.join("notebooks/_build/html").exists());
     assert!(root.join("notebooks/_build/doctrees").exists());
+}
+
+/// An ELF file with the build record of a program from `module`.
+fn go_program(module: &str) -> Vec<u8> {
+    let modules = format!("path\t{module}\nmod\t{module}\nbuild\t-compiler=gc\n");
+    let mut record = b"\xff Go buildinf:\x08\x02".to_vec();
+    record.resize(32, 0);
+    record.extend(b"\x08go1.27.5\x80\x02");
+    record.extend([b'0'; 16]);
+    record.extend(modules.bytes());
+    let mut elf = b"\x7fELF\x02\x01".to_vec();
+    elf.resize(1 << 20, 0);
+    elf[0x28] = 64; // section table
+    elf[0x3c] = 2; // sections, of which the second holds their names
+    elf[0x3e] = 1;
+    elf[64..68].copy_from_slice(&1_u32.to_le_bytes());
+    elf[64 + 0x18..64 + 0x20].copy_from_slice(&512_u64.to_le_bytes());
+    elf[128 + 0x18..128 + 0x20].copy_from_slice(&256_u64.to_le_bytes());
+    elf[257..271].copy_from_slice(b".go.buildinfo\0");
+    elf[512..512 + record.len()].copy_from_slice(&record);
+    elf
+}
+
+#[test]
+fn go_programs_go_if_built_from_the_module_around_them_and_ignored() {
+    let root = tempfile::tempdir().unwrap();
+    let root = root.path();
+    let own = go_program("example.org/app\t(devel)\t");
+    write(&root.join("go.mod"), "module example.org/app // the app\n");
+    write(&root.join("bin/app"), &own);
+    write(&root.join("cmd/app.test"), &own);
+    // Without ignore rules, nothing says that it is not a file of the project.
+    assert!(candidates(root).is_empty());
+    git(root, &["init"]);
+    write(&root.join(".gitignore"), "/bin/\n/cmd/*.test\n/dist/\n");
+    write(&root.join("tool"), &own);
+    write(&root.join("dist/app_linux_arm64/app"), &own);
+    for (name, module) in [
+        ("lint", "example.org/lint\t(devel)\t"),
+        (
+            "old",
+            "example.org/app\tv1.2.0\th1:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU=",
+        ),
+    ] {
+        write(&root.join("bin").join(name), go_program(module));
+    }
+    let mut found = candidates(root);
+    found.sort();
+    assert_eq!(found, ["bin/app", "cmd/app.test"].map(Path::new));
 }

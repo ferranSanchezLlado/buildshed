@@ -5,7 +5,7 @@
 
 use std::{fs, io::Read, path::Path};
 
-use super::{javascript::typescript, native::object};
+use super::{go, javascript::typescript, native::object};
 
 /// The kind of generated file a [`recognize`] match found.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -16,17 +16,22 @@ pub(crate) enum Hint {
     SConsign,
     JavaClass,
     TypeScriptBuildInfo,
+    GoProgram,
 }
+
+/// A Go program is larger than this; other large files are rarely named like one.
+const GO_PROGRAM: u64 = 1 << 20;
 
 impl Hint {
     #[cfg(test)]
-    pub(crate) const ALL: [Self; 6] = [
+    pub(crate) const ALL: [Self; 7] = [
         Self::CompilerObject,
         Self::NinjaLog,
         Self::NinjaDeps,
         Self::SConsign,
         Self::JavaClass,
         Self::TypeScriptBuildInfo,
+        Self::GoProgram,
     ];
 
     /// The `--only` name selecting this kind of file.
@@ -37,6 +42,7 @@ impl Hint {
             Self::SConsign => "scons",
             Self::JavaClass => "java",
             Self::TypeScriptBuildInfo => "typescript",
+            Self::GoProgram => "go",
         }
     }
 
@@ -49,18 +55,27 @@ impl Hint {
             Self::SConsign => "SCons signature database",
             Self::JavaClass => "Java class output",
             Self::TypeScriptBuildInfo => "TypeScript incremental build info",
+            Self::GoProgram => "go build, with the project's own flags",
         }
     }
 }
 
 /// Filter ordinary source and data files before inspecting their mount and contents.
-pub(crate) fn possible_name(path: &Path) -> bool {
+pub(crate) fn possible_name(path: &Path, bytes: u64) -> bool {
+    let extension = path.extension().and_then(|e| e.to_str());
+    matches!(extension, Some("o" | "obj" | "class" | "tsbuildinfo"))
+        || possible_program(path) && bytes >= GO_PROGRAM
+        || matches!(
+            path.file_name().and_then(|n| n.to_str()),
+            Some(".ninja_log" | ".ninja_deps" | ".sconsign.dblite")
+        )
+}
+
+/// Whether `go build` or `go test -c` might have named `path`.
+fn possible_program(path: &Path) -> bool {
     matches!(
         path.extension().and_then(|e| e.to_str()),
-        Some("o" | "obj" | "class" | "tsbuildinfo")
-    ) || matches!(
-        path.file_name().and_then(|n| n.to_str()),
-        Some(".ninja_log" | ".ninja_deps" | ".sconsign.dblite")
+        None | Some("test")
     )
 }
 
@@ -88,6 +103,7 @@ pub(crate) fn recognize(path: &Path, scope: &Path) -> Option<Hint> {
         _ if name.ends_with(".tsbuildinfo") && typescript::matches(path, scope) => {
             Hint::TypeScriptBuildInfo
         }
+        _ if possible_program(path) && go::program(path, scope) => Hint::GoProgram,
         _ => return None,
     };
     Some(hint)

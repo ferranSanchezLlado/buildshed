@@ -43,6 +43,7 @@
 | Unity 2019.3+ | `unity` | `Library/` | `Assets/`, `Packages/manifest.json` and `ProjectSettings/ProjectVersion.txt` beside it, and LMDB headers in both `ArtifactDB` and `SourceAssetDB`. A project open in the editor (`Temp/UnityLockfile`) stays, and so does an Android release under `Library/Bee/`. What Unity does not derive from the project is lost: the window layout of older versions, the last open scene, the selected platform and its build options, edits made inside `PackageCache/`, and the import of an asset you deleted |
 | ESP-IDF component manager | `esp-idf` | One `managed_components/<name>/` | Its `.component_hash` is in `dependencies.lock`, and every file matches the SHA-256 in its `CHECKSUMS.json`. A component that is edited, or without checksums, stays |
 | .NET | `dotnet` | `bin/`, `obj/` | A project file beside them. `obj/`: NuGet's `project.assets.json`. `bin/`: every file in it is on the list that MSBuild keeps in `obj/` for `dotnet clean`, wherever the tree was then. See [.NET](#net). In an artifacts layout, `artifacts/bin/<project>/` and `artifacts/obj/<project>/`, with the project where `project.assets.json` says |
+| Go | `go` | Programs of 1 MiB or more, named without an extension or `*.test` | A Go build record that names the module of the `go.mod` above, without the checksum of a downloaded one. The program must be in a Git repository that ignores it, and not in `dist/`, `release/` or `download/` (also in the plural). Tools of other modules stay, and so do programs for Windows. A version that the project's build stamps in needs its own build command |
 | SwiftPM | `swift` | `.build/` | `Package.swift` plus the native build system's `build.db`, or its `workspace-state.json` and `debug.yaml`; or, for Swift 6's default Swift Build system, `workspace-state.json`, `manifest.pif` and `out/Intermediates.noindex/XCBuildData/build.db` |
 | AWS CDK | `cdk` | `cdk.out/` | `cdk.json`, plus the assembly's `manifest.json` and inner `cdk.out` version file. Another `output` directory is not recognized |
 | CocoaPods | `cocoapods` | `Pods/` | `Podfile`, and a `Pods/Manifest.lock` byte-for-byte equal to `Podfile.lock`. Edits made inside installed pods are lost, as with `node_modules/` |
@@ -66,7 +67,7 @@
 | `cdk`, `cocoapods`, `pixi`, `platformio`, `vcpkg` | The outputs above |
 | `dart` | `.dart_tool/`, also of workspace members, Flutter `build/`, build_runner and Flutter test caches |
 | `dotnet` | Restored `obj/`, and `bin/` |
-| `go` | `vendor/`, but not those of Go itself. A module cache (`pkg/mod/`) stays, contents included |
+| `go` | Programs built from the module they are in, and `vendor/`, but not those of Go itself. A module cache (`pkg/mod/`) stays, contents included |
 | `gradle`, `maven`, `sbt` | JVM build outputs and Gradle distributions above |
 | `esp-idf` | Downloaded components |
 | `godot` | `.godot/imported/` |

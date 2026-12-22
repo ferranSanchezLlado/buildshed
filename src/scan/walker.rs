@@ -346,7 +346,7 @@ impl Walker<'_> {
     ) -> Result<Option<Finding>> {
         let name = path.file_name().unwrap_or_default();
         let mut compressible = allow_cleanup;
-        if allow_cleanup && file_rules::possible_name(Path::new(name)) {
+        if allow_cleanup && file_rules::possible_name(Path::new(name), bytes) {
             match self.generated_file(path)? {
                 FileDecision::Eligible(item) => {
                     return Ok(Some(Finding::Candidate(Candidate::File(item))));
