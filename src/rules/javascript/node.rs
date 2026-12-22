@@ -239,7 +239,7 @@ pub(crate) fn tool_cache(ctx: &Context<'_>) -> Option<Match> {
 }
 
 /// Checks for a direct dependency on `package` in the project's manifest.
-fn package_has_dependency(project: &Path, package: &str) -> bool {
+pub(crate) fn package_has_dependency(project: &Path, package: &str) -> bool {
     let Some(manifest) = read_json(&project.join("package.json"), 1024 * 1024) else {
         return false;
     };

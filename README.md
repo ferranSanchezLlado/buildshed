@@ -59,6 +59,7 @@ CANDIDATE    17.3 MiB  347 small outputs like "flask/tests/__pycache__"  [rebuil
 | JVM and .NET | Maven, Gradle and sbt outputs, individual `.class` files, restored `obj/` |
 | C and C++ | CMake and Meson build directories, Ninja and SCons logs, relocatable objects beside their source |
 | Others | Bazel, Zig, Mix, rebar3, Dune, Cabal, Lean, SwiftPM, Dart, Julia, Terraform, pre-commit, Xcode, MSBuild, AWS CDK, CocoaPods, Pixi, PlatformIO, vcpkg |
+| Toolchains in a project | Rust (rustup), Lean (elan) and Gradle releases, VS Code downloaded for extension tests |
 | Git | Clean, branch-backed linked worktrees, including ones outside the scan root when it contains their owning repository |
 
 Each rule needs what the tool itself writes, and usually a project manifest, not

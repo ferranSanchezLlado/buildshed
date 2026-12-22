@@ -26,7 +26,9 @@ fn cli_scans_and_removes_only_real_pip_cache_entry() {
 
     assert!(run_ok("scan", root, &[]).contains("pip can redownload"));
     // A project that is the user's home does not own a pip cache found there.
-    let as_home = ok(buildshed("scan", root, &[]).env("HOME", root));
+    let as_home = ok(buildshed("scan", root, &[])
+        .env("HOME", root)
+        .env("USERPROFILE", root));
     assert!(!as_home.contains("pip can redownload"), "{as_home}");
     clean(root);
     assert!(!entry.exists());

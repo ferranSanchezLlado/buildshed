@@ -49,6 +49,7 @@ mod python;
 pub(crate) mod review;
 mod table;
 mod terraform;
+mod toolchains;
 
 #[cfg(test)]
 mod tests;
@@ -103,12 +104,14 @@ pub(crate) const TOOLS: &[&str] = &[
     "r",
     "rebar3",
     "ruby",
+    "rustup",
     "sbt",
     "scons",
     "swift",
     "terraform",
     "typescript",
     "vcpkg",
+    "vscode",
     WORKTREE,
     "xcode",
     "zig",
@@ -300,6 +303,10 @@ const RULES: &[(&str, Rule)] = &[
         ),
     ),
     ("lean", Rule::Check(lean::recognize)),
+    ("lean", Rule::Check(toolchains::lean)),
+    ("rustup", Rule::Check(toolchains::rustup)),
+    ("gradle", Rule::Check(toolchains::gradle)),
+    ("vscode", Rule::Check(toolchains::vscode)),
     (
         "meson",
         Rule::build(
@@ -604,6 +611,13 @@ fn ancestors_in_scope<'a>(start: &'a Path, scope: &Path) -> impl Iterator<Item =
     start
         .ancestors()
         .take_while(move |path| path.starts_with(scope))
+}
+
+/// Whether `dir` is the user's home. Scan paths are canonical, so a home
+/// reached through a symlink is resolved too.
+fn is_home(dir: &Path) -> bool {
+    std::env::home_dir()
+        .is_some_and(|home| dir == home || home.canonicalize().is_ok_and(|home| dir == home))
 }
 
 /// Returns the nearest of `start` and its ancestors within `scope` holding any of `manifests`.

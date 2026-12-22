@@ -26,6 +26,10 @@
 | Pixi | `pixi` | One `.pixi/envs/<name>/` | `pixi.lock`, and a `conda-meta/pixi` recording this name and the manifest beside `.pixi`. Global tools in `~/.pixi/envs`, moved projects and `.pixi/config.toml` stay. Packages added by hand with `pip` are lost, as with a virtualenv |
 | PlatformIO | `platformio` | `.pio/build/` | `platformio.ini` beside `.pio`, plus the `project.checksum` that makes PlatformIO itself wipe the directory. `.pio/libdeps/` and a custom `build_dir` stay |
 | vcpkg (manifest mode) | `vcpkg` | `vcpkg_installed/` | `vcpkg.json`, plus `vcpkg/manifest-info.json` (in vcpkg-tool 2025-01-29 but not 2024-07-10) and the `vcpkg/status` database. A classic `installed/` stays |
+| VS Code tests | `vscode` | One `.vscode-test/vscode-<platform>-<x.y.z>/` | A `package.json` that depends on `@vscode/test-electron`, `@vscode/test-cli` or `vscode-test`, and the `is-complete` written after the download. Settings and extensions beside it stay, and so do Insiders builds and one holding a portable `data/` |
+| rustup | `rustup` | One `toolchains/<x.y.z>-<target>/` | See [toolchains](#toolchains-inside-a-project): the channel manifest in it is of that release |
+| elan (Lean) | `lean` | One `toolchains/leanprover--lean4---v<version>/` | See [toolchains](#toolchains-inside-a-project): its `version.h` says the same release or release candidate |
+| Gradle Wrapper | `gradle` | One `wrapper/dists/gradle-<version>-<bin or all>/<hash>/` | See [toolchains](#toolchains-inside-a-project): the hash is of that release's address on `services.gradle.org`, and the `.zip.ok` is there. A `gradle.properties` or an init script added to the distribution keeps it |
 
 ### Tool names
 
@@ -34,15 +38,16 @@
 | `--only` | Covers |
 |---|---|
 | `autoconf` | `autom4te.cache/` |
-| `bazel`, `cabal`, `cmake`, `dune`, `lean`, `meson`, `xcode`, `msbuild`, `zig` | The build outputs above |
+| `bazel`, `cabal`, `cmake`, `dune`, `lean`, `meson`, `xcode`, `msbuild`, `zig` | The build outputs above, and Lean toolchains |
 | `cargo` | `target/`, a configured target directory, or the intermediate cache of a split build |
 | `cdk`, `cocoapods`, `pixi`, `platformio`, `vcpkg` | The outputs above |
 | `dart` | `.dart_tool/`, build_runner and Flutter test caches |
 | `dotnet` | Restored `obj/` |
 | `go` | `vendor/`, but not those of Go itself. A module cache (`pkg/mod/`) stays, contents included |
-| `gradle`, `maven`, `sbt` | JVM build outputs above |
+| `gradle`, `maven`, `sbt` | JVM build outputs and Gradle distributions above |
 | `java`, `ninja`, `object`, `scons`, `typescript` | Individual generated files (`.class`, Ninja logs, objects, `.sconsign.dblite`, `.tsbuildinfo`) |
 | `julia`, `pre-commit`, `terraform` | The caches above |
+| `rustup`, `vscode` | Rust toolchains and VS Code downloads inside a project |
 | `mix`, `rebar3` | Elixir and Erlang compiled apps |
 | `node` | `node_modules/` (npm, pnpm, Bun, Deno, and Yarn including `nodeLinker: pnpm` since 4.17), project npm caches, Turborepo, Angular, Parcel, Next.js, Vite and bundler caches |
 | `php` | Composer `vendor/` and the PHPUnit cache |
@@ -51,6 +56,27 @@
 | `ruby` | Installed bundles, Jekyll and Bootsnap caches |
 | `swift` | SwiftPM `.build/` |
 | `worktree` | Inactive linked Git worktrees |
+
+### Toolchains inside a project
+
+With `RUSTUP_HOME`, `ELAN_HOME` or `GRADLE_USER_HOME` set, a project keeps its own
+compilers. Each exact release is a candidate of its own, whatever that directory is
+called. The directory must be in the scanned project, at most two levels deep, and
+the project must be of that tool: `Cargo.toml` or `rust-toolchain`, `lean-toolchain` or a
+lakefile, `gradle/wrapper/gradle-wrapper.properties`. Any other, such as those in
+`~/.rustup`, `~/.elan` and `~/.gradle`, is protected as installed for all projects.
+
+- `stable`, `nightly` (dated ones too) and custom or linked toolchains stay: the same name
+  may bring something else back, or nothing.
+- The rest of the directory stays: settings, credentials, `CARGO_HOME`, caches.
+- Components and targets added to a Rust toolchain come back only if `rust-toolchain.toml`
+  lists them. Edits made inside a toolchain are lost, as with `node_modules/`.
+- These need the network, and the publisher to keep the release. All four still offered
+  versions from years ago in December 2026. To archive a tree for longer than you trust
+  that, protect the directory with a `.buildshedkeep`.
+- Not recognized, because nothing tells an official download from the user's own files:
+  `setup-envtest` binaries (`sideload` stores any build as if it were downloaded),
+  `.dotnet/` (often a daily build that is gone later), and Go tools in `bin/`.
 
 ### When projects move their outputs
 

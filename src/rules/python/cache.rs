@@ -1,5 +1,5 @@
 //! Entries of pip's persistent wheel cache, when a project keeps it locally.
-use crate::rules::{Context, Match, ancestors_in_scope, any, hex};
+use crate::rules::{Context, Match, ancestors_in_scope, any, hex, is_home};
 use serde::Deserialize;
 use std::{
     fs,
@@ -27,15 +27,6 @@ struct Origin {
 #[derive(Deserialize)]
 struct ArchiveInfo {
     hashes: std::collections::BTreeMap<String, String>,
-}
-
-/// Whether `project` is the user's home. Scan paths are canonical, so `$HOME`
-/// is resolved too; a home reached through a symlink must still match.
-fn is_home(project: &Path) -> bool {
-    std::env::var_os("HOME").is_some_and(|home| {
-        let home = Path::new(&home);
-        project == home || home.canonicalize().is_ok_and(|home| project == home)
-    })
 }
 
 /// Matches one cache entry built from a public PyPI archive, holding only wheels.
