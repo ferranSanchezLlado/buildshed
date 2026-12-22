@@ -21,6 +21,7 @@
 | Dune | `dune` | `_build/` | `dune-project`, plus a `.db` with Dune's header. Manifests in `default/` and `install/`, where Dune deletes what it did not write, don't protect it, nor do the fake `.git` and `.hg` in `.sandbox/`. Any other project or repository inside does, such as a context named in `dune-workspace` or a package that Dune itself builds |
 | Cabal | `cabal` | `dist-newstyle/` | `cabal.project` or a `*.cabal` beside it, plus Cabal's build plan and compiler cache |
 | Stack | `stack` | `.stack-work/` | `stack.yaml`, plus Stack's `stack.sqlite3` and `install/`. In a package of a larger project: its `*.cabal` or `package.yaml`, plus `dist/<platform>/<compiler>/stack-project-root` (not on Windows, where Stack shortens that path) |
+| PureScript | `purescript` | `output/` | `spago.yaml` or `spago.dhall`, plus the compiler's `cache-db.json` and its one-line `package.json`. Anything at the top that is not a compiled module, such as an `index.html`, keeps it |
 | shadow-cljs | `shadow-cljs` | `.shadow-cljs/` | `shadow-cljs.edn`, plus `builds/` and the `jar-manifest/*.manifest` files. Compiled JavaScript such as `public/js/` stays |
 | fpm (Fortran) | `fpm` | One `build/<compiler>_<hash>/` | `fpm.toml` beside `build/`, plus an `*.o.digest` that fpm writes for each object. `build/dependencies/` stays, so a rebuild needs no network |
 | Leiningen | `leiningen` | `target/` | `project.clj`, plus Leiningen's own record in `stale/`. Built jars go too, as with Cargo |
@@ -47,7 +48,7 @@
 | `--only` | Covers |
 |---|---|
 | `autoconf` | `autom4te.cache/` |
-| `bazel`, `cabal`, `cmake`, `dune`, `fpm`, `lean`, `leiningen`, `meson`, `rescript`, `shadow-cljs`, `stack`, `xcode`, `msbuild`, `zig` | The build outputs above, and Lean toolchains |
+| `bazel`, `cabal`, `cmake`, `dune`, `fpm`, `lean`, `leiningen`, `meson`, `purescript`, `rescript`, `shadow-cljs`, `stack`, `xcode`, `msbuild`, `zig` | The build outputs above, and Lean toolchains |
 | `cargo` | `target/`, a configured target directory, or the intermediate cache of a split build |
 | `cdk`, `cocoapods`, `pixi`, `platformio`, `vcpkg` | The outputs above |
 | `dart` | `.dart_tool/`, build_runner and Flutter test caches |

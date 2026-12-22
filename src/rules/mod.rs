@@ -45,6 +45,7 @@ mod lean;
 pub(crate) mod native;
 mod pixi;
 mod platform;
+mod purescript;
 mod python;
 pub(crate) mod review;
 mod sphinx;
@@ -103,6 +104,7 @@ pub(crate) const TOOLS: &[&str] = &[
     "pixi",
     "platformio",
     "pre-commit",
+    "purescript",
     "python",
     "r",
     "rebar3",
@@ -497,6 +499,7 @@ const RULES: &[(&str, Rule)] = &[
             "rescript build",
         ),
     ),
+    ("purescript", Rule::Check(purescript::recognize)),
     (
         "r",
         Rule::cache(
@@ -645,7 +648,9 @@ const PROJECT_MANIFESTS: &[&str] = &[
     "pixi.toml",
     "platformio.ini",
     "vcpkg.json",
-    // shadow-cljs, fpm, ReScript
+    // PureScript, shadow-cljs, fpm, ReScript
+    "spago.yaml",
+    "spago.dhall",
     "shadow-cljs.edn",
     "fpm.toml",
     "rescript.json",

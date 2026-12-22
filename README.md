@@ -58,7 +58,7 @@ CANDIDATE    17.3 MiB  347 small outputs like "flask/tests/__pycache__"  [rebuil
 | Python | Virtualenvs, `__pycache__/`, pytest, mypy and Ruff caches, tox and nox environments, pip wheel caches |
 | JVM and .NET | Maven, Gradle and sbt outputs, individual `.class` files, restored `obj/` |
 | C and C++ | CMake and Meson build directories, Ninja and SCons logs, relocatable objects beside their source |
-| Others | Bazel, Zig, Mix, rebar3, Dune, Cabal, Stack, Leiningen, shadow-cljs, ReScript, fpm, Lean, SwiftPM, Dart, Julia, Terraform, pre-commit, Xcode, MSBuild, AWS CDK, CocoaPods, Pixi, Snakemake, Sphinx, PlatformIO, vcpkg |
+| Others | Bazel, Zig, Mix, rebar3, Dune, Cabal, Stack, Leiningen, shadow-cljs, PureScript, ReScript, fpm, Lean, SwiftPM, Dart, Julia, Terraform, pre-commit, Xcode, MSBuild, AWS CDK, CocoaPods, Pixi, Snakemake, Sphinx, PlatformIO, vcpkg |
 | Toolchains in a project | Rust (rustup), Lean (elan) and Gradle releases, VS Code downloaded for extension tests |
 | Git | Clean, branch-backed linked worktrees, including ones outside the scan root when it contains their owning repository |
 

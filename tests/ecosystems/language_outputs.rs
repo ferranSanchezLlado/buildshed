@@ -46,6 +46,17 @@ const OUTPUTS: &[(&str, &str, &[&str])] = &[
         &[".bsbuild", ".sourcedirs.json", ".ninja_log"],
     ),
     ("lib/ocaml", "rescript.json", &["Main.cmj", "Main.res"]),
+    (
+        "output",
+        "spago.yaml",
+        &[
+            "cache-db.json",
+            r#"package.json={"type":"module"}"#,
+            "Prim/docs.json",
+            "Routing.Hash/externs.cbor",
+            "Routing.Hash/foreign.js",
+        ],
+    ),
 ];
 
 #[test]
@@ -80,5 +91,28 @@ fn what_lies_beside_an_output_stays() {
     ] {
         write(&root.join(path), "");
     }
+    assert!(candidates(root).is_empty());
+}
+
+#[test]
+fn purescript_output_stays_with_anything_the_compiler_did_not_write() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let output = root.join("output");
+    write(&root.join("spago.yaml"), "");
+    write(&output.join("cache-db.json"), "{}");
+    write(&output.join("package.json"), r#"{"type":"module"}"#);
+    write(&output.join("Main/externs.cbor"), "");
+    for foreign in ["index.html", "site/index.html"] {
+        write(&output.join(foreign), "");
+        assert!(candidates(root).is_empty(), "{foreign}");
+        fs::remove_file(output.join(foreign)).unwrap();
+        let _ = fs::remove_dir(output.join("site"));
+    }
+    assert_eq!(candidates(root), [Path::new("output")]);
+    write(
+        &output.join("package.json"),
+        r#"{"type":"module","name":"site"}"#,
+    );
     assert!(candidates(root).is_empty());
 }
