@@ -98,6 +98,11 @@ fn split_cargo_builds_clean_only_the_active_intermediate_cache() {
         fs::create_dir_all(root.join(path).join("debug/deps")).unwrap();
     }
     assert_eq!(candidates(root), [Path::new("cache/rust")]);
+    // A cache that also holds the finished binaries is kept whole.
+    let nested = ok(buildshed("scan", root, &["--only", "cargo"])
+        .current_dir(root)
+        .env("CARGO_TARGET_DIR", "cache/rust/dist"));
+    assert!(nested.contains("0 candidates"), "{nested}");
     ok(buildshed("clean", root, &["--only", "cargo"])
         .current_dir(root)
         .env("CARGO_BUILD_BUILD_DIR", "override"));

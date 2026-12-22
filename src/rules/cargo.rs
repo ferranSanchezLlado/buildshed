@@ -26,16 +26,25 @@ pub(super) fn recognize(ctx: &Context<'_>) -> Option<Match> {
             std::env::var_os(name)
         }
     };
+    let target = output_dir(
+        project,
+        env("CARGO_TARGET_DIR").or_else(|| env("CARGO_BUILD_TARGET_DIR")),
+        build.target_dir,
+    )?;
     let cache = env("CARGO_BUILD_BUILD_DIR");
     let expected = if cache.is_some() || build.build_dir.is_some() {
         // A stray .rustc_info.json alone is not evidence of a split cache.
         if !file(ctx.output, ".rustc_info.json") || !has_profile(ctx.output, ".cargo-build-lock") {
             return None;
         }
+        // Finished binaries nested inside the cache must stay.
+        let target = target.canonicalize().unwrap_or(target);
+        if target != ctx.output && target.starts_with(ctx.output) {
+            return None;
+        }
         output_dir(project, cache, build.build_dir)?
     } else {
-        let target = env("CARGO_TARGET_DIR").or_else(|| env("CARGO_BUILD_TARGET_DIR"));
-        output_dir(project, target, build.target_dir)?
+        target
     };
     (expected == ctx.output).then(|| Match::build("cargo build [--release]"))
 }
