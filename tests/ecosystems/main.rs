@@ -4,6 +4,7 @@ mod common;
 mod bazel_zig;
 mod cache_tags;
 mod catalog_outputs;
+mod cmake;
 mod dune;
 mod ide;
 mod julia;

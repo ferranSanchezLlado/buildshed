@@ -1,11 +1,13 @@
 //! CMake build directories, by name or by what their cache records.
+use crate::fs::EntryMetadata;
 use crate::protection::Protection;
-use crate::rules::{Context, Match, any, file, holds, owner, read_text};
-use std::path::Path;
+use crate::rules::{Context, Match, any, file, holds, layout, owner, read_text};
+use crate::vcs::worktrees::untouched_clone;
+use std::{path::Path, time::SystemTime};
 
 /// Matches `build` or `out` beside a `CMakeLists.txt`, holding CMake's cache or
 /// its generated install metadata.
-pub(crate) fn conventional(ctx: &Context<'_>) -> Option<Match> {
+pub(in crate::rules) fn conventional(ctx: &Context<'_>) -> Option<Match> {
     (matches!(ctx.name, "build" | "out")
         && file(ctx.parent, "CMakeLists.txt")
         && (file(ctx.output, "CMakeCache.txt")
@@ -30,7 +32,7 @@ fn build(output: &Path) -> Match {
 ///
 /// CMake records both sides of `cmake -S SOURCE -B OUTPUT` in its cache. Compare
 /// them with directories the scanner already reached; never follow a cached path.
-pub(crate) fn configured(ctx: &Context<'_>) -> Option<Match> {
+pub(in crate::rules) fn configured(ctx: &Context<'_>) -> Option<Match> {
     if !file(ctx.output, "CMakeCache.txt") || !file(ctx.output, "CMakeFiles/cmake.check_cache") {
         return None;
     }
@@ -46,6 +48,74 @@ pub(crate) fn configured(ctx: &Context<'_>) -> Option<Match> {
     let source = cached("CMAKE_HOME_DIRECTORY:INTERNAL=")?;
     let owner = owner(ctx.parent, ctx.scope, &["CMakeLists.txt"])?;
     (source == owner).then(|| build(ctx.output))
+}
+
+/// A dependency in a build directory, as FetchContent downloaded it.
+pub(crate) enum Download {
+    /// A Git clone without changes, or anything else its remote does not have.
+    Clone,
+    /// An archive, unpacked by this time. Whatever is newer was changed since.
+    Archive(SystemTime),
+}
+
+/// Recognizes `_deps/<name>-src` by the records CMake keeps of its downloads.
+///
+/// A dependency used from a directory of the user (`SOURCE_DIR`, or
+/// `FETCHCONTENT_SOURCE_DIR_<NAME>`) has no record that names `source`.
+pub(crate) fn download(source: &Path) -> Option<Download> {
+    let build = layout(source, &["_deps", "*"])?;
+    let name = source.file_name()?.to_str()?.strip_suffix("-src")?;
+    // A build of its own does the download, unless policy CMP0168 is NEW.
+    let subbuild =
+        format!("_deps/{name}-subbuild/{name}-populate-prefix/src/{name}-populate-stamp");
+    let direct = format!("CMakeFiles/fc-stamp/{name}");
+    [
+        (
+            format!("{subbuild}/{name}-populate-"),
+            format!("{subbuild}/{name}-populate-download"),
+        ),
+        (
+            format!("{direct}/{name}-"),
+            format!("{direct}/download.stamp"),
+        ),
+    ]
+    .iter()
+    .find_map(|(record, unpacked)| {
+        // Written once the clone is complete.
+        let clone = format!("{record}gitclone-lastrun.txt");
+        if origin(build, &clone, "repository=", source)
+            .is_some_and(|repository| untouched_clone(source, &repository).unwrap_or(false))
+        {
+            return Some(Download::Clone);
+        }
+        origin(build, &format!("{record}urlinfo.txt"), "url(s)=", source)?;
+        let unpacked = EntryMetadata::read(&build.join(unpacked)).ok()?;
+        unpacked
+            .kind
+            .is_file()
+            .then_some(Download::Archive(unpacked.modified))
+    })
+}
+
+/// Where CMake's `record` in `build` says that `source` came from, unless that
+/// is a local path: this may be the last copy of what was there.
+fn origin(build: &Path, record: &str, key: &str, source: &Path) -> Option<String> {
+    if !file(build, record) {
+        return None;
+    }
+    let text = read_text(&build.join(record), 64 * 1024)?;
+    let value = |key| text.lines().find_map(|line| line.strip_prefix(key));
+    let origin = value(key)?;
+    let remote =
+        origin.contains("://") && !origin.starts_with("file:") || origin.starts_with("git@");
+    (remote && Path::new(value("source_dir=")?) == plain(source)).then(|| origin.to_owned())
+}
+
+/// `path` as tools write it: on Windows, scanned paths are verbatim (`\\?\C:\…`).
+fn plain(path: &Path) -> &Path {
+    path.to_str()
+        .and_then(|path| path.strip_prefix(r"\\?\"))
+        .map_or(path, Path::new)
 }
 
 #[cfg(test)]

@@ -4,7 +4,7 @@ use super::Candidate;
 use crate::{
     Result,
     fs::present,
-    vcs::{git, git_outputs, git_read},
+    vcs::{git, git_marker, git_outputs, git_read},
 };
 use std::{ffi::OsStr, path::Path};
 
@@ -20,6 +20,46 @@ pub(super) fn is_safe(candidate: &Candidate) -> Result<bool> {
         && not_sparse(checkout)?
         && ordinary_index(checkout)?
         && no_private_history(checkout, git_dir)?)
+}
+
+/// Return whether `checkout` is a clone of `repository` that holds nothing else:
+/// no change, no submodule, no linked worktree, and nothing its remote did not have.
+pub(crate) fn untouched_clone(checkout: &Path, repository: &str) -> Result<bool> {
+    let git_dir = checkout.join(".git");
+    // Checked first: without a repository here, Git would answer for one above.
+    if !git_marker(checkout)?.is_some_and(|marker| marker.is_dir())
+        || present(&git_dir.join("worktrees"))?
+    {
+        return Ok(false);
+    }
+    // Commits, stashes and resets all leave an entry, and none is older than the clone's.
+    let log = std::fs::read_to_string(git_dir.join("logs/HEAD"))?;
+    let mut actions = log
+        .lines()
+        .map(|line| line.split_once('\t').map_or("", |(_, action)| action));
+    Ok(actions
+        .next()
+        .and_then(|action| action.strip_prefix("clone: from "))
+        == Some(repository)
+        && actions.all(|action| action.starts_with("checkout: "))
+        && no_external_filters(checkout)?
+        && clean_status(checkout)?
+        && not_sparse(checkout)?
+        && ordinary_index(checkout)?
+        && git_outputs(
+            checkout,
+            &[
+                "--no-replace-objects",
+                "rev-list",
+                "--max-count=1",
+                "--all",
+                "--reflog",
+                "--not",
+                "--remotes",
+                "--tags",
+            ],
+            b"",
+        )?)
 }
 
 /// Accept only what Git writes for an idle linked worktree: removal deletes this

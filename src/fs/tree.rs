@@ -22,7 +22,7 @@ use crate::{
         read_regular, unreadable,
     },
     protection::{KEEP_MARKER, Protection, holds_git_data, metadata_name},
-    rules,
+    rules::{self, native::cmake::Download},
 };
 use rayon::prelude::*;
 use std::{ffi::OsStr, io, path::Path, time::SystemTime};
@@ -36,6 +36,11 @@ pub(crate) enum TreeKind {
     Contents,
     /// A linked checkout root whose `.git` entry is treated specially.
     LinkedCheckoutRoot,
+    /// An unmodified download in a build output: ordinary contents and, if it
+    /// was cloned, its `.git` directory.
+    Download,
+    /// That `.git` directory.
+    DownloadGit,
 }
 
 /// Logical bytes in a tree and its newest modification time.
@@ -96,6 +101,7 @@ fn directory_size(dir: &Path, metadata: &EntryMetadata, kind: TreeKind) -> io::R
         Err(error) => return read_error(dir, error),
     };
     match holds_git_data(dir, &entries) {
+        _ if kind == TreeKind::DownloadGit => (),
         Ok(false) => (),
         Ok(true) => return Ok(Protected(Protection::GitAdministrativeDirectory)),
         Err(error) => return read_error(dir, error),
@@ -118,34 +124,44 @@ fn directory_size(dir: &Path, metadata: &EntryMetadata, kind: TreeKind) -> io::R
 }
 
 /// Manifests a build tool wrote itself don't mark a nested project: CMake's
-/// Makefiles, and the CMake projects Meson generates to look up dependencies.
-/// The first bytes of the file must say so. Dune copies those of the project.
+/// Makefiles, and the CMake projects that Meson generates to look up dependencies,
+/// FetchContent to download them, and scikit-build to probe the linker. The
+/// first bytes of the file must say so. Dune copies those of the project.
 fn generated_manifest(dir: &Path, name: &OsStr) -> bool {
     use std::io::Read;
     if dir.ancestors().any(dune_context) {
         return true;
     }
-    let private = |dir: &Path| dir.ends_with("meson-private");
-    let meson = name == "CMakeLists.txt" && dir.parent().is_some_and(private);
-    if !meson && name != "Makefile" {
+    let start = || {
+        let mut start = Vec::new();
+        crate::fs::open_regular(&dir.join(name))
+            .and_then(|file| file.take(2048).read_to_end(&mut start))
+            .map_or(Vec::new(), |_| start)
+    };
+    if name == "Makefile" {
+        return start().starts_with(b"# CMAKE generated file: DO NOT EDIT!");
+    }
+    if name != "CMakeLists.txt" {
         return false;
     }
-    let mut start = Vec::new();
-    let read = crate::fs::open_regular(&dir.join(name))
-        .and_then(|file| file.take(128).read_to_end(&mut start));
-    if read.is_err() {
-        return false;
-    }
-    if !meson {
-        return start.starts_with(b"# CMAKE generated file: DO NOT EDIT!");
-    }
-    // After `cmake_minimum_required`, Meson names its dependency and compiler probes.
-    start
+    let mut parents = dir.iter().rev().map(|name| name.to_str().unwrap_or(""));
+    let parents: [&str; 6] = std::array::from_fn(|_| parents.next().unwrap_or(""));
+    let projects = match parents {
+        [_, "meson-private", ..] => vec!["MesonTemp ".into(), "CompInfo ".into()],
+        [subbuild, "_deps", ..] => {
+            let dependency = subbuild.strip_suffix("-subbuild").unwrap_or("");
+            vec![format!("{dependency}-populate NONE)")]
+        }
+        ["src", _, _, _, project, "CMakeTmp"] => vec![format!("{project} C)")],
+        _ => return false,
+    };
+    start()
         .split(|&byte| byte == b'\n')
-        .filter(|line| !line.trim_ascii().is_empty())
-        .nth(1)
+        .find_map(|line| line.trim_ascii_start().strip_prefix(b"project("))
         .is_some_and(|line| {
-            line.starts_with(b"project(MesonTemp ") || line.starts_with(b"project(CompInfo ")
+            projects
+                .iter()
+                .any(|name| line.starts_with(name.as_bytes()))
         })
 }
 
@@ -180,7 +196,8 @@ fn entry_size(
         return Ok(Protected(Protection::KeepMarker));
     }
     let worktree_pointer = kind == TreeKind::LinkedCheckoutRoot && name == ".git";
-    if !worktree_pointer && metadata_name(&name) && !dune_guard(dir, &name) {
+    let cloned = kind == TreeKind::Download && name == ".git";
+    if !worktree_pointer && !cloned && metadata_name(&name) && !dune_guard(dir, &name) {
         return Ok(Protected(Protection::VersionControlMetadata));
     }
     if kind == TreeKind::BuildOutput
@@ -200,11 +217,26 @@ fn entry_size(
         EntryKind::File(bytes) => bytes,
         _ if worktree_pointer => return Ok(Protected(Protection::InvalidWorktreePointer)),
         EntryKind::Directory => {
+            let path = dir.join(name);
             let kind = match kind {
-                TreeKind::LinkedCheckoutRoot => TreeKind::Contents,
+                TreeKind::Download if cloned => TreeKind::DownloadGit,
+                TreeKind::LinkedCheckoutRoot | TreeKind::Download => TreeKind::Contents,
+                TreeKind::BuildOutput => match rules::native::cmake::download(&path) {
+                    Some(Download::Clone) => TreeKind::Download,
+                    Some(Download::Archive(unpacked)) => {
+                        let measured = directory_size(&path, &metadata, TreeKind::Contents)?;
+                        return Ok(match measured {
+                            Bytes(size) if size.newest > unpacked => {
+                                Protected(Protection::ModifiedDependency)
+                            }
+                            measured => measured,
+                        });
+                    }
+                    None => kind,
+                },
                 kind => kind,
             };
-            return directory_size(&dir.join(name), &metadata, kind);
+            return directory_size(&path, &metadata, kind);
         }
         EntryKind::Symlink => 0,
         EntryKind::Special => return Ok(Protected(Protection::SpecialEntry)),
@@ -271,7 +303,7 @@ mod tests {
     }
 
     #[test]
-    fn manifests_written_by_meson_are_not_nested_projects() {
+    fn manifests_written_by_build_tools_are_not_nested_projects() {
         let temp = tempfile::tempdir().unwrap();
         let measure = || tree_size(temp.path(), TreeKind::BuildOutput).unwrap();
         let write = |dir: &str, text: &str| {
@@ -288,11 +320,26 @@ mod tests {
             "\ncmake_minimum_required(VERSION 3.10)\nproject(CompInfo C CXX)\n",
         );
         assert!(matches!(measure(), Bytes(_)));
+        // FetchContent's download of a dependency, and scikit-build's linker probe.
+        write(
+            "_deps/fmt-subbuild",
+            &format!(
+                "# License\n{}\ncmake_minimum_required(VERSION 3.31.6)\nproject(fmt-populate NONE)\n",
+                "# comment\n".repeat(60)
+            ),
+        );
+        write(
+            "CMakeTmp/weak_link/no_flag/MODULE/SHARED/src",
+            "\n      cmake_minimum_required(VERSION 3.31.6)\n      project(weak_link C)\n",
+        );
+        assert!(matches!(measure(), Bytes(_)));
         // Neither the place nor the text is enough alone.
         let handwritten = "cmake_minimum_required(VERSION 3.10)\nproject(local CXX)\n";
         for (dir, text) in [
             ("meson-private/local", handwritten),
             ("subprojects/zlib", dependency),
+            ("_deps/zlib-src", dependency),
+            ("CMakeTmp/local", handwritten),
         ] {
             let project = write(dir, text);
             assert_eq!(measure(), Protected(Protection::ProjectManifest), "{dir}");
