@@ -1,6 +1,6 @@
 //! CMake build directories, by name or by what their cache records.
 use crate::protection::Protection;
-use crate::rules::{Context, Match, file, owner};
+use crate::rules::{Context, Match, any, file, owner};
 use std::path::Path;
 
 /// Matches `build` or `out` beside a `CMakeLists.txt`, holding CMake's cache or
@@ -15,12 +15,13 @@ pub(crate) fn conventional(ctx: &Context<'_>) -> Option<Match> {
     .then(|| build(ctx.output))
 }
 
-/// Claims `output`, but keeps a Zephyr build: `menuconfig` saves the user's
-/// settings to `zephyr/.config` inside it. Every build writes that file, and
-/// nothing beside it tells whether it was edited since.
+/// Claims `output`, but keeps one where `menuconfig` saves the user's settings:
+/// a build of Zephyr, NuttX, or ESP-IDF with a preset. Every such build writes
+/// the file, and nothing beside it tells whether it was edited since.
 fn build(output: &Path) -> Match {
+    let settings = any(output, &["zephyr/.config", ".config", "sdkconfig"]);
     Match::build("configure and build with the project's CMake options")
-        .protected_if(file(output, "zephyr/.config"), Protection::SavedSettings)
+        .protected_if(settings, Protection::SavedSettings)
 }
 
 /// Matches any build directory whose cache records it and its in-scope source.
@@ -106,9 +107,12 @@ mod tests {
         };
         assert_eq!(conventional(&ctx).unwrap().protection, None);
         fs::create_dir(output.join("zephyr")).unwrap();
-        fs::write(output.join("zephyr/.config"), "").unwrap();
-        let kept = conventional(&ctx).unwrap().protection;
-        assert_eq!(kept, Some(Protection::SavedSettings));
+        for settings in ["zephyr/.config", ".config", "sdkconfig"] {
+            fs::write(output.join(settings), "").unwrap();
+            let kept = conventional(&ctx).unwrap().protection;
+            assert_eq!(kept, Some(Protection::SavedSettings), "{settings}");
+            fs::remove_file(output.join(settings)).unwrap();
+        }
 
         fs::remove_file(output.join("CMakeFiles/cmake.check_cache")).unwrap();
         assert!(conventional(&ctx).is_none());
