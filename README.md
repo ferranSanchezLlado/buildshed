@@ -103,9 +103,9 @@ flowchart TD
   so does an output that contains one; the scan goes on.
 - **Bundles and installed packages are not searched.** Nothing inside a macOS or iOS
   bundle (`.app`, `.framework` and the like, with an `Info.plist`) is cleaned,
-  reviewed or compressed. A virtualenv, Conda environment or `node_modules` that is not itself a
-  candidate is not searched for outputs either, except for tool caches such as webpack's and
-  Vite's in `node_modules`. An output that contains a built bundle, such as
+  reviewed or compressed. A virtualenv, Conda environment, Go module cache or `node_modules`
+  that is not itself a candidate is not searched for outputs either, except for tool caches
+  such as webpack's and Vite's in `node_modules`. An output that contains a built bundle, such as
   `target/`, is still removed whole.
 - **Revalidation.** `clean` checks each path again right before deleting it and
   stops at the first failure. Up to 16 small outputs share one reading of the Git

@@ -37,6 +37,7 @@ mod cocoapods;
 mod composer;
 mod dart;
 pub(crate) mod file;
+mod go;
 mod javascript;
 mod julia;
 mod jvm;
@@ -376,10 +377,8 @@ const RULES: &[(&str, Rule)] = &[
     ),
     ("node", Rule::Fallible(javascript::node::recognize)),
     ("python", Rule::Fallible(python::recognize)),
-    (
-        "go",
-        Rule::cache("vendor", &["go.mod"], &["modules.txt"], "go mod vendor"),
-    ),
+    ("go", Rule::Check(go::vendor)),
+    ("go", Rule::Holding(&["cache"], go::module_cache)),
     (
         "cdk",
         Rule::cache(
@@ -493,9 +492,9 @@ pub(crate) fn installed_package(dir: &Path) -> bool {
         )
 }
 
-/// Whether `dir` is a virtualenv or a Conda environment.
+/// Whether `dir` is a virtualenv, a Conda environment or a Go module cache.
 pub(crate) fn environment(dir: &Path) -> bool {
-    file(dir, "pyvenv.cfg") || file(dir, python::CONDA_HISTORY)
+    file(dir, "pyvenv.cfg") || file(dir, python::CONDA_HISTORY) || go::is_module_cache(dir)
 }
 
 /// Exact filenames that mark a project; a nested one protects build output.

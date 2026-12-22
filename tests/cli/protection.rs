@@ -182,7 +182,13 @@ fn a_bundle_is_refused_as_the_scan_root_and_above_it() {
 /// Packages ship files that look like build outputs, a whole `node_modules` included.
 #[test]
 fn nothing_inside_an_unclaimed_environment_is_a_candidate() {
-    for marker in ["env/pyvenv.cfg", "env/conda-meta/history"] {
+    let environment = "virtualenv or Conda environment without a known way to recreate it";
+    let installed = "installed packages, not build output";
+    for (marker, reason) in [
+        ("env/pyvenv.cfg", environment),
+        ("env/conda-meta/history", environment),
+        ("env/cache/download/sumdb/sum.golang.org/latest", installed),
+    ] {
         let temp = tempdir().unwrap();
         let root = temp.path();
         let shipped = "env/lib/python3.14/site-packages/pkg/templates/node";
@@ -197,12 +203,7 @@ fn nothing_inside_an_unclaimed_environment_is_a_candidate() {
         );
         write(&root.join(marker), "");
         let report = run_ok("clean", root, &["--verbose"]);
-        assert!(
-            report.contains(
-                "\"env\"  [virtualenv or Conda environment without a known way to recreate it]"
-            ),
-            "{report}"
-        );
+        assert!(report.contains(&format!("\"env\"  [{reason}]")), "{report}");
         assert!(
             root.join(shipped)
                 .join("node_modules/lib/index.js")
@@ -211,7 +212,7 @@ fn nothing_inside_an_unclaimed_environment_is_a_candidate() {
         for start in ["env", shipped] {
             let report = run_ok("clean", &root.join(start), &["--verbose"]);
             assert!(
-                report.contains("\".\"  [inside an installed environment or package]"),
+                report.contains(&format!("\".\"  [{installed}]")),
                 "{start}: {report}"
             );
         }

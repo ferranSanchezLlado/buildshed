@@ -231,7 +231,7 @@ impl fmt::Display for Protection {
             Self::SavedSettings => "may hold settings saved by menuconfig",
             Self::MissingSource => "holds bytecode without its source file",
             Self::GlobalInstall => "globally installed tools, not a project",
-            Self::InstalledPackage => "inside an installed environment or package",
+            Self::InstalledPackage => "installed packages, not build output",
             Self::LargeFile => "large file",
             Self::LooksGenerated => "looks generated",
             Self::InterruptedRun => "left by an interrupted run",

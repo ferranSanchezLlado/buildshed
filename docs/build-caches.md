@@ -39,7 +39,7 @@
 | `cdk`, `cocoapods`, `pixi`, `platformio`, `vcpkg` | The outputs above |
 | `dart` | `.dart_tool/`, build_runner and Flutter test caches |
 | `dotnet` | Restored `obj/` |
-| `go` | `vendor/` |
+| `go` | `vendor/`, but not those of Go itself. A module cache (`pkg/mod/`) stays, contents included |
 | `gradle`, `maven`, `sbt` | JVM build outputs above |
 | `java`, `ninja`, `object`, `scons`, `typescript` | Individual generated files (`.class`, Ninja logs, objects, `.sconsign.dblite`, `.tsbuildinfo`) |
 | `julia`, `pre-commit`, `terraform` | The caches above |
