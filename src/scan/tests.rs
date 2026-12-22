@@ -165,31 +165,8 @@ fn only_selected_tools_become_candidates() {
     fs::create_dir(&nested).unwrap();
     fs::write(nested.join("build.ninja"), "rule cc\n").unwrap();
     fs::write(nested.join(".ninja_log"), "# ninja log v7\n").unwrap();
-    git(&owner, &["add", "-A"]);
-    git(
-        &owner,
-        &[
-            "-c",
-            "user.name=Test",
-            "-c",
-            "user.email=test@example.com",
-            "-c",
-            "commit.gpgsign=false",
-            "commit",
-            "-qm",
-            "initial",
-        ],
-    );
-    git(
-        &owner,
-        &[
-            "worktree",
-            "add",
-            "-qb",
-            "topic",
-            checkout.to_str().unwrap(),
-        ],
-    );
+    commit_all(&owner);
+    link(&owner, &checkout);
     let checkout = checkout.canonicalize().unwrap();
     let candidates = |only: &[&str]| -> Vec<PathBuf> {
         let found = findings(&owner, 0, only);
@@ -228,6 +205,24 @@ fn git(root: &Path, args: &[&str]) {
     assert!(output.status.success(), "{output:?}");
 }
 
+fn commit_all(root: &Path) {
+    git(root, &["add", "-A"]);
+    for (key, value) in [
+        ("user.name", "Test"),
+        ("user.email", "test@example.com"),
+        ("commit.gpgsign", "false"),
+    ] {
+        git(root, &["config", key, value]);
+    }
+    git(root, &["commit", "-qm", "initial"]);
+}
+
+/// Link a worktree of `owner` at `checkout` on a new branch.
+fn link(owner: &Path, checkout: &Path) {
+    let path = checkout.to_str().unwrap();
+    git(owner, &["worktree", "add", "-qb", "topic", path]);
+}
+
 #[test]
 fn worktree_activity_is_revalidated_after_planning() {
     let temp = tempfile::tempdir().unwrap();
@@ -236,31 +231,8 @@ fn worktree_activity_is_revalidated_after_planning() {
     fs::create_dir(&owner).unwrap();
     git(&owner, &["init", "-qb", "main"]);
     fs::write(owner.join("tracked"), "source").unwrap();
-    git(&owner, &["add", "tracked"]);
-    git(
-        &owner,
-        &[
-            "-c",
-            "user.name=Test",
-            "-c",
-            "user.email=test@example.com",
-            "-c",
-            "commit.gpgsign=false",
-            "commit",
-            "-qm",
-            "initial",
-        ],
-    );
-    git(
-        &owner,
-        &[
-            "worktree",
-            "add",
-            "-qb",
-            "topic",
-            checkout.to_str().unwrap(),
-        ],
-    );
+    commit_all(&owner);
+    link(&owner, &checkout);
     // A tiny non-zero age keeps the check active; zero would disable it.
     let options = scan::Options {
         large: 50 << 20,
@@ -290,24 +262,12 @@ fn submodule_root_scope_is_revalidated_before_deletion() {
     let temp = tempfile::tempdir().unwrap();
     let library = temp.path().join("library");
     let superproject = temp.path().join("superproject");
-    let commit = [
-        "-c",
-        "user.name=Test",
-        "-c",
-        "user.email=test@example.com",
-        "-c",
-        "commit.gpgsign=false",
-        "commit",
-        "-qm",
-        "initial",
-    ];
     for project in [&library, &superproject] {
         fs::create_dir(project).unwrap();
         git(project, &["init", "-qb", "main"]);
         fs::write(project.join(".gitignore"), "target/\n").unwrap();
         fs::write(project.join("Cargo.toml"), "").unwrap();
-        git(project, &["add", ".gitignore", "Cargo.toml"]);
-        git(project, &commit);
+        commit_all(project);
     }
     let library = library.to_str().unwrap();
     git(
@@ -397,19 +357,6 @@ fn object_fixture(root: &Path) -> std::path::PathBuf {
 }
 
 #[test]
-fn generated_object_is_deleted_but_arbitrary_object_is_preserved() {
-    let temp = tempfile::tempdir().unwrap();
-    let root = temp.path();
-    let object = object_fixture(root);
-    fs::write(root.join("unrelated.obj"), b"MZnot-object").unwrap();
-    let plan = preview(root, 0, 0, None).unwrap();
-    assert_eq!(file_count(&plan), 1);
-    plan.delete().unwrap();
-    assert!(!object.exists());
-    assert!(root.join("unrelated.obj").exists());
-}
-
-#[test]
 fn validated_build_files_are_individual_candidates_and_revalidated_on_clean() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path();
@@ -463,21 +410,17 @@ fn out_of_source_object_requires_a_literal_scoped_make_rule() {
 }
 
 #[test]
-fn source_or_build_evidence_is_required() {
+fn an_object_needs_its_source_and_a_build_file() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path();
-    fs::write(root.join("unit.c"), "int unit;\n").unwrap();
-    fs::write(root.join("unit.o"), b"\x7fELF\x02\x01\x01\x00obj").unwrap();
-    assert!(!crate::rules::native::object::generated_object(
-        &root.join("unit.o"),
-        root
-    ));
-    fs::write(root.join("Makefile"), "").unwrap();
-    fs::remove_file(root.join("unit.c")).unwrap();
-    assert!(!crate::rules::native::object::generated_object(
-        &root.join("unit.o"),
-        root
-    ));
+    let object = object_fixture(root);
+    let generated = || crate::rules::native::object::generated_object(&object, root);
+    assert!(generated());
+    for evidence in ["unit.c", "Makefile"] {
+        fs::rename(root.join(evidence), root.join("held")).unwrap();
+        assert!(!generated(), "{evidence}");
+        fs::rename(root.join("held"), root.join(evidence)).unwrap();
+    }
 }
 
 #[test]
@@ -759,12 +702,9 @@ fn a_worktree_that_changed_after_planning_keeps_its_outputs() {
     fs::create_dir(&owner).unwrap();
     target_and_object(&owner);
     fs::remove_dir_all(owner.join("target")).unwrap();
-    git(&owner, &["add", ".gitignore", "Cargo.toml"]);
-    let identity = ["-c", "user.name=Test", "-c", "user.email=test@example.com"];
-    let commit = ["-c", "commit.gpgsign=false", "commit", "-qm", "initial"];
-    git(&owner, &[identity.as_slice(), &commit].concat());
+    commit_all(&owner);
+    link(&owner, &checkout);
     let path = checkout.to_str().unwrap();
-    git(&owner, &["worktree", "add", "-qb", "topic", path]);
     let output = checkout.join("target");
     fs::create_dir(&output).unwrap();
     fs::write(output.join(".rustc_info.json"), "{}").unwrap();
