@@ -28,7 +28,7 @@ use std::{
 };
 
 #[cfg(not(any(unix, windows)))]
-compile_error!("purgo requires Unix or Windows filesystem boundary checks");
+compile_error!("buildshed requires Unix or Windows filesystem boundary checks");
 
 /// A nonempty, normalized path beneath a root. This is a lexical guarantee;
 /// callers must still check symlinks and mount boundaries on the filesystem.

@@ -24,7 +24,7 @@ except ImportError:
     TLS = ssl.create_default_context(cafile=certifi.where())
 
 def get(url):
-    request = urllib.request.Request(url, headers={"User-Agent": "purgo-pypi-corpus/1.0"})
+    request = urllib.request.Request(url, headers={"User-Agent": "buildshed-pypi-corpus/1.0"})
     with urllib.request.urlopen(request, timeout=30, context=TLS) as response:
         return response.read()
 

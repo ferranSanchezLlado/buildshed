@@ -31,26 +31,26 @@ beside the sources:
 }
 ```
 
-Purgo considers **only `cache/build.tsbuildinfo`** under this configuration.
+Buildshed considers **only `cache/build.tsbuildinfo`** under this configuration.
 The TypeScript 5 or 6 metadata must name that output and a local root source whose
 SHA-256 matches. `cache/` itself, adjacent cache files from older configurations,
 and emitted JavaScript are not authorized by this rule.
 
-Purgo reads JSONC configs (comments and trailing commas) and strict JSON
+Buildshed reads JSONC configs (comments and trailing commas) and strict JSON
 build info. Without `tsBuildInfoFile`, it checks TypeScript's default location:
 beside the config, or under `outDir` with the relative path from `rootDir` back
 to the config. For example, `outDir: "dist"` puts `tsconfig.tsbuildinfo` in
 `dist/`; adding `rootDir: "src"` moves it back beside the config. The directories
-recorded in the metadata must agree. Use project-relative literals. Purgo
+recorded in the metadata must agree. Use project-relative literals. Buildshed
 does not execute TypeScript, resolve `extends`, or infer an `outFile` layout.
 
 For a nested cache path, put the setting in the nearest `tsconfig.json`
-inside the scan root. Purgo does not enumerate every named config or look
+inside the scan root. Buildshed does not enumerate every named config or look
 above the directory you asked it to scan.
 
 **Checked with `tsc` 5.9.3:** In a disposable project, changing the setting to
 `cache/build.tsbuildinfo` left an older `tsconfig.tsbuildinfo` beside the
-config. Purgo selected only the configured file. After cleanup, `tsc -p .`
+config. Buildshed selected only the configured file. After cleanup, `tsc -p .`
 recreated it byte-for-byte; the old file, source, and config were unchanged.
 
 Package identities can be checked in the [npm registry](https://registry.npmjs.org/),

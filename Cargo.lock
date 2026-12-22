@@ -74,6 +74,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "buildshed"
+version = "0.1.0"
+dependencies = [
+ "base64",
+ "clap",
+ "clap_complete",
+ "libc",
+ "roxmltree",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "serde_json_lenient",
+ "sha2",
+ "tempfile",
+ "toml",
+ "windows-sys",
+ "zstd",
+]
+
+[[package]]
 name = "cc"
 version = "1.12.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -334,26 +354,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "985e7ec9bb745e6ce6535b544d84d6cd6f7ad8bd711c398938ae983b91a766d9"
 dependencies = [
  "unicode-ident",
-]
-
-[[package]]
-name = "purgo"
-version = "0.1.0"
-dependencies = [
- "base64",
- "clap",
- "clap_complete",
- "libc",
- "roxmltree",
- "rusqlite",
- "serde",
- "serde_json",
- "serde_json_lenient",
- "sha2",
- "tempfile",
- "toml",
- "windows-sys",
- "zstd",
 ]
 
 [[package]]

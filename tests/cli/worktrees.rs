@@ -1,14 +1,14 @@
 //! Age-gated removal of stale linked Git worktrees, against real registrations.
 
 use crate::common::{
-    ANY_AGE, DEFAULT_AGE, git, jsonl, linked, ok, purgo, repo, run_ok, scan_json, write,
+    ANY_AGE, DEFAULT_AGE, buildshed, git, jsonl, linked, ok, repo, run_ok, scan_json, write,
 };
 use std::{fs, path::Path};
 use tempfile::tempdir;
 
-/// Runs a successful `purgo <action> <root> <flags...>` from `cwd`.
+/// Runs a successful `buildshed <action> <root> <flags...>` from `cwd`.
 fn run_in(cwd: &Path, action: &str, root: &Path, flags: &[&str]) -> String {
-    ok(purgo(action, root, flags).current_dir(cwd))
+    ok(buildshed(action, root, flags).current_dir(cwd))
 }
 
 fn age_tree(owner: &Path, checkout: &Path, branch: &str) {
@@ -210,8 +210,8 @@ fn unsaved_work_locks_markers_nested_repos_and_the_current_checkout_are_protecte
         &owner,
         &["worktree", "lock", path("locked").to_str().unwrap()],
     );
-    write(&path("marker").join("config/.purgokeep"), "");
-    git(&path("marker"), &["add", "config/.purgokeep"]);
+    write(&path("marker").join("config/.buildshedkeep"), "");
+    git(&path("marker"), &["add", "config/.buildshedkeep"]);
     git(&path("marker"), &["commit", "-m", "keep this checkout"]);
     fs::create_dir(path("nested-repo").join("vendor")).unwrap();
     git(&path("nested-repo"), &["init", "vendor"]);
@@ -364,7 +364,7 @@ fn protected_projects_do_not_extend_discovery_beyond_the_scan_root() {
     repo(&owner);
     linked(&owner, &checkout, "topic");
     age_tree(&owner, &checkout, "topic");
-    fs::write(root.join("kept/.purgokeep"), "").unwrap();
+    fs::write(root.join("kept/.buildshedkeep"), "").unwrap();
     let output = run_in(temp.path(), "clean", &root, DEFAULT_AGE);
     assert!(checkout.exists(), "{output}");
     assert!(!output.contains("WORKTREE"), "{output}");

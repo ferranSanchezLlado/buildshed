@@ -1,6 +1,6 @@
 //! `--older-than`: recently modified outputs are protected unless the age check is off.
 //!
-//! These tests call [`bin`] rather than [`crate::common::purgo`], which turns the
+//! These tests call [`bin`] rather than [`crate::common::buildshed`], which turns the
 //! age check off, so that they exercise the real default cutoff.
 
 #[cfg(unix)]
@@ -10,7 +10,7 @@ use serde_json::Value;
 use std::path::Path;
 use tempfile::tempdir;
 
-/// Rows of `purgo scan --json <path>` with the default cutoff.
+/// Rows of `buildshed scan --json <path>` with the default cutoff.
 fn default_scan(path: &Path) -> Vec<Value> {
     jsonl(&ok(bin().args(["scan", "--json"]).arg(path)))
 }

@@ -1,7 +1,7 @@
-//! Purgo prepares a source tree for archival: it deletes rebuildable outputs
+//! Buildshed prepares a source tree for archival: it deletes rebuildable outputs
 //! and stale Git worktrees, and can compress large files.
 //!
-//! Every run previews first. `purgo clean` then confirms and checks each
+//! Every run previews first. `buildshed clean` then confirms and checks each
 //! candidate again immediately before changing it:
 //!
 //! ```text
@@ -44,7 +44,7 @@ fn main() -> std::process::ExitCode {
     fs::raise_open_file_limit();
     match cli::run() {
         Ok(()) => std::process::ExitCode::SUCCESS,
-        // A closed pipe (`purgo | head`) is the reader's choice, not a failure.
+        // A closed pipe (`buildshed | head`) is the reader's choice, not a failure.
         Err(error)
             if error
                 .downcast_ref::<std::io::Error>()

@@ -52,7 +52,7 @@ fn bare_invocation_previews_and_clean_previews_confirms_then_deletes() {
     let protected = root.join("kept/target/release/app");
     let review = root.join(".DS_Store");
     cargo_project(&root.join("kept"));
-    fs::write(root.join("kept/target/.purgokeep"), "").unwrap();
+    fs::write(root.join("kept/target/.buildshedkeep"), "").unwrap();
     fs::write(&review, "keep").unwrap();
 
     // Cover the explicit directory and the implicit current directory.

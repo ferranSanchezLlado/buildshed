@@ -41,7 +41,7 @@ use std::{
 };
 use tempfile::NamedTempFile;
 
-const TEMP_PREFIX: &str = ".purgo-compress-";
+const TEMP_PREFIX: &str = ".buildshed-compress-";
 
 /// Keep temporary files, archives, and keep markers outside the compression plan.
 pub(crate) fn reserved(path: &Path) -> bool {
@@ -186,7 +186,7 @@ mod tests {
 
     #[test]
     fn temp_prefix_is_reserved() {
-        assert!(reserved(Path::new(".purgo-compress-temp")));
+        assert!(reserved(Path::new(".buildshed-compress-temp")));
         assert!(reserved(Path::new("report.ZST")));
     }
 

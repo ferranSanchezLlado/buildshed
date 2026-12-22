@@ -1,5 +1,5 @@
 //! CLI-level fixtures for Julia's project-local precompile cache signature.
-use crate::common::{clean, ok, purgo};
+use crate::common::{buildshed, clean, ok};
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -75,7 +75,7 @@ fn global_depot_and_project_outside_scan_scope_are_preserved() {
     let temp = tempdir().unwrap();
     let home = temp.path().join("home");
     let global_project = add_cache(&home);
-    ok(purgo("clean", &home, &[]).env("HOME", &home));
+    ok(buildshed("clean", &home, &[]).env("HOME", &home));
     assert!(global_project.exists());
 
     let project = temp.path().join("owning-project");

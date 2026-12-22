@@ -1,6 +1,6 @@
 //! CLI coverage for the cache layout and install state emitted by pre-commit.
 
-use crate::common::{git, ok, purgo};
+use crate::common::{buildshed, git, ok};
 use rusqlite::Connection;
 use std::{
     fs,
@@ -50,7 +50,7 @@ fn installed(parent: &Path, name: &str) -> PathBuf {
 }
 
 fn cleaner(cwd: &Path, scope: &Path) -> Command {
-    let mut command = purgo("clean", scope, &[]);
+    let mut command = buildshed("clean", scope, &[]);
     command
         .current_dir(cwd)
         .env_remove("PRE_COMMIT_HOME")
@@ -74,7 +74,7 @@ fn cleans_installed_environments_without_removing_repositories_or_lookalikes() {
     fs::remove_file(legacy.join(".install_state_v2")).unwrap();
     let unknown = installed(&repo, "venv-python3.14");
     let kept = installed(&repo, "rbenv-default");
-    fs::write(kept.join(".purgokeep"), "").unwrap();
+    fs::write(kept.join(".buildshedkeep"), "").unwrap();
 
     let generic = repo.join("py_env-default");
     fs::create_dir(&generic).unwrap();

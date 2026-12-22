@@ -81,7 +81,7 @@ fn protected_count_is_summarised_without_verbose() {
     let tmp = tempdir().unwrap();
     cargo_output(&tmp.path().join("app"), 1024);
     node_output(&tmp.path().join("web"), 512);
-    write(&tmp.path().join("sdk/.purgokeep"), "");
+    write(&tmp.path().join("sdk/.buildshedkeep"), "");
     // The default cutoff keeps both fresh outputs; the summary says how to include them.
     assert_eq!(
         ok(bin().arg("scan").arg(tmp.path())),
@@ -193,7 +193,7 @@ fn closed_stdout_ends_quietly() {
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
-    drop(child.stdout.take()); // like `purgo | head -0`
+    drop(child.stdout.take()); // like `buildshed | head -0`
     let out = child.wait_with_output().unwrap();
     assert!(out.status.success(), "{out:?}");
     assert!(

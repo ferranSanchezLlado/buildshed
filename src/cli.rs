@@ -1,4 +1,4 @@
-//! Command-line arguments and dispatch. A bare `purgo` previews; `clean`
+//! Command-line arguments and dispatch. A bare `buildshed` previews; `clean`
 //! previews, confirms, then applies.
 
 use crate::{Result, compression::unpack, scan};
@@ -34,10 +34,10 @@ pub(crate) fn run() -> Result<()> {
 #[derive(Parser)]
 #[command(
     version,
-    about = "Preview rebuildable files. Run `purgo clean` to delete them.",
+    about = "Preview rebuildable files. Run `buildshed clean` to delete them.",
     args_conflicts_with_subcommands = true,
     subcommand_precedence_over_arg = true,
-    after_help = "Examples:\n  purgo                    Preview this directory\n  purgo ~/projects         Preview another directory\n  purgo clean ~/projects   Confirm, then delete verified outputs and stale worktrees"
+    after_help = "Examples:\n  buildshed                    Preview this directory\n  buildshed ~/projects         Preview another directory\n  buildshed clean ~/projects   Confirm, then delete verified outputs and stale worktrees"
 )]
 struct Cli {
     #[command(subcommand)]

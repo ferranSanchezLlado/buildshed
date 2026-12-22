@@ -41,7 +41,7 @@ fn reclaim_minimizes_count_then_chooses_the_smallest_sufficient_last_output() {
     cargo_output(&root.join("a"), 24);
     cargo_output(&root.join("small"), 23);
     cargo_output(&root.join("protected"), 124);
-    fs::write(root.join("protected/target/.purgokeep"), "").unwrap();
+    fs::write(root.join("protected/target/.buildshedkeep"), "").unwrap();
 
     let rows = scan_json(root, &["--reclaim", "124B"]);
     assert_eq!(
@@ -157,7 +157,7 @@ fn keep_marker_still_protects_a_selected_candidate() {
     let temp = tempdir().unwrap();
     let root = temp.path();
     cargo_output(root, 14);
-    fs::write(root.join("target/.purgokeep"), "").unwrap();
+    fs::write(root.join("target/.buildshedkeep"), "").unwrap();
     let output = run("clean", root, &["--candidate", "target"]);
     assert!(!output.status.success());
     assert!(root.join("target/release/app").exists());

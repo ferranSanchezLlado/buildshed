@@ -1,7 +1,7 @@
 //! Git protection: outputs must be ignored and untracked, and repository
 //! metadata is never a candidate.
 
-use crate::common::{cargo_project, git, ok, purgo, run, run_ok, scan_json, write};
+use crate::common::{buildshed, cargo_project, git, ok, run, run_ok, scan_json, write};
 use std::fs;
 use tempfile::tempdir;
 
@@ -47,7 +47,8 @@ fn git_index_override_is_cleared_and_enclosing_indexes_are_checked() {
     git(&nested, &["init"]);
     fs::write(nested.join(".gitignore"), "/target/\n").unwrap();
 
-    let report = ok(purgo("scan", &nested, &[]).env("GIT_INDEX_FILE", root.join("missing-index")));
+    let report =
+        ok(buildshed("scan", &nested, &[]).env("GIT_INDEX_FILE", root.join("missing-index")));
     assert!(report.contains("0 candidates"), "{report}");
 }
 

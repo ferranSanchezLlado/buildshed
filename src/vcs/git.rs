@@ -28,10 +28,10 @@ pub(super) fn spawn(cmd: &mut Command) -> io::Result<Child> {
     static SPAWN: Mutex<()> = Mutex::new(());
     let _guard = SPAWN.lock().unwrap_or_else(PoisonError::into_inner);
     cmd.spawn().map_err(|error| match error.kind() {
-        // Purgo cannot verify Git state without Git; say so instead of a bare ENOENT.
+        // Buildshed cannot verify Git state without Git; say so instead of a bare ENOENT.
         io::ErrorKind::NotFound => io::Error::new(
             io::ErrorKind::NotFound,
-            "git was not found on PATH; purgo needs it to check Git repositories",
+            "git was not found on PATH; buildshed needs it to check Git repositories",
         ),
         _ => error,
     })

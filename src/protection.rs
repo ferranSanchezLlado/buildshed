@@ -10,7 +10,7 @@ use std::{
 };
 
 /// Marker name that protects a directory and its descendants from cleanup.
-pub(crate) const KEEP_MARKER: &str = ".purgokeep";
+pub(crate) const KEEP_MARKER: &str = ".buildshedkeep";
 
 /// The `--older-than` boundary: anything modified at or after it is recent.
 ///
@@ -91,7 +91,7 @@ const BUNDLE_EXTENSIONS: &[&str] = &[
 /// Whether the directory `dir` is an application or loadable bundle: a bundle
 /// extension and an `Info.plist`, in `Contents/` (macOS) or at its root (iOS).
 ///
-/// Bundles are sealed by their code signature, so purgo treats them as opaque
+/// Bundles are sealed by their code signature, so buildshed treats them as opaque
 /// on every platform: nothing inside is cleaned, reviewed, or compressed.
 pub(crate) fn application_bundle(dir: &Path) -> bool {
     dir.extension().is_some_and(|extension| {

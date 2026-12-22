@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Paired, warm-filesystem benchmark for two purgo executables.
+"""Paired, warm-filesystem benchmark for two buildshed executables.
 
 Run --describe to inspect the seeded projects and planned outcomes. For tuning,
 use --seed 17 --seed 41 and reserve 2027 for a separate holdout run. Paired
@@ -449,7 +449,7 @@ def main():
                 parser.error(f"--{side} must point to an executable file")
             binaries[side] = path.resolve()
 
-    with tempfile.TemporaryDirectory(prefix="purgo-bench-") as directory:
+    with tempfile.TemporaryDirectory(prefix="buildshed-bench-") as directory:
         temp = Path(directory).resolve()
         home = temp / "home"
         home.mkdir()

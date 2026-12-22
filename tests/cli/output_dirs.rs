@@ -1,6 +1,6 @@
 //! Output directories relocated by tool configuration or environment variables.
 
-use crate::common::{candidates, git, ok, purgo, write};
+use crate::common::{buildshed, candidates, git, ok, write};
 use std::{fs, path::Path};
 use tempfile::tempdir;
 
@@ -29,9 +29,9 @@ fn configured_and_environment_cargo_target_dirs_clean_only_the_selected_output()
         write(&output.join(".rustc_info.json"), "{}");
     }
 
-    // `purgo` clears `CARGO_TARGET_DIR`; set it back only where a step needs it.
+    // `buildshed` clears `CARGO_TARGET_DIR`; set it back only where a step needs it.
     let clean_with_target_dir = |cwd: &Path, target_dir: Option<&Path>| {
-        let mut command = purgo("clean", &root, &[]);
+        let mut command = buildshed("clean", &root, &[]);
         command.current_dir(cwd);
         if let Some(dir) = target_dir {
             command.env("CARGO_TARGET_DIR", dir);
@@ -98,12 +98,12 @@ fn split_cargo_builds_clean_only_the_active_intermediate_cache() {
         fs::create_dir_all(root.join(path).join("debug/deps")).unwrap();
     }
     assert_eq!(candidates(root), [Path::new("cache/rust")]);
-    ok(purgo("clean", root, &["--only", "cargo"])
+    ok(buildshed("clean", root, &["--only", "cargo"])
         .current_dir(root)
         .env("CARGO_BUILD_BUILD_DIR", "override"));
     assert!(!root.join("override").exists());
     assert!(root.join("cache/rust").exists());
-    ok(&mut purgo("clean", root, &[]));
+    ok(&mut buildshed("clean", root, &[]));
     assert!(!root.join("cache/rust").exists());
     assert!(root.join("target").exists());
     assert!(root.join("product/debug/app").exists());
@@ -124,13 +124,13 @@ fn cargo_uses_legacy_config_and_environment_precedence_and_rejects_unknown_setti
         write(&root.join(name).join(".rustc_info.json"), "{}");
     }
     assert_eq!(candidates(root), [Path::new("legacy")]);
-    ok(purgo("clean", root, &[])
+    ok(buildshed("clean", root, &[])
         .current_dir(root)
         .env("CARGO_BUILD_TARGET_DIR", "modern")
         .env("CARGO_TARGET_DIR", "target"));
     assert!(!root.join("target").exists());
     assert!(root.join("modern").exists());
-    ok(purgo("clean", root, &[])
+    ok(buildshed("clean", root, &[])
         .current_dir(root)
         .env("CARGO_BUILD_TARGET_DIR", "modern"));
     assert!(!root.join("modern").exists());
@@ -158,7 +158,7 @@ fn composer_vendor_environment_is_resolved_for_each_nearest_project() {
             write(&project.join(file), "{}");
         }
     }
-    ok(purgo("clean", &root, &[])
+    ok(buildshed("clean", &root, &[])
         .current_dir(outside)
         .env("COMPOSER_VENDOR_DIR", "deps"));
     for package in ["one", "nested/two"] {

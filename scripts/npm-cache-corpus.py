@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exercise purgo on real npm tarballs in an isolated, temporary project."""
+"""Exercise buildshed on real npm tarballs in an isolated, temporary project."""
 import argparse
 import base64
 from collections import Counter, defaultdict
@@ -61,7 +61,7 @@ def per_package(blobs):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("binary", type=Path, help="purgo binary to measure")
+    parser.add_argument("binary", type=Path, help="buildshed binary to measure")
     parser.add_argument("--baseline", type=Path, help="pre-change binary to run on a copy")
     parser.add_argument("--snapshot", type=Path, help="write per-package tarball counts as TSV")
     args = parser.parse_args()
@@ -69,12 +69,12 @@ def main():
     if args.baseline:
         binaries["baseline"] = args.baseline.resolve(strict=True)
 
-    with tempfile.TemporaryDirectory(prefix="purgo-npm-corpus-") as directory:
+    with tempfile.TemporaryDirectory(prefix="buildshed-npm-corpus-") as directory:
         root = Path(directory).resolve()
         project = root / "project"
         project.mkdir()
         (project / "package.json").write_text(json.dumps({
-            "name": "purgo-corpus", "private": True,
+            "name": "buildshed-corpus", "private": True,
             "dependencies": {"react-scripts": "5.0.1"},
         }), encoding="utf-8")
         (project / ".npmrc").write_text(f"cache=./cache\nregistry={REGISTRY}\n", encoding="utf-8")

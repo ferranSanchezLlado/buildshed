@@ -3,7 +3,7 @@
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 use crate::common::git;
 #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
-use crate::common::{ok, purgo, scan_json};
+use crate::common::{buildshed, ok, scan_json};
 use crate::common::{run_ok, scan_accepts};
 use std::{fs, path::Path};
 use tempfile::tempdir;
@@ -73,7 +73,7 @@ fn clean_compresses_only_verified_smaller_files_and_keeps_neighbors_safe() {
     let root = tmp.path();
     let source = root.join("payload");
     let original = seeded(&source);
-    let report = ok(purgo("clean", root, COMPRESS).env("PATH", ""));
+    let report = ok(buildshed("clean", root, COMPRESS).env("PATH", ""));
     let compressed = root.join("payload.zst");
     assert!(report.contains("Compressed 1"));
     assert!(!source.exists());
@@ -88,7 +88,7 @@ fn clean_compresses_only_verified_smaller_files_and_keeps_neighbors_safe() {
         zstd::stream::decode_all(fs::File::open(&compressed).unwrap()).unwrap(),
         original
     );
-    ok(purgo("unpack", &compressed, &[]).env("PATH", ""));
+    ok(buildshed("unpack", &compressed, &[]).env("PATH", ""));
     assert_eq!(fs::read(&source).unwrap(), original);
     assert!(compressed.is_file());
 }
@@ -130,7 +130,7 @@ fn keep_marker_protects_files_from_compression() {
     let root = tmp.path();
     let payload = root.join("payload");
     seeded(&payload);
-    fs::write(root.join(".purgokeep"), "").unwrap();
+    fs::write(root.join(".buildshedkeep"), "").unwrap();
     run_ok("clean", root, COMPRESS);
     assert!(payload.exists());
     assert!(!root.join("payload.zst").exists());

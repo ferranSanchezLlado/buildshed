@@ -13,7 +13,7 @@ use crate::{
 };
 use std::path::{Path, PathBuf};
 
-/// Whether `path` or an ancestor is a Git checkout purgo must not enter.
+/// Whether `path` or an ancestor is a Git checkout buildshed must not enter.
 pub(super) fn inside_opaque_checkout(path: Option<&Path>) -> Result<bool> {
     for ancestor in path.into_iter().flat_map(Path::ancestors) {
         if vcs::opaque_checkout(ancestor)? {

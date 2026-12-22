@@ -62,7 +62,7 @@ fn reports_candidate_review_and_protected_entries_losslessly_without_mutation() 
     let root = tmp.path();
     cargo_project(root);
     node_output(&root.join("web"), 16);
-    fs::write(root.join("web/node_modules/.purgokeep"), "").unwrap();
+    fs::write(root.join("web/node_modules/.buildshedkeep"), "").unwrap();
     fs::write(root.join("TestResults.xml"), "<tests/>").unwrap();
     fs::write(root.join("Example.Tests.ps1"), "Describe 'example' {}").unwrap();
 

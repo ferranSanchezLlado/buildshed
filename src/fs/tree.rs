@@ -316,12 +316,12 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let nested = temp.path().join("nested");
         fs::create_dir(&nested).unwrap();
-        fs::write(nested.join(".PURGOKEEP"), [1]).unwrap();
+        fs::write(nested.join(".BUILDSHEDKEEP"), [1]).unwrap();
         assert!(matches!(
             tree_size(temp.path(), TreeKind::Contents).unwrap(),
             Bytes(Size { bytes: 1, .. })
         ));
-        fs::remove_file(nested.join(".PURGOKEEP")).unwrap();
+        fs::remove_file(nested.join(".BUILDSHEDKEEP")).unwrap();
         fs::create_dir(nested.join(KEEP_MARKER)).unwrap();
         for kind in [
             TreeKind::Contents,

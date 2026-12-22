@@ -1,4 +1,4 @@
-//! Trees purgo must survive without harm: application bundles, unreadable
+//! Trees buildshed must survive without harm: application bundles, unreadable
 //! directories, deep nesting, and nested Git checkouts.
 
 use crate::common::{
@@ -261,12 +261,12 @@ mod unix {
         assert!(stderr.contains(&expected), "{stderr}");
     }
 
-    /// `purgo <args>` under `ulimit <limit>`.
+    /// `buildshed <args>` under `ulimit <limit>`.
     fn limited(limit: &str, args: &[&str]) -> std::process::Output {
         std::process::Command::new("sh")
             .arg("-c")
             .arg(format!("ulimit {limit} 64 && exec \"$0\" \"$@\""))
-            .arg(env!("CARGO_BIN_EXE_purgo"))
+            .arg(env!("CARGO_BIN_EXE_buildshed"))
             .args(args)
             .env_remove("CARGO_TARGET_DIR")
             .env_remove("CARGO_BUILD_TARGET_DIR")
@@ -300,7 +300,7 @@ mod unix {
         let rows = crate::common::jsonl(&String::from_utf8(scan.stdout).unwrap());
         assert_eq!(candidate_paths(&rows), [Path::new("target")]);
 
-        // Soft limit only: removal needs a handle per level, so purgo raises it.
+        // Soft limit only: removal needs a handle per level, so buildshed raises it.
         let clean = limited("-S -n", &["clean", root_arg, "--older-than=0", "--yes"]);
         assert!(
             clean.status.success(),

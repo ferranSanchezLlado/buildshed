@@ -1,15 +1,15 @@
-# Purgo
+# Buildshed
 
-**Keep the source. Lose the build.** Purgo prepares source trees for archival.
+**Keep the source. Lose the build.** Buildshed prepares source trees for archival.
 It deletes rebuildable build outputs and stale Git worktrees, and can compress
 large files with zstd. It runs on Linux, macOS and Windows.
 
 ## Quick start
 
 ```sh
-cargo install --locked --path .   # needs Rust and a C compiler
-purgo ~/projects                  # preview; changes nothing
-purgo clean ~/projects            # preview, confirm, then delete
+cargo install --locked buildshed   # needs Rust and a C compiler
+buildshed ~/projects               # preview; changes nothing
+buildshed clean ~/projects         # preview, confirm, then delete
 ```
 
 [CI builds](.github/workflows/native.yml) also produce standalone executables.
@@ -17,7 +17,7 @@ purgo clean ~/projects            # preview, confirm, then delete
 A real session on a small Git repository:
 
 ```console
-$ purgo projects
+$ buildshed projects
 CANDIDATE   209.8 MiB  "api/target"  [cargo build [--release]]
 REVIEW      114.4 MiB  "logs/server.log"
 CANDIDATE    90.6 MiB  "web/node_modules"  [npm ci]
@@ -25,7 +25,7 @@ CANDIDATE     2.9 MiB  "ml/__pycache__"  [rebuild this directory from its Python
 WORKTREE        366 B  ".worktrees/old-experiment"  [old-experiment]
 4 candidates, 303.3 MiB
 1 protected (use -v to list)
-$ purgo clean projects
+$ buildshed clean projects
 ...same preview...
 Delete 4 outputs (303.3 MiB)? [y/N] y
 DELETED         366 B  ".worktrees/old-experiment"
@@ -35,7 +35,7 @@ DELETED      90.6 MiB  "web/node_modules"
 Deleted 4 outputs (303.3 MiB).
 ```
 
-The protected entry was `sdk/`, which holds a `.purgokeep` file. The hint in
+The protected entry was `sdk/`, which holds a `.buildshedkeep` file. The hint in
 brackets says how to rebuild each output. Sizes are logical bytes, largest first.
 
 Outputs written in the last 7 days are kept, so a fresh build is not
@@ -66,7 +66,7 @@ flowchart TD
     B -- no --> X["Ignore"]
     B -- yes --> C{"In Git: ignored and untracked?"}
     C -- no --> P["PROTECTED"]
-    C -- yes --> D{"Free of .purgokeep?"}
+    C -- yes --> D{"Free of .buildshedkeep?"}
     D -- no --> P
     D -- yes --> E{"Unmodified for --older-than?"}
     E -- no --> P
@@ -79,27 +79,27 @@ flowchart TD
 ```
 
 - **Evidence, not names.** A rule matches only with its manifest and markers.
-  Configured output paths say where to look, not what to delete. Purgo never
+  Configured output paths say where to look, not what to delete. Buildshed never
   runs build scripts.
 - **Git decides ownership.** Inside a repository, an output must be ignored
   and untracked. Paths in non-Git repositories stay.
-- **`.purgokeep` wins.** An empty `.purgokeep` protects its directory and
+- **`.buildshedkeep` wins.** An empty `.buildshedkeep` protects its directory and
   everything below. A marker inside a candidate protects the whole candidate.
 - **Age gate.** Anything modified within `--older-than` (default `7d`) stays.
-- **Sealed and foreign trees.** Purgo never enters a macOS or iOS bundle
+- **Sealed and foreign trees.** Buildshed never enters a macOS or iOS bundle
   (`.app`, `.framework`, `.appex` and other bundle extensions, with an
   `Info.plist`), so nothing in it is cleaned, reviewed or compressed. A nested
   submodule or linked checkout is scanned on its own, not as part of DIR. An
   output that contains a built bundle, such as `target/`, is still removed whole.
-- **Unreadable is not empty.** A directory purgo cannot read stays, and so does
+- **Unreadable is not empty.** A directory buildshed cannot read stays, and so does
   any output with an unreadable entry; the scan goes on.
 - **Worktrees.** Dirty, locked, detached and current worktrees stay. Removing
   a worktree keeps its branch. Worktrees outside `DIR` are offered only when
   `DIR` contains the repository that owns them, so scanning one linked worktree
   never removes its siblings.
-- **Separate checkouts.** Purgo does not enter a nested checkout whose `.git`
+- **Separate checkouts.** Buildshed does not enter a nested checkout whose `.git`
   is a file. Outputs inside linked worktrees and submodules are cleaned by
-  scanning that checkout directly, for example `purgo clean repo/sub`.
+  scanning that checkout directly, for example `buildshed clean repo/sub`.
 - **Revalidation.** `clean` checks each path again right before deleting it
   and stops at the first failure. This is not atomic: stop active builds first.
 
@@ -119,19 +119,19 @@ During `clean`, `DELETED` and `COMPRESSED` lines report each change.
 
 | Goal | Command |
 |---|---|
-| Preview the current directory | `purgo` |
-| List protected paths and their reasons | `purgo ~/projects -v` |
-| Only Cargo and Node outputs | `purgo clean ~/projects --only cargo,node` |
-| Preview the fewest outputs totaling at least 5 GiB | `purgo ~/projects --reclaim 5GiB` |
-| Include fresh outputs (default skips the last 7 days) | `purgo ~/projects --older-than 0` |
-| Use a shorter or longer cutoff | `purgo clean ~/projects --older-than 2w` |
-| Delete one path from the preview (relative or absolute; case must match) | `purgo clean ~/projects --candidate api/target` |
-| Skip the prompt (required without a terminal) | `purgo clean ~/projects --yes` |
-| Stream JSON Lines for scripts | `purgo ~/projects --json` |
-| Review files of 1 GiB or more | `purgo ~/projects --large 1GiB` |
-| Compress large files with zstd (level 1–10, default 3) | `purgo clean ~/projects --compress=7` |
-| Restore an archive beside itself | `purgo unpack logs/server.log.zst` |
-| Print a shell completion script (bash, zsh, fish, …) | `purgo completions zsh` |
+| Preview the current directory | `buildshed` |
+| List protected paths and their reasons | `buildshed ~/projects -v` |
+| Only Cargo and Node outputs | `buildshed clean ~/projects --only cargo,node` |
+| Preview the fewest outputs totaling at least 5 GiB | `buildshed ~/projects --reclaim 5GiB` |
+| Include fresh outputs (default skips the last 7 days) | `buildshed ~/projects --older-than 0` |
+| Use a shorter or longer cutoff | `buildshed clean ~/projects --older-than 2w` |
+| Delete one path from the preview (relative or absolute; case must match) | `buildshed clean ~/projects --candidate api/target` |
+| Skip the prompt (required without a terminal) | `buildshed clean ~/projects --yes` |
+| Stream JSON Lines for scripts | `buildshed ~/projects --json` |
+| Review files of 1 GiB or more | `buildshed ~/projects --large 1GiB` |
+| Compress large files with zstd (level 1–10, default 3) | `buildshed clean ~/projects --compress=7` |
+| Restore an archive beside itself | `buildshed unpack logs/server.log.zst` |
+| Print a shell completion script (bash, zsh, fish, …) | `buildshed completions zsh` |
 
 `--reclaim SIZE` works for both preview and `clean`. It takes the largest
 eligible outputs first, then the smallest one that covers the remaining
@@ -145,26 +145,26 @@ This mode skips file review and conflicts with `--large`, `--compress` and
 `--json` prints one object per line with `"v":1`, ending with a summary:
 
 ```console
-$ purgo app --older-than 0 --json
+$ buildshed app --older-than 0 --json
 {"v":1,"type":"candidate","path":{"text":"target"},"bytes":5000003,"hint":"cargo build [--release]"}
 {"v":1,"type":"summary","candidates":1,"bytes":5000003,"protected":0}
 ```
 
-Compression is opt-in and cannot be combined with `--candidate`. Purgo keeps
+Compression is opt-in and cannot be combined with `--candidate`. Buildshed keeps
 the original unless the archive is smaller and decodes byte-for-byte. `unpack`
 never overwrites an existing file and leaves the `.zst` in place:
 
 ```console
-$ purgo clean projects --compress=7 --yes
+$ buildshed clean projects --compress=7 --yes
 COMPRESS    114.4 MiB  "logs/server.log"  [level 7]
 0 candidates, 0 B
 1 compression candidate
 1 protected (use -v to list)
 COMPRESSED  114.4 MiB  "logs/server.log"  [saved]
 Compressed 1 file (114.4 MiB saved).
-$ purgo unpack projects/logs/server.log.zst
+$ buildshed unpack projects/logs/server.log.zst
 UNPACKED  "projects/logs/server.log"
-$ purgo unpack projects/logs/server.log.zst
+$ buildshed unpack projects/logs/server.log.zst
 error: "projects/logs/server.log.zst": output already exists: "projects/logs/server.log"
 ```
 
@@ -193,3 +193,7 @@ Run `python3 tools/bench.py --describe` to inspect the fixtures.
 | Compression measurements | [docs/compression.md](docs/compression.md) |
 | Peer tools and filesystem research | [docs/cleanup-tool-research.md](docs/cleanup-tool-research.md) |
 | Optimization trials | [docs/optimization-trials.md](docs/optimization-trials.md) |
+
+## License
+
+[MIT](LICENSE)

@@ -1,6 +1,6 @@
 //! Safety guarantees that keep otherwise recognizable outputs from being deleted.
 
-use crate::common::{cargo_project, clean, node_output, ok, purgo, run_ok};
+use crate::common::{buildshed, cargo_project, clean, node_output, ok, run_ok};
 use std::fs;
 use tempfile::tempdir;
 
@@ -13,13 +13,13 @@ fn current_output_is_protected_but_sibling_output_can_be_cleaned() {
     cargo_project(&current);
     cargo_project(&sibling);
 
-    let report = ok(purgo("scan", root, &["-v"]).current_dir(current.join("target")));
+    let report = ok(buildshed("scan", root, &["-v"]).current_dir(current.join("target")));
     assert!(
         report.contains("PROTECTED") && report.contains("1 candidate,"),
         "{report}"
     );
     assert!(sibling.join("target").exists());
-    let report = ok(purgo("clean", root, &[]).current_dir(current.join("target/release")));
+    let report = ok(buildshed("clean", root, &[]).current_dir(current.join("target/release")));
     assert!(report.contains("Deleted 1 output"), "{report}");
     assert!(current.join("target/release/app").is_file());
     assert!(!sibling.join("target").exists());
@@ -32,7 +32,7 @@ fn keep_marker_protects_the_whole_candidate_but_not_siblings() {
     for package in ["patched", "unmodified"] {
         node_output(&root.join(package), 16);
     }
-    fs::write(root.join("patched/node_modules/lib/.purgokeep"), "").unwrap();
+    fs::write(root.join("patched/node_modules/lib/.buildshedkeep"), "").unwrap();
     let report = run_ok("clean", root, &["--verbose"]);
     assert!(
         report.contains("[keep marker]") && report.contains("Deleted 1 output"),
@@ -47,7 +47,7 @@ fn project_keep_marker_applies_even_when_started_inside_its_subtree() {
     let temp = tempdir().unwrap();
     let root = temp.path();
     cargo_project(&root.join("subproject"));
-    fs::write(root.join(".purgokeep"), "").unwrap();
+    fs::write(root.join(".buildshedkeep"), "").unwrap();
     for start in [root.to_owned(), root.join("subproject")] {
         let report = run_ok("clean", &start, &["--verbose"]);
         assert!(

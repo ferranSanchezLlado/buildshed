@@ -23,7 +23,7 @@
 
 ### Tool names
 
-`--only` takes these names; each covers every output purgo recognizes for that ecosystem:
+`--only` takes these names; each covers every output buildshed recognizes for that ecosystem:
 
 | `--only` | Covers |
 |---|---|
@@ -56,12 +56,12 @@
 | CMake | Generated `CMakeCache.txt` records the source and build directories | A custom `-B` directory must match both recorded paths and contain `CMakeFiles/cmake.check_cache` |
 | Meson | Generated `meson-info/meson-info.json` records `directories.source` and `directories.build` | Any directory name; the build path must equal the directory itself and the source must be an in-scope ancestor with `meson.build`. Build directories outside their source tree are not recognized |
 
-A setting selects **where to look**, not what to delete. Purgo still requires generated contents within the scoped project. It never runs project build scripts. Bazel output symlinks are boundaries; a shared external output base stays untouched.
+A setting selects **where to look**, not what to delete. Buildshed still requires generated contents within the scoped project. It never runs project build scripts. Bazel output symlinks are boundaries; a shared external output base stays untouched.
 
-For Cargo with a separate `build-dir`, Purgo selects only the intermediate cache.
+For Cargo with a separate `build-dir`, Buildshed selects only the intermediate cache.
 It requires `.rustc_info.json` and a single `debug/` or `release/` profile with
 `.cargo-build-lock`, `.fingerprint/` and `deps/`. The separate directory of
-finished binaries stays. Use literal project-relative config paths; Purgo skips
+finished binaries stays. Use literal project-relative config paths; Buildshed skips
 templates and configs with `include`.
 
 **Checked with real builds:** Make, SCons, CMake (Unix Makefiles) and Meson (Ninja) produced five eligible outputs in a disposable macOS fixture. Cleaning removed all five and kept every source file. Separate runs verified Make's `obj/unit.o`, a custom CMake `-B owned/debug` directory and Cargo's configured `cache/rust/` target. A real tox environment qualified; an ordinary virtualenv under `.nox` did not. With Swift 6.4.2, `swift build` and `swift build -c release` produced `.build/` directories that qualified; after cleaning, both rebuilt and ran. In Linux containers: inih's `meson setup builddir` and `meson setup build` (Meson 1.0.1) both qualified, and a copy whose `meson-info.json` named another source or build directory did not; after cleaning, both reconfigured, built and passed `meson test`. Gradle 9.9.3 with Kotlin 2.4.21 (`gradle init --type kotlin-application`) produced a qualifying `app/build/`. Zig 0.17.0's `zig init && zig build` produced a qualifying `.zig-cache/`. sbt 1.13.1 with Scala 3.10.1 produced qualifying `target/` and `project/target/`. Each rebuilt and ran after cleaning. A virtualenv holding anything a creator or installer doesn't put at its top level, such as `notes.txt`, is kept as protected, contents included.

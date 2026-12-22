@@ -1,4 +1,4 @@
-# Portable compression for purgo: measurements
+# Portable compression for Buildshed: measurements
 
 ## Randomized synthetic benchmark
 
@@ -41,6 +41,6 @@ Configurations: gzip-6, bzip2-9, xz-6, `zstd -3`, default LZ4/Brotli; not matche
 
 ## Reproduce
 
-[Generator](codec_bench.py) and [raw results](codec_results.json); run `python3 codec_bench.py`. CLI methods require their tools; purgo does not.
+[Generator](codec_bench.py) and [raw results](codec_results.json); run `python3 codec_bench.py`. CLI methods require their tools; buildshed does not.
 
 - Encoders: `gzip.compress(..., compresslevel=6, mtime=0)`, `bz2.compress(..., compresslevel=9)`, `lzma.compress(..., format=FORMAT_XZ, preset=6)`, `zstd -q -3 -c`, `lz4 -q -c`, and `brotli -c`. Matching decoders were used and outputs compared byte-for-byte and by SHA-256.

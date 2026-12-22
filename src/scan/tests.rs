@@ -557,9 +557,9 @@ fn moved_typescript_cache_setting_invalidates_an_existing_plan() {
 #[test]
 fn marker_created_after_discovery_blocks_removal_even_if_size_is_unchanged() {
     for location in [
-        ".purgokeep",
-        "app/.purgokeep",
-        "app/target/nested/.purgokeep",
+        ".buildshedkeep",
+        "app/.buildshedkeep",
+        "app/target/nested/.buildshedkeep",
     ] {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path();

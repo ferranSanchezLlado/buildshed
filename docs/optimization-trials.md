@@ -9,7 +9,7 @@ easier to inspect. A microbenchmark measures only its fixture; several early
 timings also overlapped with builds in other worktrees.
 
 > The tables record the CLI of that time. The `--largest` ranking and the
-> grouped previews have since been removed; `purgo` now prints one full
+> grouped previews have since been removed; `buildshed` now prints one full
 > preview, largest entries first.
 
 ## Tree measurement and candidate routes

@@ -157,7 +157,7 @@ impl Plan {
         {
             return Err(format!(
                 "not a candidate in this preview: {path:?}; use a path as \
-                 `purgo DIR` prints it (relative to DIR, or absolute beneath it); \
+                 `buildshed DIR` prints it (relative to DIR, or absolute beneath it); \
                  `-v` lists protected paths"
             )
             .into());

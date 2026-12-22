@@ -1,6 +1,6 @@
 # Historical large-file compression: evidence
 
-> **Scope:** Historical external-CLI evaluation: purgo `78c2e2a`, macOS arm64/APFS, Zstandard 1.5.7. For the embedded implementation and platform checks, see the [portable compression report](../reports/Portable%20compression%20for%20purgo.md).
+> **Scope:** Historical external-CLI evaluation: buildshed `78c2e2a`, macOS arm64/APFS, Zstandard 1.5.7. For the embedded implementation and platform checks, see the [portable compression report](../reports/Portable%20compression%20for%20Buildshed.md).
 
 ## Options
 
@@ -8,7 +8,7 @@
 |---|---|
 | Native filesystem | Keeps paths working, but policies differ: [NTFS](https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/compact), [Btrfs](https://btrfs.readthedocs.io/en/latest/Compression.html), [OpenZFS](https://openzfs.github.io/openzfs-docs/Basic%20Concepts/Data%20Storage/Compression.html). Don't silently change them. |
 | gzip | Broad tools, lossless stream; [levels stop at 9](https://www.gnu.org/software/gzip/manual/gzip.html), so it doesn't map ten settings transparently. |
-| Zstandard stream | Standard [format](https://www.rfc-editor.org/rfc/rfc8878); [levels 1–10](https://github.com/facebook/zstd/blob/dev/programs/zstd.1.md). Use `.zst`; purgo accepts `--compress=1` … `--compress=10` (default 3). Historical CLI required installed `zstd`. |
+| Zstandard stream | Standard [format](https://www.rfc-editor.org/rfc/rfc8878); [levels 1–10](https://github.com/facebook/zstd/blob/dev/programs/zstd.1.md). Use `.zst`; buildshed accepts `--compress=1` … `--compress=10` (default 3). Historical CLI required installed `zstd`. |
 | Sidecar | Retains source but does not save space. Keep both after failed verification; sidecar alone is not deletion evidence. |
 
 ## Safety and limits
@@ -21,7 +21,7 @@ Recheck route, source stamp, Git/markers before work, no-clobber publication, an
 
 The initial round trip on **5,422,349 bytes** of seeded sensor logs gave **684,897 / 756,511 / 675,952 / 619,681 bytes** at levels 1/3/7/10. Equally long pseudorandom input grew to 5,422,485 bytes at every level. Level alone cannot predict savings: measure the real archive before publishing.
 
-The end-to-end fixture combined independently seeded logs, a randomized dump of purgo source files, zlib-compressed data, and pseudorandom bytes. Three runs per level on fresh copies, randomized order; independently decoded every replacement and compared all original bytes. **Two of four files** were replaced at each level.
+The end-to-end fixture combined independently seeded logs, a randomized dump of buildshed source files, zlib-compressed data, and pseudorandom bytes. Three runs per level on fresh copies, randomized order; independently decoded every replacement and compared all original bytes. **Two of four files** were replaced at each level.
 
 | Level | Total logical bytes after (before: 19,410,843) | Median cleanup time |
 |---:|---:|---:|

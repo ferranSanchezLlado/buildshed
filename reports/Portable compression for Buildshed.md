@@ -1,4 +1,4 @@
-# Portable compression for purgo
+# Portable compression for Buildshed
 
 ## Recommendation
 
@@ -8,14 +8,14 @@ Use standard Zstandard frames with Rust's `zstd` crate and bundled `libzstd`: no
 |---|---|
 | Wire format | [RFC 8878](https://www.rfc-editor.org/rfc/rfc8878.html) frames; dictionaries/windows affect interoperability. Avoid custom dictionaries and unusually large windows without distribution policy. Checksums are not authentication. |
 | Build/runtime | [`zstd`](https://docs.rs/crate/zstd/latest) defaults bundle C; `pkg-config` links system lib. CMake is documented for cross-builds but adds build dependency; `bindgen` needs libclang. |
-| Alternatives | ZIP/7z carry entries/metadata; tar does not compress. gzip/DEFLATE, xz, Brotli, LZ4, bzip2 each trade ratio, speed, memory, or wrapper features. [Format comparison notes](../research_notes/Portable%20compression%20for%20purgo/codecs.md). |
-| Platform evidence | Native macOS arm64 test; Linux x86-64/Windows x86-64 release builds linked and test executables cross-compiled. Windows PE had no `zstd.dll`. Native Linux/Windows CI configured; cross-build is not filesystem validation. See [Windows safeguards](../research_notes/Portable%20compression%20for%20purgo/windows.md). |
+| Alternatives | ZIP/7z carry entries/metadata; tar does not compress. gzip/DEFLATE, xz, Brotli, LZ4, bzip2 each trade ratio, speed, memory, or wrapper features. [Format comparison notes](../research_notes/Portable%20compression%20for%20Buildshed/codecs.md). |
+| Platform evidence | Native macOS arm64 test; Linux x86-64/Windows x86-64 release builds linked and test executables cross-compiled. Windows PE had no `zstd.dll`. Native Linux/Windows CI configured; cross-build is not filesystem validation. See [Windows safeguards](../research_notes/Portable%20compression%20for%20Buildshed/windows.md). |
 
 ## Experiments
 
 ### Synthetic randomized corpus
 
-macOS 27.2.1 arm64, Python 3.14.5; command-line zstd/lz4/brotli and Python gzip/bz2/lzma. Four deterministic inputs (source 252,000 B; repeated logs 785,000 B; random 1 MiB; gzip-wrapped random 1,048,914 B), four shuffled rounds each: **96/96 byte-exact and SHA-256 verified**. Ratios are compressed/input; time is ms/input. Inputs and complete results: [measurement notes](../research_notes/Portable%20compression%20for%20purgo/measurements.md), [generator](../research_notes/Portable%20compression%20for%20purgo/codec_bench.py), [raw JSON](../research_notes/Portable%20compression%20for%20purgo/codec_results.json).
+macOS 27.2.1 arm64, Python 3.14.5; command-line zstd/lz4/brotli and Python gzip/bz2/lzma. Four deterministic inputs (source 252,000 B; repeated logs 785,000 B; random 1 MiB; gzip-wrapped random 1,048,914 B), four shuffled rounds each: **96/96 byte-exact and SHA-256 verified**. Ratios are compressed/input; time is ms/input. Inputs and complete results: [measurement notes](../research_notes/Portable%20compression%20for%20Buildshed/measurements.md), [generator](../research_notes/Portable%20compression%20for%20Buildshed/codec_bench.py), [raw JSON](../research_notes/Portable%20compression%20for%20Buildshed/codec_results.json).
 
 | Input | gzip-6 ratio / ms | bzip2-9 | xz-6 | zstd-3 | LZ4 default | Brotli default |
 |---|---:|---:|---:|---:|---:|---:|
@@ -43,7 +43,7 @@ On this corpus xz saved 423 KB vs zstd at ~31× encode time; Brotli saved 163 KB
 
 ### Embedded zstd release check
 
-macOS arm64 release linked only system libraries (`otool -L`), no `libzstd`; executable grew **1,524,640 → 2,024,080 B**. Four paired rounds per level, fresh copies of logs/source/random/precompressed inputs, release binary and concatenated source (**21,150,059 B**); executable and `purgo unpack` ran with empty PATH. Independent CLI decode and byte restoration passed.
+macOS arm64 release linked only system libraries (`otool -L`), no `libzstd`; executable grew **1,524,640 → 2,024,080 B**. Four paired rounds per level, fresh copies of logs/source/random/precompressed inputs, release binary and concatenated source (**21,150,059 B**); executable and `buildshed unpack` ran with empty PATH. Independent CLI decode and byte restoration passed.
 
 | Level | Retained B (both builds) | Prior clean median | Embedded clean median |
 |---:|---:|---:|---:|

@@ -8,11 +8,11 @@ use std::{
     process::{Command, Output},
 };
 
-/// The purgo binary under test, with no arguments.
+/// The buildshed binary under test, with no arguments.
 ///
 /// A developer's Cargo output settings must not leak into fixtures.
 pub fn bin() -> Command {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_purgo"));
+    let mut command = Command::new(env!("CARGO_BIN_EXE_buildshed"));
     command
         .env_remove("CARGO_TARGET_DIR")
         .env_remove("CARGO_BUILD_TARGET_DIR")
@@ -23,14 +23,14 @@ pub fn bin() -> Command {
 /// Includes outputs and checkouts regardless of their last activity.
 pub const ANY_AGE: &[&str] = &["--older-than", "0"];
 
-/// The default cutoff, spelled out because [`purgo`] otherwise disables it.
+/// The default cutoff, spelled out because [`buildshed`] otherwise disables it.
 pub const DEFAULT_AGE: &[&str] = &["--older-than=7d"];
 
-/// `purgo <action> <path> <flags...>`, ready for extra `env`/`current_dir` setup.
+/// `buildshed <action> <path> <flags...>`, ready for extra `env`/`current_dir` setup.
 ///
 /// Fixtures are freshly created, so this passes `--older-than=0` unless `flags`
 /// set their own age. `clean` also gets `--yes`: tests never have a terminal.
-pub fn purgo(action: &str, path: &Path, flags: &[&str]) -> Command {
+pub fn buildshed(action: &str, path: &Path, flags: &[&str]) -> Command {
     let mut command = bin();
     command.arg(action).arg(path).args(flags);
     if matches!(action, "scan" | "clean")
@@ -44,12 +44,12 @@ pub fn purgo(action: &str, path: &Path, flags: &[&str]) -> Command {
     command
 }
 
-/// Runs `purgo <action> <path> <flags...>` without checking the exit status.
+/// Runs `buildshed <action> <path> <flags...>` without checking the exit status.
 pub fn run(action: &str, path: &Path, flags: &[&str]) -> Output {
-    purgo(action, path, flags).output().unwrap()
+    buildshed(action, path, flags).output().unwrap()
 }
 
-/// Whether `purgo scan <empty dir> <flags...>` accepts `flags`.
+/// Whether `buildshed scan <empty dir> <flags...>` accepts `flags`.
 pub fn scan_accepts(flags: &[&str]) -> bool {
     let dir = tempfile::tempdir().unwrap();
     run("scan", dir.path(), flags).status.success()
@@ -67,12 +67,12 @@ pub fn ok(command: &mut Command) -> String {
     String::from_utf8(output.stdout).unwrap()
 }
 
-/// Runs `purgo <action> <path> <flags...>`, asserts success and returns stdout.
+/// Runs `buildshed <action> <path> <flags...>`, asserts success and returns stdout.
 pub fn run_ok(action: &str, path: &Path, flags: &[&str]) -> String {
-    ok(&mut purgo(action, path, flags))
+    ok(&mut buildshed(action, path, flags))
 }
 
-/// Runs a successful `purgo clean <path>` and returns its report.
+/// Runs a successful `buildshed clean <path>` and returns its report.
 pub fn clean(path: &Path) -> String {
     run_ok("clean", path, &[])
 }
@@ -85,7 +85,7 @@ pub fn jsonl(stdout: &str) -> Vec<Value> {
         .collect()
 }
 
-/// Rows of a successful `purgo scan <path> --json <flags...>`.
+/// Rows of a successful `buildshed scan <path> --json <flags...>`.
 pub fn scan_json(path: &Path, flags: &[&str]) -> Vec<Value> {
     let mut args = vec!["--json"];
     args.extend(flags);
