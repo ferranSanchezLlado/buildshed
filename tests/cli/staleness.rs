@@ -12,7 +12,7 @@ use tempfile::tempdir;
 
 /// Rows of `buildshed scan --json <path>` with the default cutoff.
 fn default_scan(path: &Path) -> Vec<Value> {
-    jsonl(&ok(bin().args(["scan", "--json"]).arg(path)))
+    jsonl(&ok(bin().arg("--json").arg(path)))
 }
 
 #[test]
@@ -34,7 +34,7 @@ fn fresh_output_is_listed_as_recently_modified_with_verbose() {
     let tmp = tempdir().unwrap();
     cargo_project(tmp.path());
     assert_eq!(
-        ok(bin().args(["scan", "-v"]).arg(tmp.path())),
+        ok(bin().arg("-v").arg(tmp.path())),
         "PROTECTED  \"target\"  [modified within --older-than]\n0 candidates, 0 B\n"
     );
 }

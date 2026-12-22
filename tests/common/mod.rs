@@ -27,12 +27,16 @@ pub const ANY_AGE: &[&str] = &["--older-than", "0"];
 pub const DEFAULT_AGE: &[&str] = &["--older-than=7d"];
 
 /// `buildshed <action> <path> <flags...>`, ready for extra `env`/`current_dir` setup.
+/// The action `scan` is the bare preview, `buildshed <path> <flags...>`.
 ///
 /// Fixtures are freshly created, so this passes `--older-than=0` unless `flags`
 /// set their own age. `clean` also gets `--yes`: tests never have a terminal.
 pub fn buildshed(action: &str, path: &Path, flags: &[&str]) -> Command {
     let mut command = bin();
-    command.arg(action).arg(path).args(flags);
+    if action != "scan" {
+        command.arg(action);
+    }
+    command.arg(path).args(flags);
     if matches!(action, "scan" | "clean")
         && !flags.iter().any(|flag| flag.starts_with("--older-than"))
     {
@@ -49,7 +53,7 @@ pub fn run(action: &str, path: &Path, flags: &[&str]) -> Output {
     buildshed(action, path, flags).output().unwrap()
 }
 
-/// Whether `buildshed scan <empty dir> <flags...>` accepts `flags`.
+/// Whether `buildshed <empty dir> <flags...>` accepts `flags`.
 pub fn scan_accepts(flags: &[&str]) -> bool {
     let dir = tempfile::tempdir().unwrap();
     run("scan", dir.path(), flags).status.success()
@@ -77,7 +81,7 @@ pub fn clean(path: &Path) -> String {
     run_ok("clean", path, &[])
 }
 
-/// Parses `scan --json` output, one JSON value per line.
+/// Parses `--json` output, one JSON value per line.
 pub fn jsonl(stdout: &str) -> Vec<Value> {
     stdout
         .lines()
@@ -85,7 +89,7 @@ pub fn jsonl(stdout: &str) -> Vec<Value> {
         .collect()
 }
 
-/// Rows of a successful `buildshed scan <path> --json <flags...>`.
+/// Rows of a successful `buildshed <path> --json <flags...>`.
 pub fn scan_json(path: &Path, flags: &[&str]) -> Vec<Value> {
     let mut args = vec!["--json"];
     args.extend(flags);
@@ -100,7 +104,7 @@ pub fn candidate_paths(rows: &[Value]) -> Vec<PathBuf> {
         .collect()
 }
 
-/// Reported paths of every candidate row in `scan --json`.
+/// Reported paths of every candidate row in the JSON preview.
 pub fn candidates(path: &Path) -> Vec<PathBuf> {
     candidate_paths(&scan_json(path, &[]))
 }

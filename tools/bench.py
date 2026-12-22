@@ -293,8 +293,8 @@ def comparable_tree(tree):
 def run(binary, command, root, env, worktrees):
     # Fixtures are freshly created, so disable the staleness cutoff for outputs
     # and worktrees alike. The scan lists protected paths for check_scan.
-    args = [binary, command, ".", "--older-than", "0"]
-    args.append("-v" if command == "scan" else "--yes")
+    args = [binary, "-v"] if command == "scan" else [binary, "clean", "--yes"]
+    args += [".", "--older-than", "0"]
     start = perf_counter()
     result = subprocess.run(args, cwd=root, env=env, capture_output=True, timeout=TIMEOUT)
     elapsed = perf_counter() - start

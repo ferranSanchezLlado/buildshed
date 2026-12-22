@@ -68,7 +68,6 @@ fn bare_invocation_previews_and_clean_previews_confirms_then_deletes() {
             cmd
         };
         let bare = ok(&mut invoke(&[]));
-        assert_eq!(bare, ok(&mut invoke(&["scan"])));
         for label in ["CANDIDATE", "REVIEW", "\n1 protected (use -v to list)\n"] {
             assert!(bare.contains(label), "{bare}");
         }

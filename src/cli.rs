@@ -12,8 +12,11 @@ use std::{
 /// Dispatch the requested action, defaulting to a preview.
 pub(crate) fn run() -> Result<()> {
     let cli = Cli::parse();
-    match cli.command.unwrap_or(Action::Scan(cli.preview)) {
-        Action::Scan(preview) => preview.run(),
+    let Some(command) = cli.command else {
+        cli.args.scan(None, cli.json)?;
+        return Ok(());
+    };
+    match command {
         Action::Clean(clean) => clean.run(),
         Action::Unpack { file } => {
             let restored = unpack::unpack(&file).map_err(|error| format!("{file:?}: {error}"))?;
@@ -43,35 +46,20 @@ struct Cli {
     #[command(subcommand)]
     command: Option<Action>,
     #[command(flatten)]
-    preview: Preview,
-}
-
-#[derive(Subcommand)]
-enum Action {
-    /// Preview generated files, caches, and stale registered Git worktrees (default).
-    Scan(Preview),
-    /// Preview, confirm, then delete verified outputs and stale worktrees.
-    Clean(Clean),
-    /// Restore a `.zst` archive beside itself; never replaces an existing file.
-    Unpack { file: PathBuf },
-    /// Print a shell completion script.
-    Completions { shell: clap_complete::Shell },
-}
-
-#[derive(Args)]
-struct Preview {
-    #[command(flatten)]
     args: ScanArgs,
     /// Emit one JSON object per line, ending with a summary.
     #[arg(long)]
     json: bool,
 }
 
-impl Preview {
-    fn run(&self) -> Result<()> {
-        self.args.scan(None, self.json)?;
-        Ok(())
-    }
+#[derive(Subcommand)]
+enum Action {
+    /// Preview, confirm, then delete verified outputs and stale worktrees.
+    Clean(Clean),
+    /// Restore a `.zst` archive beside itself; never replaces an existing file.
+    Unpack { file: PathBuf },
+    /// Print a shell completion script.
+    Completions { shell: clap_complete::Shell },
 }
 
 #[derive(Args)]
@@ -119,12 +107,13 @@ impl Clean {
 
 #[derive(Args)]
 struct ScanArgs {
+    /// Directory to scan.
     #[arg(default_value = ".", value_name = "DIR")]
     root: PathBuf,
-    /// Only remove outputs and worktrees with no modification within DUR (`12h`, `7d`, `2w`; `0` disables).
+    /// Keep anything modified within DUR (`12h`, `7d`, `2w`; `0` disables).
     #[arg(long, value_name = "DUR", default_value = "7d", value_parser = parse_duration)]
     older_than: Duration,
-    /// Restrict removal candidates to these tools (comma-separated or repeated).
+    /// Only offer outputs of these tools (comma-separated or repeated).
     #[arg(
         long,
         value_name = "TOOL",
@@ -132,7 +121,7 @@ struct ScanArgs {
         value_parser = clap::builder::PossibleValuesParser::new(crate::rules::TOOLS),
         hide_possible_values = true,
         long_help = format!(
-            "Restrict removal candidates to these tools (comma-separated or repeated).\n\nTools: {}",
+            "Only offer outputs of these tools (comma-separated or repeated).\n\nTools: {}",
             crate::rules::TOOLS.join(", ")
         )
     )]
@@ -144,10 +133,10 @@ struct ScanArgs {
     /// explicitly selected with --only.
     #[arg(long, value_name = "SIZE", value_parser = parse_goal, conflicts_with_all = ["large", "compress"])]
     reclaim: Option<u64>,
-    /// Report files at or above SIZE for review; also the compression threshold (e.g. `50MiB`).
+    /// List files of at least SIZE (e.g. `1GiB`) for review, or compress them with --compress.
     #[arg(long, value_name = "SIZE", default_value = "50MiB", value_parser = parse_size)]
     large: u64,
-    /// Archive large files with zstd at LEVEL 1–10 (default 3; write `--compress=7`). Preview only in `scan`.
+    /// Let `clean` compress large files with zstd at LEVEL 1–10 (default 3; write `--compress=7`).
     #[arg(long, value_name = "LEVEL", num_args = 0..=1, require_equals = true, default_missing_value = "3", value_parser = clap::value_parser!(u8).range(1..=10))]
     compress: Option<u8>,
     /// List every small output and protected path.

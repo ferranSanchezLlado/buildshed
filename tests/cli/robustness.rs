@@ -291,7 +291,7 @@ mod unix {
         let root_arg = root.to_str().unwrap();
 
         // Both limits: discovery and sizing must not hold a handle per level.
-        let scan = limited("-n", &["scan", root_arg, "--older-than=0", "--json"]);
+        let scan = limited("-n", &[root_arg, "--older-than=0", "--json"]);
         assert!(
             scan.status.success(),
             "{}",

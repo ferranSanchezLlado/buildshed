@@ -85,7 +85,7 @@ fn protected_count_is_summarised_without_verbose() {
     write(&tmp.path().join("sdk/.buildshedkeep"), "");
     // The default cutoff keeps both fresh outputs; the summary says how to include them.
     assert_eq!(
-        ok(bin().arg("scan").arg(tmp.path())),
+        ok(bin().arg(tmp.path())),
         "0 candidates, 0 B\n\
          2 modified within 7d (use --older-than 0 to include)\n\
          1 protected (use -v to list)\n"
@@ -175,7 +175,7 @@ fn active_and_unselected_outputs_are_not_reviewed_inside() {
         &["--large", "1KiB"][..],
         &["--large", "1KiB", "--only", "node", "--older-than", "0"],
     ] {
-        let out = ok(bin().arg("scan").arg(tmp.path()).args(flags));
+        let out = ok(bin().arg(tmp.path()).args(flags));
         assert!(!out.contains("REVIEW"), "{flags:?}:\n{out}");
     }
 }
@@ -188,7 +188,7 @@ fn closed_stdout_ends_quietly() {
         cargo_output(&tmp.path().join(format!("p{i}")), 1024);
     }
     let mut child = bin()
-        .args(["scan", "--older-than", "0"])
+        .args(["--older-than", "0"])
         .arg(tmp.path())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
