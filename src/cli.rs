@@ -108,7 +108,9 @@ impl Clean {
                 return Ok(());
             }
         }
-        plan.delete()
+        // Unlike a preview's, this error must not pass for a reader that closed
+        // the pipe: outputs may be left.
+        plan.delete().map_err(|error| error.to_string().into())
     }
 }
 

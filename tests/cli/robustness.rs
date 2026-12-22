@@ -311,3 +311,30 @@ mod unix {
         assert!(plain.join("file").exists());
     }
 }
+
+#[cfg(unix)]
+#[test]
+fn a_clean_cut_short_by_a_closed_pipe_fails() {
+    let temp = tempfile::tempdir().unwrap();
+    for name in ["a", "b"] {
+        crate::common::cargo_project(&temp.path().join(name));
+    }
+    let mut child = crate::common::buildshed("clean", temp.path(), &[])
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    // Read the preview, which ends with its count, and leave.
+    let mut stdout = child.stdout.take().unwrap();
+    let mut seen = Vec::new();
+    while !seen.ends_with(b"\n") || !String::from_utf8_lossy(&seen).contains("2 candidates") {
+        let mut byte = [0];
+        std::io::Read::read_exact(&mut stdout, &mut byte).unwrap();
+        seen.push(byte[0]);
+    }
+    drop(stdout);
+    let output = child.wait_with_output().unwrap();
+    let kept = ["a", "b"].map(|name| temp.path().join(name).join("target").exists());
+    // Both lines may have been written before the pipe closed.
+    assert!(!output.status.success() || kept == [false; 2], "{output:?}");
+}
