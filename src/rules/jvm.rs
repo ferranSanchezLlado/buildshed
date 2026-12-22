@@ -1,6 +1,6 @@
 //! Maven and Gradle build output.
 use super::{
-    Context, Match, all, any, directory, ends_with_ci, file, holds, layout, owner, plain_relative,
+    Context, Match, all, any, directory, ends_with_ci, file, holds, owner, plain_relative,
 };
 use crate::protection::Protection;
 use std::path::{Path, PathBuf};
@@ -71,8 +71,9 @@ fn is_android_release(path: &Path) -> bool {
 pub(super) fn sbt_meta_build(ctx: &Context<'_>) -> Option<Match> {
     (ctx.name == "target"
         && file(ctx.parent, "build.properties")
-        && layout(ctx.parent, &["project"])
-            .is_some_and(|root| root.starts_with(ctx.scope) && file(root, "build.sbt"))
+        && ctx
+            .project(&["project"])
+            .is_some_and(|root| file(root, "build.sbt"))
         && all(ctx.output, &["config-classes/", "streams/"]))
     .then(|| Match::build("sbt compile"))
 }

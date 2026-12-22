@@ -4,15 +4,15 @@ use crate::rules::{Context, Match, all, any, directory, file, holds, layout, low
 use std::{ffi::OsStr, fs, io, path::Path};
 
 // These packages use the conventional `find-cache-dir` location
-// `node_modules/.cache/<cache-name>`. Keep this an explicit allowlist: the
+// `node_modules/.cache/<package>`. Keep this an explicit allowlist: the
 // directory name alone is not evidence that arbitrary user data is disposable.
-const TOOL_CACHES: &[(&str, &[&str])] = &[
-    ("babel-loader", &["babel-loader"]),
-    ("terser-webpack-plugin", &["terser-webpack-plugin"]),
-    ("webpack", &["webpack"]),
-    ("eslint-loader", &["eslint-loader"]),
-    ("stylelint-webpack-plugin", &["stylelint-webpack-plugin"]),
-    ("storybook", &["storybook"]),
+const TOOL_CACHES: &[&str] = &[
+    "babel-loader",
+    "terser-webpack-plugin",
+    "webpack",
+    "eslint-loader",
+    "stylelint-webpack-plugin",
+    "storybook",
 ];
 
 /// The lockfile beside `node_modules`, what that package manager writes inside
@@ -79,16 +79,18 @@ pub(crate) fn recognize(ctx: &Context<'_>) -> crate::Result<Option<Match>> {
             return Ok(Some(Match::cache("next build or next dev")));
         }
         "cache"
-            if layout(parent, &[".turbo"]).is_some_and(|project| {
-                project.starts_with(ctx.scope) && any(project, &["turbo.json", "turbo.jsonc"])
-            }) && turbo_artifacts(output)? =>
+            if ctx
+                .project(&[".turbo"])
+                .is_some_and(|project| any(project, &["turbo.json", "turbo.jsonc"]))
+                && turbo_artifacts(output)? =>
         {
             return Ok(Some(Match::cache("rerun the turbo tasks")));
         }
         "cache"
-            if layout(parent, &[".angular"]).is_some_and(|project| {
-                project.starts_with(ctx.scope) && file(project, "angular.json")
-            }) && holds(output, |path| path.ends_with(".tsbuildinfo"), 4) =>
+            if ctx
+                .project(&[".angular"])
+                .is_some_and(|project| file(project, "angular.json"))
+                && holds(output, |path| path.ends_with(".tsbuildinfo"), 4) =>
         {
             return Ok(Some(Match::cache("ng build or ng serve")));
         }
@@ -221,24 +223,15 @@ fn bun_install(output: &Path) -> io::Result<bool> {
 /// The candidate must sit directly inside the cache directory, and the manifest
 /// immediately above that `node_modules` must declare the tool.
 pub(crate) fn tool_cache(ctx: &Context<'_>) -> Option<Match> {
-    let (parent, output, scope) = (ctx.parent, ctx.output, ctx.scope);
-    let name = output.file_name()?.to_str()?;
-    if let Some(project) =
-        layout(parent, &["node_modules", ".cache"]).filter(|p| p.starts_with(scope))
-    {
-        return TOOL_CACHES
-            .iter()
-            .any(|(dependency, names)| {
-                names.contains(&name) && package_has_dependency(project, dependency)
-            })
+    if let Some(project) = ctx.project(&["node_modules", ".cache"]) {
+        return (TOOL_CACHES.contains(&ctx.name) && package_has_dependency(project, ctx.name))
             .then(|| Match::cache("rerun the Node.js build or tool"));
     }
 
     // The scanner candidate is the deps directory, not its metadata file.
-    let project = layout(parent, &["node_modules", ".vite"])?;
-    (name == "deps"
-        && file(output, "_metadata.json")
-        && project.starts_with(scope)
+    let project = ctx.project(&["node_modules", ".vite"])?;
+    (ctx.name == "deps"
+        && file(ctx.output, "_metadata.json")
         && package_has_dependency(project, "vite"))
     .then(|| Match::cache("rerun the Vite dependency optimizer"))
 }

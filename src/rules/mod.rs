@@ -59,6 +59,14 @@ struct Context<'a> {
     scope: &'a Path,
 }
 
+impl<'a> Context<'a> {
+    /// The project that `names`, which lead from it to the output's parent
+    /// (see [`layout`]), place in scope.
+    fn project(&self, names: &[&str]) -> Option<&'a Path> {
+        layout(self.parent, names).filter(|project| project.starts_with(self.scope))
+    }
+}
+
 /// Every `--only` name, sorted: directory rules, [`file::Hint`] tools and [`WORKTREE`].
 pub(crate) const TOOLS: &[&str] = &[
     "autoconf",

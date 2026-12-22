@@ -1,5 +1,5 @@
 //! Fixed on-disk signatures: an output name, a manifest beside it, and markers inside it.
-use super::{Context, Match, all, any, layout};
+use super::{Context, Match, all, any};
 
 /// A fixed signature: the output name, any one manifest beside it, and every
 /// [`marker`](super::marker) inside it. A leading `*` in `output` matches a
@@ -16,10 +16,7 @@ pub(super) struct Entry {
 impl Entry {
     pub(super) fn recognize(&self, ctx: &Context<'_>) -> Option<Match> {
         let (project, output) = match self.output.split_once('/') {
-            Some((dir, name)) => (
-                layout(ctx.parent, &[dir]).filter(|project| project.starts_with(ctx.scope))?,
-                name,
-            ),
+            Some((dir, name)) => (ctx.project(&[dir])?, name),
             None => (ctx.parent, self.output),
         };
         let named = match output.strip_prefix('*') {

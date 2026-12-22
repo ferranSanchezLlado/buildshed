@@ -1,15 +1,14 @@
 //! Lean build output from Lake.
-use super::{Context, Match, all, ancestors_in_scope, any, layout};
+use super::{Context, Match, all, ancestors_in_scope, any};
 use std::path::Path;
 
 /// Matches Lake's default `.lake/build`, never the `.lake/packages` beside it.
 ///
 /// Modules compile to `lib/lean` (`lib` before Lean 4.18) and `ir`.
 pub(super) fn recognize(ctx: &Context<'_>) -> Option<Match> {
-    let project = layout(ctx.parent, &[".lake"])?;
+    let project = ctx.project(&[".lake"])?;
     (ctx.name == "build"
         && all(ctx.output, &["lib/", "ir/"])
-        && project.starts_with(ctx.scope)
         && any(project, &["lakefile.lean", "lakefile.toml"]))
     .then(|| {
         // A dependency is rebuilt from the project whose `.lake/packages` holds it.

@@ -1,6 +1,6 @@
 //! Project-local Bazel build output and Zig build caches.
 
-use crate::rules::{Context, Match, any, directory, file, hex, layout, owner};
+use crate::rules::{Context, Match, any, directory, file, hex, owner};
 use std::{fs, io, io::Read, path::Path};
 
 const BAZEL_MANIFESTS: &[&str] = &["MODULE.bazel", "REPO.bazel", "WORKSPACE.bazel", "WORKSPACE"];
@@ -81,9 +81,7 @@ fn zig_build_runner(outputs: &Path, runners: &[&str]) -> io::Result<bool> {
 }
 
 fn bazel_output(ctx: &Context<'_>) -> io::Result<bool> {
-    let Some(output_base) =
-        layout(ctx.parent, &["execroot", "*"]).filter(|base| base.starts_with(ctx.scope))
-    else {
+    let Some(output_base) = ctx.project(&["execroot", "*"]) else {
         return Ok(false);
     };
     if !file(ctx.output, "stable-status.txt") || !file(ctx.output, "volatile-status.txt") {

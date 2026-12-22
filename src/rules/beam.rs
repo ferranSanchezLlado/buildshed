@@ -1,5 +1,5 @@
 //! Mix and rebar3 application output under `_build`.
-use super::{Context, Match, directory, file, layout};
+use super::{Context, Match, directory, file};
 use crate::protection::Protection;
 use std::{io::Read, path::Path};
 
@@ -7,10 +7,9 @@ use std::{io::Read, path::Path};
 ///
 /// Mix writes compiler manifests and the `.app` descriptor inside each app's subtree.
 pub(super) fn mix(ctx: &Context<'_>) -> Option<Match> {
-    let project = layout(ctx.parent, &["_build", "*", "lib"])?;
+    let project = ctx.project(&["_build", "*", "lib"])?;
     let app = ctx.name;
-    if !project.starts_with(ctx.scope)
-        || !file(project, "mix.exs")
+    if !file(project, "mix.exs")
         || !file(ctx.output, ".mix/compile.elixir")
         || !file(ctx.output, &format!("ebin/{app}.app"))
     {
@@ -37,8 +36,9 @@ pub(super) fn rebar(ctx: &Context<'_>) -> Option<Match> {
     if ctx.name != "ebin" {
         return None;
     }
-    let owner = layout(ctx.parent, &["_build", "*", "lib", "*"])
-        .filter(|p| p.starts_with(ctx.scope) && file(p, "rebar.config"))?;
+    let owner = ctx
+        .project(&["_build", "*", "lib", "*"])
+        .filter(|owner| file(owner, "rebar.config"))?;
     let name = ctx.parent.file_name()?.to_str()?;
     let descriptor = format!("{name}.app");
     if !file(owner, &format!("src/{descriptor}.src")) || !file(ctx.output, &descriptor) {

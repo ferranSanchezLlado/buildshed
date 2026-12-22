@@ -7,7 +7,7 @@ use std::{
 
 use sha2::{Digest, Sha256};
 
-use super::{Context, Match, digits, file, layout};
+use super::{Context, Match, digits, file};
 
 const LOCK_LIMIT: u64 = 1024 * 1024;
 /// Large enough for the AWS provider, which passes 750 MiB.
@@ -22,8 +22,7 @@ pub(super) fn recognize(ctx: &Context<'_>) -> Option<Match> {
     if !valid_platform(ctx.name) {
         return None;
     }
-    let root = layout(ctx.parent, &[".terraform", "providers", "*", "*", "*", "*"])
-        .filter(|root| root.starts_with(ctx.scope))?;
+    let root = ctx.project(&[".terraform", "providers", "*", "*", "*", "*"])?;
     let mut names = ctx.parent.ancestors().map(|dir| dir.file_name()?.to_str());
     let [Some(version), Some(provider), Some(namespace), Some(host)] =
         std::array::from_fn(|_| names.next().flatten())

@@ -1,5 +1,5 @@
 //! Project-local Xcode build data and native MSBuild tracking logs.
-use crate::rules::{Context, Match, file, layout, owner};
+use crate::rules::{Context, Match, file, owner};
 use std::path::Path;
 
 /// Matches `XCBuildData` under a project-local `Build/Intermediates.noindex`.
@@ -10,13 +10,12 @@ pub(crate) fn xcode(ctx: &Context<'_>) -> Option<Match> {
     if !ctx.parent.starts_with(ctx.scope) || ctx.name != "XCBuildData" {
         return None;
     }
-    let derived = layout(ctx.parent, &["Build", "Intermediates.noindex"])?;
-    (!derived
+    let project = ctx.project(&["*", "Build", "Intermediates.noindex"])?;
+    (!ctx
+        .parent
         .ancestors()
-        .any(|p| p.ends_with("Library/Developer/Xcode/DerivedData"))
-        && derived
-            .parent()
-            .is_some_and(|p| p.starts_with(ctx.scope) && xcode_project_at(p))
+        .any(|dir| dir.ends_with("Library/Developer/Xcode/DerivedData"))
+        && xcode_project_at(project)
         && file(ctx.output, "build.db")
         && has_build_manifest(ctx.output))
     .then(|| Match::build("rebuild the Xcode project"))

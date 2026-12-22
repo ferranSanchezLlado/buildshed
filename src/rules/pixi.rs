@@ -1,5 +1,5 @@
 //! Environments that Pixi installs for a workspace.
-use super::{Context, Match, file, layout};
+use super::{Context, Match, file};
 use std::path::Path;
 
 /// Matches one `.pixi/envs/<name>`, never the `.pixi/config.toml` beside `envs`.
@@ -7,8 +7,9 @@ use std::path::Path;
 /// Pixi records the environment's name and manifest in `conda-meta/pixi`. Both
 /// must agree with where it is: `~/.pixi/envs` holds global tools instead.
 pub(super) fn recognize(ctx: &Context<'_>) -> Option<Match> {
-    let project = layout(ctx.parent, &[".pixi", "envs"])
-        .filter(|project| project.starts_with(ctx.scope) && file(project, "pixi.lock"))?;
+    let project = ctx
+        .project(&[".pixi", "envs"])
+        .filter(|project| file(project, "pixi.lock"))?;
     file(ctx.output, "conda-meta/pixi").then_some(())?;
     let bytes = crate::fs::read_regular(&ctx.output.join("conda-meta/pixi"), 256 * 1024)?;
     let json: serde_json::Value = serde_json::from_slice(&bytes).ok()?;

@@ -1,15 +1,12 @@
 //! Individual tox environments; a container or generic virtualenv is insufficient.
 use crate::fs::read_regular;
-use crate::rules::{Context, Match, any, file, layout};
+use crate::rules::{Context, Match, any, file};
 use std::path::Path;
 
 /// Matches `.tox/NAME` when tox's own metadata names this environment.
 pub(crate) fn recognize(ctx: &Context<'_>) -> Option<Match> {
-    let project = layout(ctx.parent, &[".tox"])?;
-    if !project.starts_with(ctx.scope)
-        || !configures_tox(project)
-        || !file(ctx.output, "pyvenv.cfg")
-    {
+    let project = ctx.project(&[".tox"])?;
+    if !configures_tox(project) || !file(ctx.output, "pyvenv.cfg") {
         return None;
     }
     let bytes = read_regular(&ctx.output.join(".tox-info.json"), 16 * 1024)?;
