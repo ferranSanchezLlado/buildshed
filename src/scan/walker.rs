@@ -346,7 +346,15 @@ impl Walker<'_> {
         level: u8,
     ) -> Result<Option<CompressionCandidate>> {
         let destination = compression::destination(path);
-        if compression::reserved(path) || present(&destination).map_err(at(&destination))? {
+        // The stamp taken below holds the same time, so cleanup need not ask again.
+        let recent = path
+            .symlink_metadata()
+            .and_then(|metadata| metadata.modified())
+            .map_or(true, |modified| self.scope.cutoff.is_recent(modified));
+        if recent
+            || compression::reserved(path)
+            || present(&destination).map_err(at(&destination))?
+        {
             return Ok(None);
         }
         let Some(stamp) = Stamp::read(path).map_err(at(path))? else {

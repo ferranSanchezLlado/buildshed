@@ -196,3 +196,19 @@ fn windows_compression_preserves_streams_hard_links_and_readonly_files() {
     assert!(!eligible.exists());
     assert!(root.join("eligible-ordinary.zst").exists());
 }
+
+#[test]
+#[cfg(unix)]
+fn recently_modified_files_are_not_compressed() {
+    use crate::common::age;
+    let tmp = tempdir().unwrap();
+    for (name, days) in [("server.log", 1), ("old.log", 30)] {
+        seeded(&tmp.path().join(name));
+        age(&tmp.path().join(name), days);
+    }
+    let flags = ["--large", "0", "--compress", "--older-than=7d"];
+    let report = run_ok("clean", tmp.path(), &flags);
+    assert!(report.contains("Compressed 1 file"), "{report}");
+    assert!(tmp.path().join("server.log").exists());
+    assert!(!tmp.path().join("old.log").exists());
+}
