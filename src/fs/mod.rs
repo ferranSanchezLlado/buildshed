@@ -138,11 +138,19 @@ impl EntryMetadata {
     /// Reads metadata for `path` without following a final symbolic link.
     #[cfg(target_os = "linux")]
     pub(crate) fn read(path: &Path) -> io::Result<Self> {
+        use std::os::unix::ffi::OsStrExt;
+        let path = std::ffi::CString::new(path.as_os_str().as_bytes())?;
+        Self::read_at(rustix::fs::CWD, &path)
+    }
+
+    /// [`Self::read`] for `name` in the open directory `dir`.
+    #[cfg(target_os = "linux")]
+    fn read_at(dir: std::os::fd::BorrowedFd, name: &std::ffi::CStr) -> io::Result<Self> {
         // Use normal stat synchronization for the type and logical size.
         let info = statx(
-            path,
+            dir,
+            name,
             libc::STATX_MNT_ID | libc::STATX_TYPE | libc::STATX_SIZE | libc::STATX_MTIME,
-            0,
         )?;
         if info.stx_mask & libc::STATX_TYPE == 0 {
             return Err(io::Error::new(
@@ -342,18 +350,21 @@ pub(crate) fn read_regular(path: &Path, limit: u64) -> Option<Vec<u8>> {
 
 /// Calls `statx` without requiring a linked libc `statx` symbol.
 #[cfg(target_os = "linux")]
-fn statx(path: &Path, mask: u32, flags: libc::c_int) -> io::Result<libc::statx> {
-    use std::{ffi::CString, mem::MaybeUninit, os::unix::ffi::OsStrExt};
+fn statx(
+    dir: std::os::fd::BorrowedFd,
+    name: &std::ffi::CStr,
+    mask: u32,
+) -> io::Result<libc::statx> {
+    use std::{mem::MaybeUninit, os::fd::AsRawFd};
 
-    let path = CString::new(path.as_os_str().as_bytes())?;
     let mut info = MaybeUninit::<libc::statx>::uninit();
     // Use the syscall so older libc versions need no statx symbol.
     let status = unsafe {
         libc::syscall(
             libc::SYS_statx,
-            libc::AT_FDCWD,
-            path.as_ptr(),
-            libc::AT_SYMLINK_NOFOLLOW | libc::AT_NO_AUTOMOUNT | flags,
+            dir.as_raw_fd(),
+            name.as_ptr(),
+            libc::AT_SYMLINK_NOFOLLOW | libc::AT_NO_AUTOMOUNT,
             mask,
             info.as_mut_ptr(),
         )

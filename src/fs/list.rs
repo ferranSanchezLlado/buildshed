@@ -24,6 +24,7 @@ pub(crate) struct Entry {
 ///
 /// # Errors
 /// Fails if `dir` cannot be listed, or is listable but not searchable.
+#[cfg(not(target_os = "linux"))]
 pub(crate) fn list(dir: &Path) -> io::Result<Vec<Entry>> {
     Ok(names(dir)?
         .into_par_iter()
@@ -35,12 +36,45 @@ pub(crate) fn list(dir: &Path) -> io::Result<Vec<Entry>> {
         .collect())
 }
 
+/// List `dir` in directory order, looking entries up in the open directory
+/// rather than by their full paths.
+#[cfg(target_os = "linux")]
+pub(crate) fn list(dir: &Path) -> io::Result<Vec<Entry>> {
+    use rustix::fs::{CWD, Mode, OFlags, RawDir, openat};
+    use std::{ffi::OsStr, mem::MaybeUninit, os::fd::AsFd, os::unix::ffi::OsStrExt};
+
+    let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC;
+    let dir = openat(CWD, dir, flags, Mode::empty())?;
+    let dir = dir.as_fd();
+    // Listing needs only read permission; using the entries needs search too.
+    EntryMetadata::read_at(dir, c".")?;
+    let mut buffer = [MaybeUninit::uninit(); 32 * 1024];
+    let mut raw = RawDir::new(dir, &mut buffer);
+    let mut names = Vec::new();
+    while let Some(entry) = raw.next() {
+        let name = entry?.file_name().to_owned();
+        if ![c".", c".."].contains(&name.as_c_str()) {
+            names.push(name);
+        }
+    }
+    Ok(names
+        .into_par_iter()
+        .with_min_len(16)
+        .map(|name| Entry {
+            metadata: EntryMetadata::read_at(dir, &name),
+            name: OsStr::from_bytes(name.as_bytes()).to_owned(),
+        })
+        .collect())
+}
+
 /// The names in `dir`, with metadata where the listing itself provides it.
+#[cfg(not(target_os = "linux"))]
 type Names = Vec<(OsString, Option<EntryMetadata>)>;
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(windows)]
 use read_names as names;
 
+#[cfg(not(target_os = "linux"))]
 fn read_names(dir: &Path) -> io::Result<Names> {
     // Listing needs only read permission; using the entries needs search too.
     #[cfg(unix)]
@@ -262,7 +296,11 @@ mod tests {
         }
         let temp = tempfile::tempdir().unwrap();
         fs::set_permissions(temp.path(), fs::Permissions::from_mode(0o600)).unwrap();
-        let results = [list(temp.path()).err(), read_names(temp.path()).err()];
+        let results = [
+            list(temp.path()).err(),
+            #[cfg(not(target_os = "linux"))]
+            read_names(temp.path()).err(),
+        ];
         fs::set_permissions(temp.path(), fs::Permissions::from_mode(0o700)).unwrap();
         for error in results {
             assert_eq!(error.unwrap().kind(), io::ErrorKind::PermissionDenied);
