@@ -1,6 +1,6 @@
 //! The candidates a scan found, and exact selection of preview paths.
 
-use super::{display_path, removal::Removal, scope::Scope};
+use super::{display_path, removal::Removal, report::Size, scope::Scope};
 use crate::{
     Result,
     compression::eligible::Stamp,
@@ -95,6 +95,40 @@ impl Plan {
     /// Sort into apply order, keeping discovery order within each kind.
     pub(super) fn order_candidates(&mut self) {
         self.candidates.sort_by_key(Candidate::apply_order);
+    }
+
+    /// Taking the largest first minimizes the number of removals. For the
+    /// last slot, take the smallest output that still covers the remaining
+    /// bytes. Break size ties by preview path, independent of discovery order.
+    pub(super) fn reclaim(&mut self, goal: u64) -> Result<()> {
+        let root = &self.scope.root;
+        let items = &mut self.candidates;
+        items.sort_unstable_by(|a, b| {
+            b.bytes()
+                .cmp(&a.bytes())
+                .then_with(|| a.path(root).as_os_str().cmp(b.path(root).as_os_str()))
+        });
+        let mut remaining = goal;
+        for i in 0..items.len() {
+            if items[i].bytes() < remaining {
+                remaining -= items[i].bytes();
+                continue;
+            }
+            let last = (i..items.len())
+                .take_while(|&j| items[j].bytes() >= remaining)
+                .min_by_key(|&j| items[j].bytes())
+                .expect("the current output covers the remaining bytes");
+            items.swap(i, last);
+            items.truncate(i + 1);
+            return Ok(());
+        }
+        Err(format!(
+            "cannot reclaim {}: only {} eligible ({} bytes short); nothing changed",
+            Size(goal.into()),
+            Size((goal - remaining).into()),
+            remaining
+        )
+        .into())
     }
 
     /// Keep only exact preview paths. Every requested path must match, or nothing is kept.

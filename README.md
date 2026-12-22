@@ -122,6 +122,7 @@ During `clean`, `DELETED` and `COMPRESSED` lines report each change.
 | Preview the current directory | `purgo` |
 | List protected paths and their reasons | `purgo ~/projects -v` |
 | Only Cargo and Node outputs | `purgo clean ~/projects --only cargo,node` |
+| Preview the fewest outputs totaling at least 5 GiB | `purgo ~/projects --reclaim 5GiB` |
 | Include fresh outputs (default skips the last 7 days) | `purgo ~/projects --older-than 0` |
 | Use a shorter or longer cutoff | `purgo clean ~/projects --older-than 2w` |
 | Delete one path from the preview (relative or absolute; case must match) | `purgo clean ~/projects --candidate api/target` |
@@ -131,6 +132,15 @@ During `clean`, `DELETED` and `COMPRESSED` lines report each change.
 | Compress large files with zstd (level 1–10, default 3) | `purgo clean ~/projects --compress=7` |
 | Restore an archive beside itself | `purgo unpack logs/server.log.zst` |
 | Print a shell completion script (bash, zsh, fish, …) | `purgo completions zsh` |
+
+`--reclaim SIZE` works for both preview and `clean`. It takes the largest
+eligible outputs first, then the smallest one that covers the remaining
+bytes. Ties go by path. For example, with 8, 6 and 2 GiB outputs, a 10 GiB
+goal selects 8 and 2. If the goal is out of reach, the command fails before
+cleanup. The goal counts logical bytes; actual free space can differ, for
+example with hard links. Worktrees are excluded unless named in `--only`.
+This mode skips file review and conflicts with `--large`, `--compress` and
+`--candidate`.
 
 `--json` prints one object per line with `"v":1`, ending with a summary:
 

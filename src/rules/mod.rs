@@ -98,18 +98,29 @@ pub(crate) const WORKTREE: &str = "worktree";
 
 /// The tools whose outputs may become candidates (`--only`).
 #[derive(Debug, Default)]
-pub(crate) struct ToolFilter(Option<Vec<String>>);
+pub(crate) enum ToolFilter {
+    #[default]
+    All,
+    Outputs,
+    Only(Vec<String>),
+}
 
 impl ToolFilter {
     /// Select `names`, already validated against [`TOOLS`] by the CLI; an empty list selects every tool.
     pub(crate) fn new(names: &[String]) -> Self {
-        Self((!names.is_empty()).then(|| names.to_vec()))
+        if names.is_empty() {
+            Self::All
+        } else {
+            Self::Only(names.to_vec())
+        }
     }
 
     pub(crate) fn selects(&self, tool: &str) -> bool {
-        self.0
-            .as_ref()
-            .is_none_or(|tools| tools.iter().any(|name| name == tool))
+        match self {
+            Self::All => true,
+            Self::Outputs => tool != WORKTREE,
+            Self::Only(tools) => tools.iter().any(|name| name == tool),
+        }
     }
 }
 

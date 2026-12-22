@@ -56,10 +56,17 @@ fn display_path<'a>(root: &Path, path: &'a Path) -> &'a Path {
     path.strip_prefix(root).unwrap_or(path)
 }
 
-/// Print a preview and return the plan. With a `selection` of exact preview
-/// paths, keep only those candidates and skip review and compression.
-pub(crate) fn scan(root: &Path, options: &Options, selection: Option<&[PathBuf]>) -> Result<Plan> {
-    let compress_level = options.compress_level.filter(|_| selection.is_none());
+/// Narrowed runs only need removal candidates, so skip large-file review.
+pub(crate) enum Selection<'a> {
+    All,
+    Paths(&'a [PathBuf]),
+    Reclaim(u64),
+}
+
+/// Print a preview and return the exact plan shown.
+pub(crate) fn scan(root: &Path, options: &Options, selection: Selection<'_>) -> Result<Plan> {
+    let full = matches!(selection, Selection::All);
+    let compress_level = options.compress_level.filter(|_| full);
     if compress_level.is_some()
         && !cfg!(any(
             target_os = "macos",
@@ -70,7 +77,11 @@ pub(crate) fn scan(root: &Path, options: &Options, selection: Option<&[PathBuf]>
         return Err("large-file compression is unsupported on this platform".into());
     }
 
-    let tools = rules::ToolFilter::new(&options.only);
+    let tools = if matches!(selection, Selection::Reclaim(_)) && options.only.is_empty() {
+        rules::ToolFilter::Outputs
+    } else {
+        rules::ToolFilter::new(&options.only)
+    };
     let given_root = std::path::absolute(root).ok();
     let root = root
         .canonicalize()
@@ -98,7 +109,7 @@ pub(crate) fn scan(root: &Path, options: &Options, selection: Option<&[PathBuf]>
         cutoff: protection::Cutoff::new(options.older_than),
     };
 
-    let review = selection.is_none().then_some(ReviewOptions {
+    let review = full.then_some(ReviewOptions {
         threshold: options.large,
         compress_level,
     });
@@ -134,8 +145,10 @@ pub(crate) fn scan(root: &Path, options: &Options, selection: Option<&[PathBuf]>
         compressions,
         compression_enabled: compress_level.is_some(),
     };
-    if let Some(paths) = selection {
-        plan = plan.select(paths, given_root.as_deref())?;
+    match selection {
+        Selection::All => (),
+        Selection::Paths(paths) => plan = plan.select(paths, given_root.as_deref())?,
+        Selection::Reclaim(bytes) => plan.reclaim(bytes)?,
     }
     Reporter::new(std::io::stdout().lock(), options.json, options.verbose).preview(
         &plan,

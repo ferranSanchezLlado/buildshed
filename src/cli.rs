@@ -88,7 +88,7 @@ struct Clean {
     /// ignored; `..` is rejected, never resolved. Letter case and Unicode
     /// normalization must match the preview exactly, even on filesystems that
     /// ignore them.
-    #[arg(long, value_name = "PATH", conflicts_with = "compress")]
+    #[arg(long, value_name = "PATH", conflicts_with_all = ["compress", "reclaim"])]
     candidate: Vec<PathBuf>,
 }
 
@@ -132,6 +132,13 @@ struct ScanArgs {
         )
     )]
     only: Vec<String>,
+    /// Select the fewest outputs totaling at least SIZE (e.g. `5GiB`).
+    ///
+    /// Counts logical bytes, not free disk space. Fails before cleanup if
+    /// there isn't enough. Skips file review and excludes worktrees unless
+    /// explicitly selected with --only.
+    #[arg(long, value_name = "SIZE", value_parser = parse_goal, conflicts_with_all = ["large", "compress"])]
+    reclaim: Option<u64>,
     /// Report files at or above SIZE for review; also the compression threshold (e.g. `50MiB`).
     #[arg(long, value_name = "SIZE", default_value = "50MiB", value_parser = parse_size)]
     large: u64,
@@ -153,7 +160,19 @@ impl ScanArgs {
             compress_level: self.compress,
             json,
         };
+        let selection = match (selection, self.reclaim) {
+            (Some(paths), _) => scan::Selection::Paths(paths),
+            (_, Some(bytes)) => scan::Selection::Reclaim(bytes),
+            _ => scan::Selection::All,
+        };
         scan::scan(&self.root, &options, selection)
+    }
+}
+
+fn parse_goal(text: &str) -> std::result::Result<u64, String> {
+    match parse_size(text)? {
+        0 => Err("expected a positive size (e.g. 5GiB)".into()),
+        bytes => Ok(bytes),
     }
 }
 

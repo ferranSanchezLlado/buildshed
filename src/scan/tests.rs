@@ -36,7 +36,7 @@ fn preview(
         compress_level,
         json: false,
     };
-    scan::scan(root, &options, None)
+    scan::scan(root, &options, scan::Selection::All)
 }
 
 /// Candidates (`None`) and protected paths in discovery order.
@@ -271,7 +271,7 @@ fn worktree_activity_is_revalidated_after_planning() {
         compress_level: None,
         json: false,
     };
-    let plan = scan::scan(&owner, &options, None).unwrap();
+    let plan = scan::scan(&owner, &options, scan::Selection::All).unwrap();
     assert!(matches!(
         plan.candidates.as_slice(),
         [Candidate::Worktree(_)]

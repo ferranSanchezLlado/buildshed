@@ -1,6 +1,8 @@
 //! Narrowing a run with `--only` tools and explicit `--candidate` paths.
 
-use crate::common::{candidate_paths, cargo_output, node_output, run, run_ok, scan_json};
+use crate::common::{
+    candidate_paths, cargo_output, linked, node_output, repo, run, run_ok, scan_json,
+};
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -27,6 +29,82 @@ fn only_takes_a_comma_list_or_repeats() {
     let both = [Path::new("app/target"), Path::new("web/node_modules")];
     assert_eq!(only(&["--only", "cargo,node"]), both);
     assert_eq!(only(&["--only", "cargo", "--only", "node"]), both);
+}
+
+#[test]
+fn reclaim_minimizes_count_then_chooses_the_smallest_sufficient_last_output() {
+    let temp = tempdir().unwrap();
+    let root = temp.path();
+    cargo_output(&root.join("huge"), 100);
+    node_output(&root.join("medium"), 80);
+    cargo_output(&root.join("b"), 24);
+    cargo_output(&root.join("a"), 24);
+    cargo_output(&root.join("small"), 23);
+    cargo_output(&root.join("protected"), 124);
+    fs::write(root.join("protected/target/.purgokeep"), "").unwrap();
+
+    let rows = scan_json(root, &["--reclaim", "124B"]);
+    assert_eq!(
+        candidate_paths(&rows),
+        [Path::new("huge/target"), Path::new("a/target")]
+    );
+    let summary = rows.last().unwrap();
+    assert_eq!(summary["bytes"], 124);
+    assert_eq!(summary["protected"], 1);
+    assert_eq!(
+        candidate_paths(&scan_json(root, &["--reclaim", "70B"])),
+        [Path::new("medium/node_modules")]
+    );
+    run_ok("clean", root, &["--reclaim", "124B"]);
+    assert!(!root.join("huge/target").exists());
+    assert!(!root.join("a/target").exists());
+    for path in [
+        "medium/node_modules",
+        "b/target",
+        "small/target",
+        "protected/target",
+    ] {
+        assert!(root.join(path).exists(), "{path}");
+    }
+}
+
+#[test]
+fn reclaim_refuses_shortfalls_and_incompatible_requests_before_deletion() {
+    let temp = tempdir().unwrap();
+    let root = temp.path();
+    cargo_output(root, 1023);
+    node_output(&root.join("other"), 2048);
+    let output = run("clean", root, &["--only", "cargo", "--reclaim", "1KiB"]);
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("1023 B eligible"));
+    for extra in [
+        "--candidate=target",
+        "--compress",
+        "--large=1MiB",
+        "--older-than=7d",
+    ] {
+        assert!(
+            !run("clean", root, &["--reclaim=1B", extra])
+                .status
+                .success()
+        );
+    }
+    assert!(!run("clean", root, &["--reclaim=0B"]).status.success());
+    assert!(root.join("target").exists());
+    assert!(root.join("other/node_modules").exists());
+}
+
+#[test]
+fn reclaim_only_considers_worktrees_when_explicitly_requested() {
+    let temp = tempdir().unwrap();
+    let owner = temp.path().join("repo");
+    let checkout = temp.path().join("linked");
+    repo(&owner);
+    linked(&owner, &checkout, "topic");
+    assert!(!run("clean", &owner, &["--reclaim=1B"]).status.success());
+    assert!(checkout.join(".git").exists());
+    let rows = scan_json(&owner, &["--reclaim=1B", "--only=worktree"]);
+    assert_eq!(rows[0]["type"], "worktree");
 }
 
 #[test]
