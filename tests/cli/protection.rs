@@ -181,36 +181,40 @@ fn a_bundle_is_refused_as_the_scan_root_and_above_it() {
 
 /// Packages ship files that look like build outputs, a whole `node_modules` included.
 #[test]
-fn nothing_inside_an_unclaimed_virtualenv_is_a_candidate() {
-    let temp = tempdir().unwrap();
-    let root = temp.path();
-    let shipped = "env/lib/python3.14/site-packages/pkg/templates/node";
-    node_output(&root.join(shipped), 16);
-    assert_eq!(
-        candidates(root),
-        [root
-            .join(shipped)
-            .join("node_modules")
-            .strip_prefix(root)
-            .unwrap()]
-    );
-    write(&root.join("env/pyvenv.cfg"), "");
-    let report = run_ok("clean", root, &["--verbose"]);
-    assert!(
-        report.contains("\"env\"  [virtualenv without a known way to recreate it]"),
-        "{report}"
-    );
-    assert!(
-        root.join(shipped)
-            .join("node_modules/lib/index.js")
-            .exists()
-    );
-    for start in ["env", shipped] {
-        let report = run_ok("clean", &root.join(start), &["--verbose"]);
-        assert!(
-            report.contains("\".\"  [inside a virtualenv or an installed package]"),
-            "{start}: {report}"
+fn nothing_inside_an_unclaimed_environment_is_a_candidate() {
+    for marker in ["env/pyvenv.cfg", "env/conda-meta/history"] {
+        let temp = tempdir().unwrap();
+        let root = temp.path();
+        let shipped = "env/lib/python3.14/site-packages/pkg/templates/node";
+        node_output(&root.join(shipped), 16);
+        assert_eq!(
+            candidates(root),
+            [root
+                .join(shipped)
+                .join("node_modules")
+                .strip_prefix(root)
+                .unwrap()]
         );
+        write(&root.join(marker), "");
+        let report = run_ok("clean", root, &["--verbose"]);
+        assert!(
+            report.contains(
+                "\"env\"  [virtualenv or Conda environment without a known way to recreate it]"
+            ),
+            "{report}"
+        );
+        assert!(
+            root.join(shipped)
+                .join("node_modules/lib/index.js")
+                .exists()
+        );
+        for start in ["env", shipped] {
+            let report = run_ok("clean", &root.join(start), &["--verbose"]);
+            assert!(
+                report.contains("\".\"  [inside an installed environment or package]"),
+                "{start}: {report}"
+            );
+        }
     }
 }
 

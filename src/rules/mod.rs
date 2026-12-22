@@ -409,6 +409,8 @@ const RULES: &[(&str, Rule)] = &[
     ),
     ("cocoapods", Rule::Check(cocoapods::recognize)),
     ("pixi", Rule::Check(pixi::recognize)),
+    // After Pixi, whose environments are Conda's too.
+    ("python", Rule::Holding(&["conda-meta"], python::conda)),
     ("ruby", Rule::Check(bundler::recognize)),
     ("dart", Rule::Check(dart::recognize)),
     (
@@ -489,6 +491,11 @@ pub(crate) fn installed_package(dir: &Path) -> bool {
             dir.file_name().and_then(OsStr::to_str),
             Some(".cache" | ".vite")
         )
+}
+
+/// Whether `dir` is a virtualenv or a Conda environment.
+pub(crate) fn environment(dir: &Path) -> bool {
+    file(dir, "pyvenv.cfg") || file(dir, python::CONDA_HISTORY)
 }
 
 /// Exact filenames that mark a project; a nested one protects build output.

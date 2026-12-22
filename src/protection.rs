@@ -223,12 +223,14 @@ impl fmt::Display for Protection {
             Self::ApplicationBundle => "application bundle",
             Self::Unreadable => "unreadable",
             Self::SeparateCheckout => "separate Git checkout; scan it directly",
-            Self::Virtualenv => "virtualenv without a known way to recreate it",
+            Self::Virtualenv => {
+                "virtualenv or Conda environment without a known way to recreate it"
+            }
             Self::ReleaseBuild => "holds an Android release or its debug symbols",
             Self::SavedSettings => "may hold settings saved by menuconfig",
             Self::MissingSource => "holds bytecode without its source file",
             Self::GlobalInstall => "globally installed tools, not a project",
-            Self::InstalledPackage => "inside a virtualenv or an installed package",
+            Self::InstalledPackage => "inside an installed environment or package",
             Self::LargeFile => "large file",
             Self::LooksGenerated => "looks generated",
             Self::InterruptedRun => "left by an interrupted run",

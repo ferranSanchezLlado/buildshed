@@ -104,7 +104,7 @@ pub(crate) fn scan(root: &Path, options: &Options, selection: Selection<'_>) -> 
     // The walk stops at these when it meets them below the root.
     let installed = root
         .ancestors()
-        .any(|dir| rules::installed_package(dir) || rules::file(dir, "pyvenv.cfg"));
+        .any(|dir| rules::installed_package(dir) || rules::environment(dir));
     let root_protection = if inherited_keep {
         Some(Protection::KeepMarker)
     } else {

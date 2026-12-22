@@ -66,6 +66,17 @@ fn virtualenv(ctx: &Context<'_>) -> std::io::Result<Match> {
     })
 }
 
+/// Conda's log of every change to an environment, which it needs to find one.
+pub(super) const CONDA_HISTORY: &str = "conda-meta/history";
+
+/// Claims every Conda environment for the same reason as [`virtualenv`], and
+/// offers none: it can hold more than its `environment.yml` says, and variables
+/// that the user set.
+pub(super) fn conda(ctx: &Context<'_>) -> Option<Match> {
+    file(ctx.output, CONDA_HISTORY)
+        .then(|| Match::cache("recreate the Conda environment").protected(Protection::Virtualenv))
+}
+
 /// Parses the project's `pyproject.toml`, if it has a readable one.
 fn pyproject(project: &Path) -> Option<toml::Table> {
     let text = read_text(&project.join("pyproject.toml"), 1024 * 1024)?;
