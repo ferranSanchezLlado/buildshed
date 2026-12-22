@@ -234,3 +234,16 @@ fn a_round_trip_keeps_permissions_and_modification_time() {
     run_ok("unpack", &archive, &[]);
     assert_eq!(facts(&path), expected);
 }
+
+#[test]
+#[cfg(unix)]
+fn a_file_whose_archive_cannot_be_named_does_not_stop_the_scan() {
+    let tmp = tempdir().unwrap();
+    let long = "n".repeat(253);
+    for name in [long.as_str(), "short"] {
+        seeded(&tmp.path().join(name));
+    }
+    let report = run_ok("clean", tmp.path(), COMPRESS);
+    assert!(report.contains("Compressed 1 file"), "{report}");
+    assert!(tmp.path().join(long).exists());
+}

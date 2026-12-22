@@ -351,13 +351,12 @@ impl Walker<'_> {
             .symlink_metadata()
             .and_then(|metadata| metadata.modified())
             .map_or(true, |modified| self.scope.cutoff.is_recent(modified));
-        if recent
-            || compression::reserved(path)
-            || present(&destination).map_err(at(&destination))?
-        {
+        // A file that cannot be examined, or whose archive could not be named, is
+        // only reviewed.
+        if recent || compression::reserved(path) || present(&destination).unwrap_or(true) {
             return Ok(None);
         }
-        let Some(stamp) = Stamp::read(path).map_err(at(path))? else {
+        let Ok(Some(stamp)) = Stamp::read(path) else {
             return Ok(None);
         };
         if removal::protection_during_scan(&self.verified, dir, path).is_some()
