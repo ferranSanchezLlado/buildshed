@@ -26,6 +26,9 @@
 | fpm (Fortran) | `fpm` | One `build/<compiler>_<hash>/` | `fpm.toml` beside `build/`, plus an `*.o.digest` that fpm writes for each object. `build/dependencies/` stays, so a rebuild needs no network |
 | Leiningen | `leiningen` | `target/` | `project.clj`, plus Leiningen's own record in `stale/`. Built jars go too, as with Cargo |
 | ReScript | `rescript` | `lib/bs/`, `lib/ocaml/` | `rescript.json` or `bsconfig.json`, plus `compiler-info.json` (ReScript 12) or `.bsbuild` and `.sourcedirs.json` (11) in `lib/bs/`, and compiled `*.cmj` modules in `lib/ocaml/`. The rest of `lib/` stays, and so does the generated JavaScript |
+| Mill | `mill` | `out/` | `build.mill` or `build.sc`, plus Mill's `mill-profile.json` and `mill-chrome-profile.json`. Whatever the project's own tasks wrote there goes too |
+| Gleam | `gleam` | `build/` | `gleam.toml`, plus `packages/packages.toml`. Edits made to downloaded packages are lost, as with `node_modules/`, and so is what `gleam export` wrote |
+| Elm | `elm` | `elm-stuff/` | `elm.json`, plus the compiler's `d.dat`, `i.dat` and `o.dat` in a version directory |
 | Lean (Lake) | `lean` | `.lake/build/` | `lakefile.lean` or `lakefile.toml` above `.lake/`, plus the compiled `lib/` and `ir/`. Dependency checkouts in `.lake/packages/` stay; each one's own `.lake/build/` can match. A custom `buildDir` is not recognized. When `lake-manifest.json` names Mathlib, the hint starts with `lake exe cache get`, which downloads what would take hours to build |
 | Maven / sbt / Gradle | `maven`, `sbt`, `gradle` | `target/`, `build/` | Project manifest and tool-specific compiler or build metadata. Kotlin-only Gradle builds qualify with `classes/kotlin/main/` plus either `tmp/compileKotlin/previous-compilation-data.bin` or `kotlin/compileKotlin/cacheable/last-build.bin` with `shrunk-classpath-snapshot.bin` in `classpath-snapshot/` (Kotlin 2.4) or `cacheable/` (Kotlin 2.5). An APK, app bundle, `mapping.txt` or `native-debug-symbols.zip` of any variant but debug under `outputs/` keeps the directory: a new build does not reproduce what was shipped, and its crash reports need those files |
 | sbt meta-build | `sbt` | `project/target/` | `project/build.properties`, `build.sbt` in the project above, and the meta-build's `config-classes/` and `streams/` |
@@ -48,7 +51,7 @@
 | `--only` | Covers |
 |---|---|
 | `autoconf` | `autom4te.cache/` |
-| `bazel`, `cabal`, `cmake`, `dune`, `fpm`, `lean`, `leiningen`, `meson`, `purescript`, `rescript`, `shadow-cljs`, `stack`, `xcode`, `msbuild`, `zig` | The build outputs above, and Lean toolchains |
+| `bazel`, `cabal`, `cmake`, `dune`, `elm`, `fpm`, `gleam`, `lean`, `leiningen`, `meson`, `mill`, `purescript`, `rescript`, `shadow-cljs`, `stack`, `xcode`, `msbuild`, `zig` | The build outputs above, and Lean toolchains |
 | `cargo` | `target/`, a configured target directory, or the intermediate cache of a split build |
 | `cdk`, `cocoapods`, `pixi`, `platformio`, `vcpkg` | The outputs above |
 | `dart` | `.dart_tool/`, build_runner and Flutter test caches |

@@ -86,7 +86,9 @@ pub(crate) const TOOLS: &[&str] = &[
     "dart",
     "dotnet",
     "dune",
+    "elm",
     "fpm",
+    "gleam",
     "go",
     "gradle",
     "java",
@@ -95,6 +97,7 @@ pub(crate) const TOOLS: &[&str] = &[
     "leiningen",
     "maven",
     "meson",
+    "mill",
     "mix",
     "msbuild",
     "ninja",
@@ -501,6 +504,33 @@ const RULES: &[(&str, Rule)] = &[
     ),
     ("purescript", Rule::Check(purescript::recognize)),
     (
+        "mill",
+        Rule::build(
+            "out",
+            &["build.mill", "build.sc"],
+            &["mill-profile.json", "mill-chrome-profile.json"],
+            "mill __.compile",
+        ),
+    ),
+    (
+        "gleam",
+        Rule::cache(
+            "build",
+            &["gleam.toml"],
+            &["packages/packages.toml=[packages]"],
+            "gleam build",
+        ),
+    ),
+    (
+        "elm",
+        Rule::cache(
+            "elm-stuff",
+            &["elm.json"],
+            &["*/d.dat", "*/i.dat", "*/o.dat"],
+            "elm make <main module>",
+        ),
+    ),
+    (
         "r",
         Rule::cache(
             "*.Rcheck",
@@ -648,13 +678,15 @@ const PROJECT_MANIFESTS: &[&str] = &[
     "pixi.toml",
     "platformio.ini",
     "vcpkg.json",
-    // PureScript, shadow-cljs, fpm, ReScript
+    // PureScript, shadow-cljs, fpm, ReScript, Gleam, Elm. Mill copies its own into `out/`.
     "spago.yaml",
     "spago.dhall",
     "shadow-cljs.edn",
     "fpm.toml",
     "rescript.json",
     "bsconfig.json",
+    "gleam.toml",
+    "elm.json",
 ];
 
 /// Reports whether a filename marks a project, including .NET and Cabal project files.

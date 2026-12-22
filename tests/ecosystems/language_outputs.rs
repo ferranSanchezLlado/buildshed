@@ -47,6 +47,28 @@ const OUTPUTS: &[(&str, &str, &[&str])] = &[
     ),
     ("lib/ocaml", "rescript.json", &["Main.cmj", "Main.res"]),
     (
+        "out",
+        "build.mill",
+        &[
+            "mill-profile.json",
+            "mill-chrome-profile.json",
+            "mill-build/generatedScriptSources.dest/wrapped/build_/build.mill",
+        ],
+    ),
+    (
+        "build",
+        "gleam.toml",
+        &[
+            "packages/packages.toml=[packages]\n",
+            "packages/gleeunit/gleam.toml",
+        ],
+    ),
+    (
+        "elm-stuff",
+        "elm.json",
+        &["0.19.3/d.dat", "0.19.3/i.dat", "0.19.3/o.dat"],
+    ),
+    (
         "output",
         "spago.yaml",
         &[
