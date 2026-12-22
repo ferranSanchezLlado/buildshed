@@ -180,6 +180,42 @@ fn reviewed_files_say_why_they_are_not_compressed() {
 }
 
 #[test]
+#[cfg(unix)]
+fn by_default_files_from_1_mib_are_compressed_unless_a_link_points_to_them() {
+    use std::os::unix::fs::symlink;
+    let tmp = tempdir().unwrap();
+    let root = tmp.path();
+    for (name, bytes) in [
+        ("a.log", 3 << 20),
+        ("b.log", 1 << 20),
+        ("c.log", 1 << 20),
+        ("d.log", 1 << 20),
+        ("small.log", (1 << 20) - 1),
+        ("linked.log", 1 << 20),
+        ("big.log", 50 << 20),
+    ] {
+        fs::write(root.join(name), vec![b'x'; bytes]).unwrap();
+    }
+    fs::create_dir(root.join("dir")).unwrap();
+    symlink("../linked.log", root.join("dir/latest")).unwrap();
+    symlink("dir/latest", root.join("indirect")).unwrap();
+    symlink("big.log", root.join("big")).unwrap();
+    let report = run_ok("clean", root, &["--compress"]);
+    let preview = "\
+REVIEW       50.0 MiB  \"big.log\"  [a symbolic link points to it]
+COMPRESS      6.0 MiB  4 files like \"a.log\"  [level 3]
+0 candidates, 0 B
+4 compression candidates
+4 grouped (use -v to list)
+";
+    assert!(report.starts_with(preview), "{report}");
+    assert!(report.contains("Compressed 4 files"), "{report}");
+    for kept in ["small.log", "dir/latest", "indirect", "big"] {
+        assert!(root.join(kept).exists(), "{kept}");
+    }
+}
+
+#[test]
 #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 fn keep_marker_protects_files_from_compression() {
     let tmp = tempdir().unwrap();

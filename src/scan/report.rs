@@ -1,6 +1,6 @@
 //! Preview and cleanup records, as aligned text lines or versioned JSON Lines.
 
-use super::{Plan, plan::Candidate};
+use super::{LARGE, Plan, plan::Candidate};
 use crate::{Result, protection::Protection};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -14,7 +14,8 @@ use std::{
 };
 
 /// In text, more than [`UNGROUPED`] outputs below this size with the same hint
-/// share one row, so that they do not bury the large ones.
+/// share one row, so that they do not bury the large ones. So do files to
+/// compress below [`LARGE`].
 const SMALL: u64 = 1 << 20;
 const UNGROUPED: usize = 3;
 
@@ -130,13 +131,15 @@ pub(super) enum Event<'a> {
         bytes: u64,
         hint: &'a str,
     },
-    /// Text only: small outputs with the same hint, named by the largest.
+    /// Text only: small rows with the same label and hint, named by the largest.
     Group {
+        label: &'a str,
+        what: &'a str,
         count: usize,
         #[serde(serialize_with = "path_record")]
         path: &'a Path,
         bytes: u64,
-        hint: &'a str,
+        hint: Cow<'a, str>,
     },
     Worktree {
         #[serde(serialize_with = "path_record")]
@@ -222,6 +225,8 @@ impl fmt::Display for Event<'_> {
                 write!(f, "  [{hint}]")
             }
             Self::Group {
+                label,
+                what,
                 count,
                 path,
                 bytes,
@@ -230,7 +235,7 @@ impl fmt::Display for Event<'_> {
                 let size = Size((*bytes).into());
                 write!(
                     f,
-                    "CANDIDATE  {size:>10}  {count} small outputs like {path:?}  [{hint}]"
+                    "{label:<10} {size:>10}  {count} {what} like {path:?}  [{hint}]"
                 )
             }
             Self::Worktree {
@@ -336,19 +341,26 @@ fn sort(rows: &mut [Row<'_>]) {
     rows.sort_by_key(|&(bytes, path, _)| (Reverse(bytes), path.as_os_str()));
 }
 
-/// Merge sorted rows of small outputs by hint. Returns how many were merged.
+/// Merge sorted small rows by label and hint. Returns how many were merged.
 fn group_small(rows: &mut Vec<Row<'_>>) -> usize {
-    let mut small = BTreeMap::<&str, Vec<Row<'_>>>::new();
+    let mut small = BTreeMap::<_, Vec<Row<'_>>>::new();
     let mut grouped = 0;
     for row in std::mem::take(rows) {
-        match row.2 {
+        let key = match row.2 {
             Event::Candidate { hint, .. } if row.0 < SMALL => {
-                small.entry(hint).or_default().push(row);
+                ("CANDIDATE", "small outputs", Cow::from(hint))
             }
-            _ => rows.push(row),
-        }
+            Event::Compress { level, .. } if row.0 < LARGE => {
+                ("COMPRESS", "files", format!("level {level}").into())
+            }
+            _ => {
+                rows.push(row);
+                continue;
+            }
+        };
+        small.entry(key).or_default().push(row);
     }
-    for (hint, group) in small {
+    for ((label, what, hint), group) in small {
         let count = group.len();
         if count <= UNGROUPED {
             rows.extend(group);
@@ -358,6 +370,8 @@ fn group_small(rows: &mut Vec<Row<'_>>) -> usize {
         let bytes = group.iter().map(|row| row.0).sum();
         let path = group[0].1;
         let event = Event::Group {
+            label,
+            what,
             count,
             path,
             bytes,
@@ -403,7 +417,7 @@ impl<W: Write> Reporter<W> {
     ///
     /// JSON always includes protected records, before the sized ones. Text lists
     /// them after the sized records when verbose; otherwise it only counts them
-    /// and groups small outputs.
+    /// and groups small ones.
     pub(super) fn preview(&mut self, plan: &Plan, preview: &Preview, age: Duration) -> Result<()> {
         let root = &plan.scope.root;
         let mut sized: Vec<_> = plan
@@ -455,10 +469,7 @@ impl<W: Write> Reporter<W> {
         })?;
         if brief {
             if grouped > 0 {
-                writeln!(
-                    self.writer,
-                    "{grouped} small outputs grouped (use -v to list)"
-                )?;
+                writeln!(self.writer, "{grouped} grouped (use -v to list)")?;
             }
             // Fresh outputs are the usual first-run surprise; say how to include them.
             let recent = preview
@@ -680,7 +691,7 @@ mod tests {
                 "CANDIDATE     1.0 MiB  \"0.o\"  [compiler object]\n",
                 "REVIEW            5 B  \"notes\"  [large file]\n",
                 "5 candidates, 2.0 MiB\n",
-                "4 small outputs grouped (use -v to list)\n",
+                "4 grouped (use -v to list)\n",
             )
         );
         for (plan, json, verbose) in [

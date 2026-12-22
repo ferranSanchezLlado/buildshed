@@ -200,6 +200,7 @@ pub(crate) enum Protection {
     ArchiveNameUnavailable,
     ArchiveNotIgnored,
     UnsupportedMetadata,
+    LinkTarget,
 }
 
 impl fmt::Display for Protection {
@@ -239,6 +240,7 @@ impl fmt::Display for Protection {
             Self::ArchiveNameUnavailable => "its .zst name is taken or invalid",
             Self::ArchiveNotIgnored => "its .zst would not be ignored by Git",
             Self::UnsupportedMetadata => "unsupported links, permissions or attributes",
+            Self::LinkTarget => "a symbolic link points to it",
         })
     }
 }

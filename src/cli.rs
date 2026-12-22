@@ -193,10 +193,11 @@ struct ScanArgs {
     /// explicitly selected with --only.
     #[arg(long, value_name = "SIZE", value_parser = parse_goal, conflicts_with_all = ["large", "compress"])]
     reclaim: Option<u64>,
-    /// List files of at least SIZE (e.g. `1GiB`) for review, or compress them with --compress.
-    #[arg(long, value_name = "SIZE", default_value = "50MiB", value_parser = parse_size)]
-    large: u64,
-    /// Let `clean` compress large files with zstd at LEVEL 1–10 (default 3; write `--compress=7`).
+    /// List files of at least SIZE (default 50MiB) for review; with --compress,
+    /// compress files of at least SIZE (default 1MiB).
+    #[arg(long, value_name = "SIZE", value_parser = parse_size)]
+    large: Option<u64>,
+    /// Let `clean` compress files with zstd at LEVEL 1–10 (default 3; write `--compress=7`).
     #[arg(long, value_name = "LEVEL", num_args = 0..=1, require_equals = true, default_missing_value = "3", value_parser = clap::value_parser!(u8).range(1..=10))]
     compress: Option<u8>,
     /// List every small output and protected path.

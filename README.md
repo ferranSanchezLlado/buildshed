@@ -46,7 +46,7 @@ When more than three outputs under 1 MiB share a hint, they share one row:
 ```console
 CANDIDATE    17.3 MiB  347 small outputs like "flask/tests/__pycache__"  [rebuild this directory from its Python source files]
 459 candidates, 7.1 GiB
-413 small outputs grouped (use -v to list)
+413 grouped (use -v to list)
 ```
 
 ## What it finds
@@ -131,8 +131,8 @@ scanning one worktree never touches its siblings.
 | `CANDIDATE` | Recognized output that `clean` deletes. The hint shows how to rebuild it. |
 | `WORKTREE` | Stale linked worktree. Removal keeps its branch. |
 | `PROTECTED` | Kept, with the first reason, such as `[keep marker]`, `[application bundle]`, `[unreadable]` or `[separate Git checkout; scan it directly]`. Listed with `-v`; otherwise only counted. |
-| `REVIEW` | Informational only: a file at or above `--large` (default 50 MiB), or one that looks generated, such as `.DS_Store`. With `--compress`, the reason says why a large file stays, such as `[its .zst would not be ignored by Git]`. |
-| `COMPRESS` | With `--compress`: `clean` archives this file. |
+| `REVIEW` | Informational only: a file at or above `--large` (default 50 MiB), or one that looks generated, such as `.DS_Store`. With `--compress`, the reason says why a large file stays, such as `[its .zst would not be ignored by Git]`; smaller files stay without a row. |
+| `COMPRESS` | With `--compress`: `clean` archives this file. More than three files under 50 MiB share one row. |
 
 During `clean`, `DELETED` and `COMPRESSED` lines report each change.
 
@@ -150,7 +150,7 @@ During `clean`, `DELETED` and `COMPRESSED` lines report each change.
 | Skip the prompt (required without a terminal) | `buildshed clean ~/projects --yes` |
 | Stream JSON Lines for scripts | `buildshed ~/projects --json`, `buildshed clean ~/projects --yes --json` |
 | Review files of 1 GiB or more | `buildshed ~/projects --large 1GiB` |
-| Compress large files with zstd (level 1–10, default 3) | `buildshed clean ~/projects --compress=7` |
+| Compress files of 1 MiB or more with zstd (level 1–10, default 3) | `buildshed clean ~/projects --compress=7` |
 | Unpack what `clean` compressed and list what to rebuild | `buildshed restore ~/projects` |
 | Unpack one archive beside itself | `buildshed unpack logs/server.log.zst` |
 | Print a shell completion script (bash, zsh, fish, …) | `buildshed completions zsh` |
@@ -185,9 +185,9 @@ With `--compress`, a file is reported as `compressed` with the bytes `saved`, or
 
 ## Compressing and restoring
 
-`clean --compress` replaces each file at or above `--large` with a `.zst` beside it,
-and `restore` undoes that. It also lists what `clean` deleted, here in the session
-from the quick start:
+`clean --compress` replaces each file of 1 MiB or more with a `.zst` beside it (`--large`
+sets another size), and `restore` undoes that. It also lists what `clean` deleted, here
+in the session from the quick start:
 
 ```console
 $ buildshed clean projects --compress=7 --yes
@@ -214,7 +214,8 @@ A file is replaced only if its archive is at least 5% smaller, decodes byte for 
 and keeps its permissions, modification time and extended attributes, such as the
 download origin that macOS records. `restore` puts them back. Programs, sparse files
 and files with hard links, ACLs or file flags stay; on Windows, so do read-only files
-and those with alternate streams.
+and those with alternate streams. So does a file that a symbolic link in the scan points to;
+links from elsewhere dangle until `restore`.
 
 In a Git repository, both the file and its `.zst` must be ignored. Neither the archive
 nor the unpacked file may be open to more people: where a new file inherits other

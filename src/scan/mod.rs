@@ -36,12 +36,22 @@ use crate::{
     rules,
     vcs::worktrees,
 };
-use std::path::{Path, PathBuf};
+use std::{
+    collections::HashSet,
+    path::{Path, PathBuf},
+};
+
+/// Files of this size are listed for review.
+const LARGE: u64 = 50 << 20;
+
+/// Files of this size are worth an archive of their own.
+const COMPRESSIBLE: u64 = 1 << 20;
 
 /// Scan settings shared by previews and cleanup.
 pub(crate) struct Options {
-    /// Review files of at least this many bytes; also the compression threshold.
-    pub(crate) large: u64,
+    /// Review, or compress, files of at least this many bytes; by default
+    /// [`LARGE`] and [`COMPRESSIBLE`].
+    pub(crate) large: Option<u64>,
     /// Keep candidates modified within this long.
     pub(crate) older_than: std::time::Duration,
     /// Opt-in compression level.
@@ -122,12 +132,15 @@ pub(crate) fn scan(root: &Path, options: &Options, selection: Selection<'_>) -> 
         cutoff: protection::Cutoff::new(options.older_than),
     };
 
+    let review_from = options.large.unwrap_or(LARGE);
     let review = full.then_some(ReviewOptions {
-        threshold: options.large,
+        threshold: review_from,
+        compress_threshold: options.large.unwrap_or(COMPRESSIBLE),
         compress_level,
     });
     let mut candidates = Vec::new();
     let mut compressions = Vec::new();
+    let mut link_targets = HashSet::new();
     let mut preview = Preview::default();
     preview
         .protected
@@ -142,11 +155,22 @@ pub(crate) fn scan(root: &Path, options: &Options, selection: Selection<'_>) -> 
                 bytes,
                 reason,
             } => preview.reviews.push((path, bytes, reason)),
+            Finding::Link(target) => _ = link_targets.insert(target),
             Finding::Worktree(path, worktree) => {
                 scope.worktrees.insert(path, worktree);
             }
         }
     }
+    // Without its file, a link would dangle until `restore`.
+    compressions.retain(|item| {
+        let (path, bytes) = (item.path.as_path(), item.stamp.bytes);
+        let linked = link_targets.contains(path);
+        if linked && bytes >= review_from {
+            let reason = Protection::LinkTarget;
+            preview.reviews.push((path.to_owned(), bytes, reason));
+        }
+        !linked
+    });
     let mut plan = Plan {
         scope,
         candidates,

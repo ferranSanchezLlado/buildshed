@@ -67,6 +67,8 @@ pub(super) enum Finding {
         bytes: u64,
         reason: Protection,
     },
+    /// What a symbolic link points to beneath the root.
+    Link(PathBuf),
     /// A linked worktree the walk entered, by absolute path.
     Worktree(PathBuf, LinkedWorktree),
 }
@@ -77,7 +79,7 @@ impl Finding {
         match self {
             Self::Candidate(item) => item.path(root),
             Self::Compression(item) => item.path.as_path(),
-            Self::Protected { path, .. } | Self::Review { path, .. } => path,
+            Self::Protected { path, .. } | Self::Review { path, .. } | Self::Link(path) => path,
             Self::Worktree(path, _) => display_path(root, path),
         }
     }
@@ -94,8 +96,10 @@ type Findings = Result<Vec<Found>>;
 /// Settings for review-only and compression findings; absent when cleaning a selection.
 #[derive(Clone, Copy)]
 pub(super) struct ReviewOptions {
-    /// Files at least this large are reviewed and, if enabled, compressed.
+    /// Files at least this large are reviewed.
     pub(super) threshold: u64,
+    /// Files at least this large are compressed, if enabled.
+    pub(super) compress_threshold: u64,
     pub(super) compress_level: Option<u8>,
 }
 
@@ -270,6 +274,15 @@ impl Walker<'_> {
                 .map(Found::Finding)
                 .into_iter()
                 .collect()),
+            EntryKind::Symlink
+                if review.is_some_and(|(options, _)| options.compress_level.is_some()) =>
+            {
+                let target = path.canonicalize().unwrap_or_default();
+                let inside = target.strip_prefix(&self.scope.root).into_iter();
+                Ok(inside
+                    .map(|target| Found::Finding(Finding::Link(target.to_owned())))
+                    .collect())
+            }
             _ => Ok(Vec::new()),
         }
     }
@@ -351,14 +364,17 @@ impl Walker<'_> {
         };
         let large = bytes >= options.threshold;
         let temporary = compression::temporary(path);
-        if !large && !temporary && !review.matches(dir, name) {
+        let listed = large || temporary || review.matches(dir, name);
+        let level = options
+            .compress_level
+            .filter(|_| bytes >= options.compress_threshold.max(1));
+        if !listed && level.is_none() {
             return Ok(None);
         }
-        let reason = match options.compress_level {
+        let reason = match level {
             _ if temporary => Protection::InterruptedRun,
-            _ if !large => Protection::LooksGenerated,
             Some(_) if !compressible => Protection::ExcludedFromCleanup,
-            Some(level) if bytes != 0 => match self.compression_stamp(path) {
+            Some(level) => match self.compression_stamp(path) {
                 Ok(stamp) => {
                     return Ok(Some(Finding::Compression(CompressionCandidate {
                         path: self.relative(path)?,
@@ -368,9 +384,10 @@ impl Walker<'_> {
                 }
                 Err(reason) => reason,
             },
-            _ => Protection::LargeFile,
+            None if large => Protection::LargeFile,
+            None => Protection::LooksGenerated,
         };
-        Ok(Some(Finding::Review {
+        Ok(listed.then_some(Finding::Review {
             path: path.strip_prefix(&self.scope.root)?.to_owned(),
             bytes,
             reason,

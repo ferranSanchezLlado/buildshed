@@ -29,7 +29,7 @@ fn preview(
     compress_level: Option<u8>,
 ) -> crate::Result<scan::Plan> {
     let options = scan::Options {
-        large: large_mib * 1024 * 1024,
+        large: Some(large_mib * 1024 * 1024),
         older_than: age(older_than_days),
         verbose: false,
         only: Vec::new(),
@@ -60,7 +60,10 @@ fn findings(
         match finding {
             Finding::Candidate(item) => found.push((item.path(&root).to_owned(), None)),
             Finding::Protected { path, reason } => found.push((path, Some(reason))),
-            Finding::Compression(_) | Finding::Review { .. } | Finding::Worktree(..) => (),
+            Finding::Compression(_)
+            | Finding::Review { .. }
+            | Finding::Link(_)
+            | Finding::Worktree(..) => (),
         }
     }
     found
@@ -235,7 +238,7 @@ fn worktree_activity_is_revalidated_after_planning() {
     link(&owner, &checkout);
     // A tiny non-zero age keeps the check active; zero would disable it.
     let options = scan::Options {
-        large: 50 << 20,
+        large: None,
         older_than: std::time::Duration::from_nanos(1),
         verbose: false,
         only: Vec::new(),
