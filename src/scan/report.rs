@@ -5,11 +5,17 @@ use crate::{Result, protection::Protection};
 use serde::Serialize;
 use std::{
     cmp::Reverse,
+    collections::BTreeMap,
     fmt,
     io::Write,
     path::{Path, PathBuf},
     time::Duration,
 };
+
+/// In text, more than [`UNGROUPED`] outputs below this size with the same hint
+/// share one row, so that they do not bury the large ones.
+const SMALL: u64 = 1 << 20;
+const UNGROUPED: usize = 3;
 
 /// Preview records that are not part of the [`Plan`], in discovery order.
 #[derive(Default)]
@@ -101,6 +107,14 @@ pub(super) enum Event<'a> {
         bytes: u64,
         hint: &'a str,
     },
+    /// Text only: small outputs with the same hint, named by the largest.
+    Group {
+        count: usize,
+        #[serde(serialize_with = "path_record")]
+        path: &'a Path,
+        bytes: u64,
+        hint: &'a str,
+    },
     Worktree {
         #[serde(serialize_with = "path_record")]
         path: &'a Path,
@@ -175,6 +189,18 @@ impl fmt::Display for Event<'_> {
             Self::Candidate { path, bytes, hint } => {
                 sized(f, "CANDIDATE", *bytes, path)?;
                 write!(f, "  [{hint}]")
+            }
+            Self::Group {
+                count,
+                path,
+                bytes,
+                hint,
+            } => {
+                let size = Size((*bytes).into());
+                write!(
+                    f,
+                    "CANDIDATE  {size:>10}  {count} small outputs like {path:?}  [{hint}]"
+                )
             }
             Self::Worktree {
                 path,
@@ -265,6 +291,47 @@ impl<'a> Event<'a> {
     }
 }
 
+/// A sized record with its sort keys.
+type Row<'a> = (u64, &'a Path, Event<'a>);
+
+/// Largest first, ties by path.
+fn sort(rows: &mut [Row<'_>]) {
+    rows.sort_by_key(|&(bytes, path, _)| (Reverse(bytes), path.as_os_str()));
+}
+
+/// Merge sorted rows of small outputs by hint. Returns how many were merged.
+fn group_small(rows: &mut Vec<Row<'_>>) -> usize {
+    let mut small = BTreeMap::<&str, Vec<Row<'_>>>::new();
+    let mut grouped = 0;
+    for row in std::mem::take(rows) {
+        match row.2 {
+            Event::Candidate { hint, .. } if row.0 < SMALL => {
+                small.entry(hint).or_default().push(row);
+            }
+            _ => rows.push(row),
+        }
+    }
+    for (hint, group) in small {
+        let count = group.len();
+        if count <= UNGROUPED {
+            rows.extend(group);
+            continue;
+        }
+        grouped += count;
+        let bytes = group.iter().map(|row| row.0).sum();
+        let path = group[0].1;
+        let event = Event::Group {
+            count,
+            path,
+            bytes,
+            hint,
+        };
+        rows.push((bytes, path, event));
+    }
+    sort(rows);
+    grouped
+}
+
 impl<W: Write> Reporter<W> {
     /// Create a reporter, writing to `writer` in text or JSON Lines format.
     pub(super) fn new(writer: W, json: bool, verbose: bool) -> Self {
@@ -297,8 +364,9 @@ impl<W: Write> Reporter<W> {
 
     /// Write the preview: sized records largest first (ties by path), then totals.
     ///
-    /// JSON always includes protected records, before the sized ones; text lists
-    /// them after the sized records when verbose, and otherwise only counts them.
+    /// JSON always includes protected records, before the sized ones. Text lists
+    /// them after the sized records when verbose; otherwise it only counts them
+    /// and groups small outputs.
     pub(super) fn preview(&mut self, plan: &Plan, preview: &Preview, age: Duration) -> Result<()> {
         let root = &plan.scope.root;
         let mut sized: Vec<_> = plan
@@ -318,7 +386,9 @@ impl<W: Write> Reporter<W> {
                 (*bytes, path.as_path(), event)
             }))
             .collect();
-        sized.sort_by_key(|&(bytes, path, _)| (Reverse(bytes), path.as_os_str()));
+        sort(&mut sized);
+        let brief = !self.json && !self.verbose;
+        let grouped = if brief { group_small(&mut sized) } else { 0 };
         let protected = || {
             preview
                 .protected
@@ -345,7 +415,13 @@ impl<W: Write> Reporter<W> {
             compression_candidates: plan.compression_enabled.then_some(plan.compressions.len()),
             protected,
         })?;
-        if !self.json && !self.verbose {
+        if brief {
+            if grouped > 0 {
+                writeln!(
+                    self.writer,
+                    "{grouped} small outputs grouped (use -v to list)"
+                )?;
+            }
             // Fresh outputs are the usual first-run surprise; say how to include them.
             let recent = preview
                 .protected
@@ -537,6 +613,46 @@ mod tests {
             )),
             "{verbose}"
         );
+    }
+
+    #[test]
+    fn brief_text_groups_more_than_three_small_outputs_with_one_hint() {
+        let temp = tempfile::tempdir().unwrap();
+        let sizes = [SMALL, SMALL - 1, 20, 30, 10];
+        let files = |count| {
+            let named = sizes.iter().enumerate();
+            named
+                .map(|(i, &bytes)| (PathBuf::from(format!("{i}.o")), bytes))
+                .take(count)
+        };
+        let preview = Preview {
+            reviews: vec![(PathBuf::from("notes"), 5)],
+            ..Preview::default()
+        };
+        let five = plan(temp.path(), files(5));
+        // The group outweighs the file that is just too large for it.
+        assert_eq!(
+            render(&five, &preview, false, false),
+            concat!(
+                "CANDIDATE     1.0 MiB  4 small outputs like \"1.o\"  [compiler object]\n",
+                "CANDIDATE     1.0 MiB  \"0.o\"  [compiler object]\n",
+                "REVIEW            5 B  \"notes\"\n",
+                "5 candidates, 2.0 MiB\n",
+                "4 small outputs grouped (use -v to list)\n",
+            )
+        );
+        for (plan, json, verbose) in [
+            (&five, false, true),
+            (&five, true, false),
+            (&plan(temp.path(), files(4)), false, false),
+        ] {
+            let output = render(plan, &preview, json, verbose);
+            assert_eq!(
+                output.lines().count(),
+                plan.candidates.len() + 2,
+                "{output}"
+            );
+        }
     }
 
     #[test]

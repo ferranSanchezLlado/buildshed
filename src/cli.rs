@@ -147,7 +147,7 @@ struct ScanArgs {
     /// Archive large files with zstd at LEVEL 1–10 (default 3; write `--compress=7`). Preview only in `scan`.
     #[arg(long, value_name = "LEVEL", num_args = 0..=1, require_equals = true, default_missing_value = "3", value_parser = clap::value_parser!(u8).range(1..=10))]
     compress: Option<u8>,
-    /// Also list protected paths.
+    /// List every small output and protected path.
     #[arg(short, long)]
     verbose: bool,
 }
