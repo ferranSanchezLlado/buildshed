@@ -1,5 +1,6 @@
 //! Mix and rebar3 application output under `_build`.
-use super::{Context, Match, file, layout};
+use super::{Context, Match, directory, file, layout};
+use crate::protection::Protection;
 use std::{io::Read, path::Path};
 
 /// Matches one Mix app's build subtree, never the shared `_build` root.
@@ -21,7 +22,16 @@ pub(super) fn mix(ctx: &Context<'_>) -> Option<Match> {
         .any(|entry| {
             entry.file_name().to_string_lossy().ends_with(".beam") && beam_file(&entry.path())
         })
-        .then(|| Match::build("rerun mix compile"))
+        .then(|| {
+            let build = Match::build("rerun mix compile");
+            // Mix links `priv` to the project's own. In a real directory the
+            // running application may have stored uploads.
+            if directory(ctx.output, "priv") {
+                build.protected(Protection::UnexpectedEntry)
+            } else {
+                build
+            }
+        })
 }
 
 /// Matches a rebar3 `ebin` whose modules can all be rebuilt from this project's `src/`.
@@ -85,7 +95,17 @@ mod tests {
             name: "example",
             scope: project,
         };
-        assert!(mix(&ctx).is_some());
+        assert_eq!(mix(&ctx).unwrap().protection, None);
+        #[cfg(unix)]
+        {
+            fs::create_dir(project.join("priv")).unwrap();
+            std::os::unix::fs::symlink("../../../../priv", output.join("priv")).unwrap();
+            assert_eq!(mix(&ctx).unwrap().protection, None);
+            fs::remove_file(output.join("priv")).unwrap();
+        }
+        fs::create_dir(output.join("priv")).unwrap();
+        let kept = mix(&ctx).unwrap().protection;
+        assert_eq!(kept, Some(Protection::UnexpectedEntry));
         let elsewhere = project.join("elsewhere");
         ctx.scope = &elsewhere;
         assert!(mix(&ctx).is_none());
