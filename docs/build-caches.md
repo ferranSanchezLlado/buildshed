@@ -58,13 +58,13 @@
 | `--only` | Covers |
 |---|---|
 | `autoconf` | `autom4te.cache/` |
-| `bazel`, `buck2`, `cabal`, `cmake`, `dune`, `elm`, `fpm`, `gleam`, `lean`, `leiningen`, `meson`, `waf`, `mill`, `purescript`, `rescript`, `shadow-cljs`, `stack`, `xcode`, `xmake`, `msbuild`, `zig` | The build outputs above, and Lean toolchains |
+| `bazel`, `buck2`, `cabal`, `cmake`, `dune`, `elm`, `fpm`, `gleam`, `lean`, `leiningen`, `meson`, `mill`, `purescript`, `rescript`, `shadow-cljs`, `stack`, `waf`, `xcode`, `xmake`, `msbuild`, `zig` | The build outputs above, and Lean toolchains |
 | `cargo` | `target/`, a configured target directory, or the intermediate cache of a split build |
 | `cdk`, `cocoapods`, `pixi`, `platformio`, `vcpkg` | The outputs above |
 | `dart` | `.dart_tool/`, Flutter `build/`, build_runner and Flutter test caches |
 | `dotnet` | Restored `obj/` |
 | `go` | `vendor/`, but not those of Go itself. A module cache (`pkg/mod/`) stays, contents included |
-| `gradle`, `maven`, `sbt` | JVM build outputs above, JVM build outputs and Gradle distributions above |
+| `gradle`, `maven`, `sbt` | JVM build outputs and Gradle distributions above |
 | `esp-idf` | Downloaded components |
 | `godot` | `.godot/imported/` |
 | `java`, `ninja`, `object`, `scons`, `typescript` | Individual generated files (`.class`, Ninja logs, objects, `.sconsign.dblite`, `.tsbuildinfo`) |

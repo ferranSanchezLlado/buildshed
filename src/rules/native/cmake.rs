@@ -26,8 +26,17 @@ pub(in crate::rules) fn conventional(ctx: &Context<'_>) -> Option<Match> {
 fn build(output: &Path) -> Match {
     let settings = any(output, &["zephyr/.config", ".config", "sdkconfig"])
         || holds(output, |path| path.ends_with("zephyr/.config"), 2);
-    Match::build("configure and build with the project's CMake options")
-        .protected_if(settings, Protection::SavedSettings)
+    // Conan's toolchain goes with the build, and CMake's presets include it.
+    let conan = any(
+        output,
+        &["conan_toolchain.cmake", "generators/conan_toolchain.cmake"],
+    );
+    let hint = if conan {
+        "conan install, then configure and build with the project's CMake options"
+    } else {
+        "configure and build with the project's CMake options"
+    };
+    Match::build(hint).protected_if(settings, Protection::SavedSettings)
 }
 
 /// Matches any build directory whose cache records it and its in-scope source.
@@ -197,6 +206,15 @@ mod tests {
             scope: project,
         };
         assert_eq!(conventional(&ctx).unwrap().protection, None);
+        assert!(conventional(&ctx).unwrap().hint.starts_with("configure"));
+        fs::create_dir(output.join("generators")).unwrap();
+        fs::write(output.join("generators/conan_toolchain.cmake"), "").unwrap();
+        assert!(
+            conventional(&ctx)
+                .unwrap()
+                .hint
+                .starts_with("conan install")
+        );
         fs::create_dir(output.join("zephyr")).unwrap();
         fs::create_dir_all(output.join("mcuboot/zephyr")).unwrap();
         for settings in [
