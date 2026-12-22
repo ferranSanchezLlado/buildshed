@@ -1,6 +1,6 @@
 //! Safety guarantees that keep otherwise recognizable outputs from being deleted.
 
-use crate::common::{buildshed, cargo_project, clean, node_output, ok, run_ok};
+use crate::common::{buildshed, cargo_project, clean, node_output, ok, run_ok, write};
 use std::fs;
 use tempfile::tempdir;
 
@@ -161,4 +161,19 @@ fn other_version_control_systems_protect_their_checkouts() {
         let report = run_ok("clean", temp.path(), &[]);
         assert!(report.contains("Nothing to clean."), "{marker}: {report}");
     }
+}
+
+#[test]
+fn a_bundle_is_refused_as_the_scan_root_and_above_it() {
+    let temp = tempdir().unwrap();
+    let bundle = temp.path().join("Foo.app");
+    let project = bundle.join("Contents/Resources/project");
+    write(&bundle.join("Contents/Info.plist"), "");
+    cargo_project(&project);
+    for root in [&bundle, &project] {
+        let output = buildshed("clean", root, &[]).output().unwrap();
+        assert!(!output.status.success());
+        assert!(String::from_utf8_lossy(&output.stderr).contains("application bundle"));
+    }
+    assert!(project.join("target").exists());
 }

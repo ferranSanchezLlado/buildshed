@@ -117,9 +117,12 @@ pub(crate) fn application_bundle(dir: &Path) -> bool {
     }) && (crate::rules::file(dir, "Contents/Info.plist") || crate::rules::file(dir, "Info.plist"))
 }
 
-/// Rejects scan roots located inside repository metadata.
+/// Rejects scan roots located inside repository metadata, or in an application bundle.
 pub(crate) fn check_scan_root(root: &Path) -> Result<()> {
     for ancestor in root.ancestors() {
+        if application_bundle(ancestor) {
+            return Err(format!("refusing to scan an application bundle: {ancestor:?}").into());
+        }
         if ancestor.file_name().is_some_and(metadata_name)
             || (ancestor != root && administrative_dir(ancestor)?)
         {
