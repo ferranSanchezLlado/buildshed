@@ -155,7 +155,11 @@ impl Walker<'_> {
             _ => false,
         };
         let mut findings = Vec::new();
-        if allow_cleanup && entries.iter().any(|entry| entry.name == KEEP_MARKER) {
+        if allow_cleanup
+            && entries
+                .iter()
+                .any(|entry| entry.name.eq_ignore_ascii_case(KEEP_MARKER))
+        {
             findings = self.protected(dir, Protection::KeepMarker);
             allow_cleanup = false;
         }

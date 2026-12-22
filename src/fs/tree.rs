@@ -153,7 +153,7 @@ fn entry_size(
     parent: &EntryMetadata,
     kind: TreeKind,
 ) -> io::Result<Measurement> {
-    if name == KEEP_MARKER {
+    if name.eq_ignore_ascii_case(KEEP_MARKER) {
         return Ok(Protected(Protection::KeepMarker));
     }
     let worktree_pointer = kind == TreeKind::LinkedCheckoutRoot && name == ".git";
@@ -308,17 +308,12 @@ mod tests {
     }
 
     #[test]
-    fn nested_keep_marker_matches_exact_name_for_all_tree_kinds() {
+    fn nested_keep_marker_matches_in_any_case_for_all_tree_kinds() {
         let temp = tempfile::tempdir().unwrap();
         let nested = temp.path().join("nested");
         fs::create_dir(&nested).unwrap();
-        fs::write(nested.join(".BUILDSHEDKEEP"), [1]).unwrap();
-        assert!(matches!(
-            tree_size(temp.path(), TreeKind::Contents).unwrap(),
-            Bytes(Size { bytes: 1, .. })
-        ));
-        fs::remove_file(nested.join(".BUILDSHEDKEEP")).unwrap();
-        fs::create_dir(nested.join(KEEP_MARKER)).unwrap();
+        // A case-insensitive filesystem finds the marker under any spelling.
+        fs::create_dir(nested.join(".BuildshedKeep")).unwrap();
         for kind in [
             TreeKind::Contents,
             TreeKind::BuildOutput,
