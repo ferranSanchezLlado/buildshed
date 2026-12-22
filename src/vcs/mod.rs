@@ -196,27 +196,31 @@ fn verify(root: &Path) -> Result<()> {
         .and_then(git_path)
         .filter(|_| output.status.success())
         .ok_or_else(|| format!("could not verify Git worktree at {root:?}"))?;
-    readable_index(index)?;
     // Without an index nothing looks tracked. Only a repository that never stored
-    // an object, not even a borrowed one, is known to track nothing.
-    if !present(index)? {
+    // an object, not even a borrowed one, is known to track nothing. Objects that
+    // are gone or unreadable count as none, but the branches still name them.
+    if !index_exists(index)? {
         let objects = git(root, &["count-objects", "-v"], None)?;
         let text = String::from_utf8_lossy(&objects.stdout);
         let none = |line: &&str| matches!(*line, "count: 0" | "in-pack: 0");
-        if text.lines().filter(none).count() != 2 || text.contains("\nalternate: ") {
+        let refs = git(root, &["for-each-ref", "--count=1"], None)?;
+        if text.lines().filter(none).count() != 2
+            || text.contains("\nalternate: ")
+            || !refs.status.success()
+            || !refs.stdout.is_empty()
+        {
             return Err(format!("the Git index is missing: {index:?}").into());
         }
     }
     Ok(())
 }
 
-/// Git reports nothing tracked when it cannot read the index, which would make
-/// tracked files look deletable. A missing index is a repository with nothing
-/// staged; an index that exists but cannot be opened is an error.
-fn readable_index(index: &Path) -> Result<()> {
+/// Whether there is an index. One that cannot be opened is an error: Git then
+/// reports nothing tracked, which would make tracked files look deletable.
+fn index_exists(index: &Path) -> Result<bool> {
     match std::fs::File::open(index) {
-        Ok(_) => Ok(()),
-        Err(error) if error.kind() == io::ErrorKind::NotFound && !present(index)? => Ok(()),
+        Ok(_) => Ok(true),
+        Err(error) if error.kind() == io::ErrorKind::NotFound && !present(index)? => Ok(false),
         Err(error) => Err(format!("cannot read Git index {index:?}: {error}").into()),
     }
 }

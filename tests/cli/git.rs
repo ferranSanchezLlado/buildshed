@@ -96,5 +96,10 @@ fn a_commit_without_an_index_protects_ignored_outputs() {
     // A branch that cannot be read does not make the repository a new one.
     fs::write(root.join(".git/HEAD"), "ref: refs/heads/lost\n").unwrap();
     assert!(run_ok("clean", root, &[]).contains("Nothing to clean."));
+    // Neither do objects that a backup skipped: the branch still names one.
+    fs::write(root.join(".git/HEAD"), "ref: refs/heads/main\n").unwrap();
+    fs::remove_dir_all(root.join(".git/objects")).unwrap();
+    fs::create_dir(root.join(".git/objects")).unwrap();
+    assert!(run_ok("clean", root, &[]).contains("Nothing to clean."));
     assert!(root.join("target/release/app").exists());
 }
