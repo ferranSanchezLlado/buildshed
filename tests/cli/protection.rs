@@ -151,3 +151,14 @@ fn symlinked_project_file_is_not_dotnet_evidence() {
     symlink("obj/project.assets.json", root.join("fake.csproj")).unwrap();
     assert!(run_ok("scan", root, &[]).contains("0 candidates"));
 }
+
+#[test]
+fn other_version_control_systems_protect_their_checkouts() {
+    for marker in [".sl", ".pijul", ".fslckout", "_FOSSIL_"] {
+        let temp = tempdir().unwrap();
+        cargo_project(temp.path());
+        fs::write(temp.path().join(marker), "").unwrap();
+        let report = run_ok("clean", temp.path(), &[]);
+        assert!(report.contains("Nothing to clean."), "{marker}: {report}");
+    }
+}

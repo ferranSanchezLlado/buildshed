@@ -39,8 +39,19 @@ use std::{
     sync::{Arc, Mutex, MutexGuard, PoisonError},
 };
 
-/// Metadata directories of version control systems other than Git.
-pub(crate) const OTHER_VCS: [&str; 5] = [".hg", ".svn", ".bzr", "_darcs", ".jj"];
+/// Metadata of version control systems other than Git, including Sapling,
+/// Pijul and Fossil. CVS is left out: its `CVS` could be any directory.
+pub(crate) const OTHER_VCS: [&str; 9] = [
+    ".hg",
+    ".svn",
+    ".bzr",
+    "_darcs",
+    ".jj",
+    ".sl",
+    ".pijul",
+    ".fslckout",
+    "_FOSSIL_",
+];
 
 /// Caches repository checks while discovering paths that may be modified.
 #[derive(Default)]
