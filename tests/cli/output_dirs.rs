@@ -4,6 +4,29 @@ use crate::common::{buildshed, candidates, git, ok, write};
 use std::{fs, path::Path};
 use tempfile::tempdir;
 
+/// A target directory that Cargo created, and therefore tagged.
+fn cargo_created(output: &Path) {
+    write(&output.join(".rustc_info.json"), "{}");
+    let tag = "Signature: 8a477f597d28d172789f06886806bc55\n";
+    write(&output.join("CACHEDIR.TAG"), tag);
+}
+
+#[test]
+fn a_directory_that_existed_before_it_became_cargos_target_stays() {
+    let temp = tempdir().unwrap();
+    let root = temp.path();
+    write(&root.join("Cargo.toml"), "[package]\nname='app'\n");
+    write(
+        &root.join(".cargo/config.toml"),
+        "[build]\ntarget-dir='web'\n",
+    );
+    write(&root.join("web/index.js"), "source");
+    write(&root.join("web/.rustc_info.json"), "{}");
+    assert!(candidates(root).is_empty());
+    cargo_created(&root.join("web"));
+    assert_eq!(candidates(root), [Path::new("web")]);
+}
+
 #[test]
 fn configured_and_environment_cargo_target_dirs_clean_only_the_selected_output() {
     let temp = tempdir().unwrap();
@@ -26,7 +49,7 @@ fn configured_and_environment_cargo_target_dirs_clean_only_the_selected_output()
     let configured = project.join("artifacts");
     let default = project.join("target");
     for output in [&configured, &default] {
-        write(&output.join(".rustc_info.json"), "{}");
+        cargo_created(output);
     }
 
     // `buildshed` clears `CARGO_TARGET_DIR`; set it back only where a step needs it.
@@ -49,7 +72,7 @@ fn configured_and_environment_cargo_target_dirs_clean_only_the_selected_output()
     );
 
     let env_output = project.join("env-out");
-    write(&env_output.join(".rustc_info.json"), "{}");
+    cargo_created(&env_output);
     clean_with_target_dir(&outside, Some(&env_output));
     assert!(
         !env_output.exists(),
@@ -58,7 +81,7 @@ fn configured_and_environment_cargo_target_dirs_clean_only_the_selected_output()
     assert!(default.exists());
 
     let relative_output = project.join("relative-out");
-    write(&relative_output.join(".rustc_info.json"), "{}");
+    cargo_created(&relative_output);
     clean_with_target_dir(&outside, Some(Path::new("relative-out")));
     assert!(
         relative_output.exists(),
@@ -126,7 +149,7 @@ fn cargo_uses_legacy_config_and_environment_precedence_and_rejects_unknown_setti
     let config = root.join(".cargo/config");
     write(&config, "[build]\ntarget-dir='legacy'\n");
     for name in ["legacy", "modern", "target"] {
-        write(&root.join(name).join(".rustc_info.json"), "{}");
+        cargo_created(&root.join(name));
     }
     assert_eq!(candidates(root), [Path::new("legacy")]);
     ok(buildshed("clean", root, &[])

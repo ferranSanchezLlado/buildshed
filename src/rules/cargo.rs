@@ -9,7 +9,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use super::{Context, Match, directory, file, owner, plain_relative};
+use super::{Context, Match, directory, file, owner, plain_relative, python::has_valid_tag};
 
 const CONFIG_LIMIT: u64 = 128 * 1024;
 
@@ -47,6 +47,11 @@ pub(super) fn recognize(ctx: &Context<'_>) -> Option<Match> {
         }
         output_dir(project, cache, build.build_dir)?
     } else {
+        // Cargo tags a target directory only when it creates it, so an untagged
+        // one was the project's own, such as `target-dir = "web"`.
+        if target != project.join("target") && !has_valid_tag(ctx.output).unwrap_or(false) {
+            return None;
+        }
         target
     };
     (expected == ctx.output).then(|| Match::build("cargo build [--release]"))
