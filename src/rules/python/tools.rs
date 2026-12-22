@@ -1,6 +1,6 @@
 //! Individual tox environments; a container or generic virtualenv is insufficient.
 use crate::fs::read_regular;
-use crate::rules::{Context, Match, file, layout};
+use crate::rules::{Context, Match, any, file, layout};
 use std::path::Path;
 
 /// Matches `.tox/NAME` when tox's own metadata names this environment.
@@ -26,16 +26,8 @@ pub(crate) fn recognize(ctx: &Context<'_>) -> Option<Match> {
 
 /// tox reads `tox.ini`, `tox.toml`, or a `[tool.tox]` table in `pyproject.toml`.
 fn configures_tox(project: &Path) -> bool {
-    if file(project, "tox.ini") || file(project, "tox.toml") {
-        return true;
-    }
-    let Some(bytes) = read_regular(&project.join("pyproject.toml"), 1024 * 1024) else {
-        return false;
-    };
-    std::str::from_utf8(&bytes)
-        .ok()
-        .and_then(|text| text.parse::<toml::Table>().ok())
-        .is_some_and(|table| {
+    any(project, &["tox.ini", "tox.toml"])
+        || super::pyproject(project).is_some_and(|table| {
             table
                 .get("tool")
                 .and_then(|tool| tool.get("tox"))

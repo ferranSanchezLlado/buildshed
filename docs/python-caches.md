@@ -1,3 +1,18 @@
+# Python virtualenvs
+
+`.venv/` and `venv/` match when they hold `pyvenv.cfg` and the project beside
+them says what to reinstall:
+
+| Evidence | Accepted |
+|---|---|
+| Lock or requirements file | `requirements.txt`, `uv.lock`, `poetry.lock`, `Pipfile.lock`, `pdm.lock`, `pylock.toml` |
+| `pyproject.toml` | A nonempty `project.dependencies`, or a package other than `python` in `[tool.poetry.dependencies]` |
+
+A `pyproject.toml` that only configures tools, lists no dependencies or calls
+them `dynamic` is not enough. Buildshed does not compare the list with what is
+installed, so packages added by hand go with the environment. One with an
+unexpected top-level entry, such as `notes.txt`, is kept as protected.
+
 # Python pip wheel cache rule
 
 | Requirement | Evidence/check |

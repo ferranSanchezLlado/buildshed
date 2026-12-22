@@ -250,6 +250,8 @@ fn rules_accept_signatures_and_reject_near_misses() {
         ),
         (".venv", &["project:uv.lock", "output:pyvenv.cfg"]),
         ("venv", &["project:Pipfile.lock", "output:pyvenv.cfg"]),
+        (".venv", &["project:pdm.lock", "output:pyvenv.cfg"]),
+        (".venv", &["project:pylock.toml", "output:pyvenv.cfg"]),
         (
             ".pytest_cache",
             &["output:CACHEDIR.TAG", "output:README.md"],

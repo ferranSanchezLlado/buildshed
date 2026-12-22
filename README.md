@@ -188,7 +188,7 @@ Run `python3 tools/bench.py --describe` to inspect the fixtures.
 |---|---|
 | Rules and evidence per tool | [docs/build-caches.md](docs/build-caches.md) |
 | npm cache rule and audit | [docs/package-stores.md](docs/package-stores.md) |
-| pip wheel cache rule | [docs/python-caches.md](docs/python-caches.md) |
+| Virtualenv and pip wheel cache rules | [docs/python-caches.md](docs/python-caches.md) |
 | Node and TypeScript caches | [docs/web-caches.md](docs/web-caches.md) |
 | Compression measurements | [docs/compression.md](docs/compression.md) |
 | Peer tools and filesystem research | [docs/cleanup-tool-research.md](docs/cleanup-tool-research.md) |

@@ -17,10 +17,17 @@ pub(super) fn recognize(ctx: &Context<'_>) -> crate::Result<Option<Match>> {
     Ok(match ctx.name {
         ".venv" | "venv"
             if file(ctx.output, "pyvenv.cfg")
-                && any(
+                && (any(
                     ctx.parent,
-                    &["requirements.txt", "uv.lock", "poetry.lock", "Pipfile.lock"],
-                ) =>
+                    &[
+                        "requirements.txt",
+                        "uv.lock",
+                        "poetry.lock",
+                        "Pipfile.lock",
+                        "pdm.lock",
+                        "pylock.toml",
+                    ],
+                ) || declares_dependencies(ctx.parent)) =>
         {
             let venv = Match::cache(
                 "recreate the virtualenv and install the project's declared dependencies",
@@ -57,6 +64,30 @@ pub(super) fn recognize(ctx: &Context<'_>) -> crate::Result<Option<Match>> {
         }
         _ => None,
     })
+}
+
+/// Parses the project's `pyproject.toml`, if it has a readable one.
+fn pyproject(project: &Path) -> Option<toml::Table> {
+    let bytes = crate::fs::read_regular(&project.join("pyproject.toml"), 1024 * 1024)?;
+    std::str::from_utf8(&bytes).ok()?.parse().ok()
+}
+
+/// Tests for dependencies listed in `pyproject.toml`: `[project]`'s own, or
+/// Poetry's besides `python` itself.
+///
+/// A project that lists none says nothing about what its environment holds.
+/// `dynamic = ["dependencies"]` only says that they are listed elsewhere.
+fn declares_dependencies(project: &Path) -> bool {
+    let Some(manifest) = pyproject(project) else {
+        return false;
+    };
+    let standard = || manifest.get("project")?.get("dependencies")?.as_array();
+    let poetry = || {
+        let poetry = manifest.get("tool")?.get("poetry")?;
+        poetry.get("dependencies")?.as_table()
+    };
+    standard().is_some_and(|list| !list.is_empty() && list.iter().all(toml::Value::is_str))
+        || poetry().is_some_and(|table| table.keys().any(|name| name != "python"))
 }
 
 /// Top-level names that environment creators and installers write.
@@ -238,6 +269,29 @@ mod tests {
         fs::remove_file(output.join("notes.txt")).unwrap();
         fs::create_dir(output.join("data")).unwrap();
         assert_eq!(protection(), Some(Protection::UnexpectedEntry));
+    }
+
+    #[test]
+    fn venv_accepts_a_pyproject_only_when_it_declares_dependencies() {
+        let (_root, parent, output) = setup(".venv");
+        fs::write(output.join("pyvenv.cfg"), "").unwrap();
+        for (manifest, expected) in [
+            ("[project]\ndependencies = ['idna']", true),
+            (
+                "[tool.poetry.dependencies]\npython = '^3.12'\nidna = '*'",
+                true,
+            ),
+            ("[project]\ndynamic = ['dependencies']", false),
+            ("[project]\ndependencies = []", false),
+            ("[project]\ndependencies = [42]", false),
+            ("[tool.poetry.dependencies]\npython = '^3.12'", false),
+            ("[tool.ruff]\nline-length = 100", false),
+            ("[project]\ndependencies = ['idna'", false),
+        ] {
+            fs::write(parent.join("pyproject.toml"), manifest).unwrap();
+            let found = recognize(&output, &parent).unwrap();
+            assert_eq!(found.is_some(), expected, "{manifest}");
+        }
     }
 
     #[test]
