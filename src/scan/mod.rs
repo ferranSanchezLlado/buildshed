@@ -21,7 +21,6 @@ mod tests;
 mod walker;
 
 pub(crate) use self::{
-    clean::confirm,
     plan::Plan,
     report::{PathRecord, plural},
 };

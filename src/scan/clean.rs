@@ -1,4 +1,4 @@
-//! Confirm and apply a [`Plan`]. Discovery may be minutes old, so each
+//! Apply a confirmed [`Plan`]. Discovery may be minutes old, so each
 //! candidate is checked again immediately before it changes:
 //!
 //! ```text
@@ -35,7 +35,6 @@ use crate::{
     vcs::{self, VerifiedWorktrees, worktrees::Measured},
 };
 use rayon::prelude::*;
-use std::io::{BufRead, Write};
 
 /// Most outputs that share one view of their repositories.
 const BATCH: usize = 16;
@@ -47,30 +46,6 @@ const BATCH_BYTES: u64 = 64 << 20;
 /// On APFS, four threads delete about twice as fast as one; twelve only use
 /// more processor time.
 const DELETE_THREADS: usize = 4;
-
-/// Ask `question` and read one answer line. Only `y` or `yes` (any case) agrees.
-///
-/// # Errors
-/// Refuses to ask when the input is not a terminal, so piped or scripted runs
-/// must opt in with `--yes`.
-pub(crate) fn confirm(
-    question: &str,
-    mut input: impl BufRead,
-    mut output: impl Write,
-    is_terminal: bool,
-) -> Result<bool> {
-    if !is_terminal {
-        return Err("refusing to change files without confirmation; rerun with --yes".into());
-    }
-    write!(output, "{question} [y/N] ")?;
-    output.flush()?;
-    let mut answer = String::new();
-    if input.read_line(&mut answer)? == 0 {
-        writeln!(output)?; // End of input: finish the prompt line.
-    }
-    let answer = answer.trim();
-    Ok(answer.eq_ignore_ascii_case("y") || answer.eq_ignore_ascii_case("yes"))
-}
 
 /// The length of the next batch of `items`.
 fn batch_len(items: &[Candidate]) -> usize {
@@ -290,38 +265,5 @@ impl Plan {
         };
         compression::archive(&path, item.level, &item.stamp, validate)
             .map_err(|error| format!("compressing {path:?}: {error}").into())
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::confirm;
-
-    fn ask(answer: &str, is_terminal: bool) -> (Result<bool, String>, String) {
-        let mut output = Vec::new();
-        let result = confirm("Delete?", answer.as_bytes(), &mut output, is_terminal)
-            .map_err(|error| error.to_string());
-        (result, String::from_utf8(output).unwrap())
-    }
-
-    #[test]
-    fn only_yes_proceeds() {
-        for answer in ["y\n", "Y\n", "yes\n", "YES\r\n", "  yes  \n", "y"] {
-            assert_eq!(ask(answer, true), (Ok(true), "Delete? [y/N] ".into()));
-        }
-        for answer in ["", "\n", "n\n", "no\n", "yess\n", "ye\n", "y y\n"] {
-            assert_eq!(ask(answer, true).0, Ok(false), "{answer:?}");
-        }
-    }
-
-    #[test]
-    fn refuses_without_a_terminal() {
-        assert_eq!(
-            ask("y\n", false),
-            (
-                Err("refusing to change files without confirmation; rerun with --yes".into()),
-                String::new()
-            )
-        );
     }
 }
