@@ -7,10 +7,7 @@ use crate::protection::Protection;
 use std::path::{Path, PathBuf};
 
 /// Compiler state that Gradle keeps in its build directory; any one set will do.
-///
 /// The Kotlin plugin writes `previous-compilation-data.bin` before Kotlin 2.4.
-/// Kotlin 2.4 keeps the classpath snapshot in its own directory, Kotlin 2.5
-/// beside `last-build.bin`.
 const GRADLE_STATE: &[&[&str]] = &[
     &["intermediates/"],
     &["generated/sources/"],
@@ -22,23 +19,33 @@ const GRADLE_STATE: &[&[&str]] = &[
         "classes/kotlin/main/",
         "tmp/compileKotlin/previous-compilation-data.bin",
     ],
-    &[
-        "classes/kotlin/main/",
-        "kotlin/compileKotlin/cacheable/last-build.bin",
-        "kotlin/compileKotlin/classpath-snapshot/shrunk-classpath-snapshot.bin",
-    ],
-    &[
-        "classes/kotlin/main/",
-        "kotlin/compileKotlin/cacheable/last-build.bin",
-        "kotlin/compileKotlin/cacheable/shrunk-classpath-snapshot.bin",
-    ],
 ];
+
+/// Tests for the state of a Kotlin 2.4 or later compiler task in `output`:
+/// `compileKotlin`, or `compileKotlinJvm` and the like in a multiplatform project.
+/// Kotlin 2.4 keeps the classpath snapshot in its own directory, Kotlin 2.5
+/// beside `last-build.bin`.
+fn kotlin_state(output: &Path) -> bool {
+    const SNAPSHOTS: &[&str] = &[
+        "classpath-snapshot/shrunk-classpath-snapshot.bin",
+        "cacheable/shrunk-classpath-snapshot.bin",
+    ];
+    all(output, &["classes/kotlin/", "kotlin/"])
+        && std::fs::read_dir(output.join("kotlin")).is_ok_and(|tasks| {
+            tasks.flatten().any(|task| {
+                let name = task.file_name();
+                name.as_encoded_bytes().starts_with(b"compileKotlin")
+                    && file(&task.path(), "cacheable/last-build.bin")
+                    && any(&task.path(), SNAPSHOTS)
+            })
+        })
+}
 
 /// Matches a Gradle build directory holding generated compiler state.
 pub(super) fn gradle(ctx: &Context<'_>) -> Option<Match> {
     (ctx.name == "build"
         && any(ctx.parent, &["build.gradle", "build.gradle.kts"])
-        && GRADLE_STATE.iter().any(|state| all(ctx.output, state)))
+        && (GRADLE_STATE.iter().any(|state| all(ctx.output, state)) || kotlin_state(ctx.output)))
     .then(|| {
         let released = holds(&ctx.output.join("outputs"), is_android_release, 4);
         Match::build("use the project's Gradle build task")

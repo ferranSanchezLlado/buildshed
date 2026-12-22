@@ -180,9 +180,19 @@ fn rules_accept_signatures_and_reject_near_misses() {
             "build",
             &[
                 "project:build.gradle.kts",
-                "output:classes/kotlin/main/",
+                "output:classes/kotlin/",
                 "output:kotlin/compileKotlin/cacheable/last-build.bin",
                 "output:kotlin/compileKotlin/classpath-snapshot/shrunk-classpath-snapshot.bin",
+            ],
+        ),
+        // Kotlin Multiplatform 2.4 with a JVM target.
+        (
+            "build",
+            &[
+                "project:build.gradle.kts",
+                "output:classes/kotlin/",
+                "output:kotlin/compileKotlinJvm/cacheable/last-build.bin",
+                "output:kotlin/compileKotlinJvm/classpath-snapshot/shrunk-classpath-snapshot.bin",
             ],
         ),
         // Kotlin 2.5 with Gradle 9.
@@ -190,7 +200,7 @@ fn rules_accept_signatures_and_reject_near_misses() {
             "build",
             &[
                 "project:build.gradle.kts",
-                "output:classes/kotlin/main/",
+                "output:classes/kotlin/",
                 "output:kotlin/compileKotlin/cacheable/last-build.bin",
                 "output:kotlin/compileKotlin/cacheable/shrunk-classpath-snapshot.bin",
             ],
