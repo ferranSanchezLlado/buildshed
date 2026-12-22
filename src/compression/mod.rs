@@ -5,7 +5,7 @@
 //!
 //! ```text
 //! validate ─▶ open source, match scan stamp ─▶ compress into a sibling temp file
-//!                                                   │ not smaller? ▶ keep source
+//!                                                   │ saves under 5%? ▶ keep source
 //!                                                   ▼
 //!       verify: decode and compare every byte with the open source, then fsync
 //!                                                   │
@@ -69,8 +69,8 @@ pub(crate) fn destination(path: &Path) -> PathBuf {
 /// Compress a regular file beside itself, removing it only after a verified,
 /// collision-safe archive has been durably published.
 ///
-/// Returns the archive's byte length when it is smaller, or `None` when the
-/// archive is not worthwhile. `validate` must confirm the source is still
+/// Returns the archive's byte length, or `None` when it saves less than 5% and
+/// the source stays. `validate` must confirm the source is still
 /// eligible; it is called immediately before publication and before unlinking.
 pub(crate) fn archive(
     path: &Path,
@@ -110,7 +110,8 @@ pub(crate) fn archive(
     sys::copy_metadata(&source, compressed.as_file())?;
 
     let packed = compressed.as_file().metadata()?;
-    if packed.len() >= original.len() {
+    // For less, it is not worth losing direct access to the file.
+    if packed.len() > original.len() / 20 * 19 {
         return Ok(None);
     }
     if sys::allocated(compressed.as_file(), &packed)? >= sys::allocated(&source, &original)? {

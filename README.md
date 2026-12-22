@@ -210,7 +210,7 @@ REBUILD   "rebuild this directory from its Python source files"
           "ml/__pycache__"
 ```
 
-A file is replaced only if its archive is smaller, decodes byte for byte and loses no
+A file is replaced only if its archive is at least 5% smaller, decodes byte for byte and loses no
 metadata. In a Git repository, both the file and its `.zst` must be ignored. Neither
 the archive nor the unpacked file may be open to more people: where a new file inherits
 other access rights (ACLs) from its directory, the original stays. A killed run can leave a `.buildshed-compress-*`

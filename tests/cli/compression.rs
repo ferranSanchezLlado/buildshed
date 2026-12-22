@@ -22,7 +22,7 @@ fn seeded(path: &Path) -> Vec<u8> {
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
-fn incompressible(path: &Path) {
+fn incompressible(path: &Path) -> Vec<u8> {
     let mut state = 0x9e37_79b9_u32;
     let bytes = (0..256 * 1024)
         .map(|_| {
@@ -32,7 +32,8 @@ fn incompressible(path: &Path) {
             state as u8
         })
         .collect::<Vec<_>>();
-    fs::write(path, bytes).unwrap();
+    fs::write(path, &bytes).unwrap();
+    bytes
 }
 
 #[test]
@@ -95,12 +96,15 @@ fn clean_compresses_only_verified_smaller_files_and_keeps_neighbors_safe() {
 
 #[test]
 #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
-fn incompressible_files_and_existing_outputs_are_preserved() {
+fn hardly_compressible_files_and_existing_outputs_are_preserved() {
     let tmp = tempdir().unwrap();
     let root = tmp.path();
     let noise = root.join("noise");
     let collision = root.join("collision");
-    incompressible(&noise);
+    let mut bytes = incompressible(&noise);
+    // Compresses by about 3%.
+    bytes.resize(bytes.len() + 8 * 1024, 0);
+    fs::write(&noise, bytes).unwrap();
     let original = seeded(&collision);
     fs::write(root.join("collision.zst"), b"pre-existing").unwrap();
     let rows = jsonl(&run_ok("clean", root, &[COMPRESS, &["--json"]].concat()));
