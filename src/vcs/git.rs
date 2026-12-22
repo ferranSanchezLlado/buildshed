@@ -113,8 +113,12 @@ fn git_program() -> &'static OsStr {
 /// On macOS `/usr/bin/git` is an `xcrun` shim that starts another process on
 /// every call. Git reports the directory of its real executable as its exec
 /// path; running that binary directly roughly halves the cost of each query.
+/// Asking takes as long as several queries, so the usual answer comes first.
 #[cfg(target_os = "macos")]
 fn resolve_git() -> Option<OsString> {
+    if let Some(program) = developer_git() {
+        return Some(program);
+    }
     let output = spawn(
         bare_command(OsStr::new("git"))
             .arg("--exec-path")
@@ -129,6 +133,30 @@ fn resolve_git() -> Option<OsString> {
         return None;
     }
     let program = git_path(output.stdout.strip_suffix(b"\n")?)?.join("git");
+    (program.is_absolute() && fs::metadata(&program).ok()?.is_file())
+        .then(|| program.into_os_string())
+}
+
+/// The Git that the shim `/usr/bin/git` runs, where that is plain to see:
+/// `xcrun` takes the developer directory from the environment, the
+/// `xcode-select` link, Xcode, or the Command Line Tools, in that order.
+#[cfg(target_os = "macos")]
+fn developer_git() -> Option<OsString> {
+    let set = |name| std::env::var_os(name).is_some();
+    let path = std::env::var_os("PATH")?;
+    let first = std::env::split_paths(&path)
+        .map(|dir| dir.join("git"))
+        .find(|git| git.exists())?;
+    if first != Path::new("/usr/bin/git") || set("DEVELOPER_DIR") || set("TOOLCHAINS") {
+        return None;
+    }
+    let dir = match fs::read_link("/var/db/xcode_select_link") {
+        Ok(dir) => dir,
+        Err(error) if error.kind() != io::ErrorKind::NotFound => return None,
+        Err(_) if Path::new("/Applications/Xcode.app").exists() => return None,
+        Err(_) => "/Library/Developer/CommandLineTools".into(),
+    };
+    let program = dir.join("usr/bin/git");
     (program.is_absolute() && fs::metadata(&program).ok()?.is_file())
         .then(|| program.into_os_string())
 }
