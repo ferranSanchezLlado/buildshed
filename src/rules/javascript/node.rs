@@ -1,6 +1,6 @@
 //! Node.js dependency installs and selected bundler caches.
 use crate::protection::Protection;
-use crate::rules::{Context, Match, all, any, directory, file, holds, layout};
+use crate::rules::{Context, Match, all, any, directory, file, holds, layout, lower_hex};
 use std::{ffi::OsStr, fs, io, path::Path};
 
 // These packages use the conventional `find-cache-dir` location
@@ -70,6 +70,13 @@ pub(crate) fn recognize(ctx: &Context<'_>) -> crate::Result<Option<Match>> {
         ".next" if next_output(parent, output) => {
             return Ok(Some(Match::cache("next build or next dev")));
         }
+        "cache"
+            if layout(parent, &[".turbo"]).is_some_and(|project| {
+                project.starts_with(ctx.scope) && any(project, &["turbo.json", "turbo.jsonc"])
+            }) && turbo_artifacts(output)? =>
+        {
+            return Ok(Some(Match::cache("rerun the turbo tasks")));
+        }
         "webpack"
             if file(output, "client-production/index.pack")
                 && layout(parent, &[".next", "cache"]).is_some_and(|project| {
@@ -108,6 +115,24 @@ pub(crate) fn recognize(ctx: &Context<'_>) -> crate::Result<Option<Match>> {
     }
     let bun = file(parent, "bun.lock") && directory(output, ".bun/node_modules");
     Ok((bun && bun_install(output)?).then(|| Match::cache("bun install --frozen-lockfile")))
+}
+
+/// Tests for a nonempty directory of nothing but Turborepo's cached task
+/// outputs, each named after the 16-digit hash of its task.
+fn turbo_artifacts(output: &Path) -> io::Result<bool> {
+    let mut found = false;
+    for entry in fs::read_dir(output)? {
+        let name = entry?.file_name();
+        let parts = name.to_str().and_then(|name| name.split_at_checked(16));
+        if !parts.is_some_and(|(hash, kind)| {
+            lower_hex(hash.as_bytes(), 16)
+                && matches!(kind, ".tar.zst" | "-meta.json" | "-manifest.json")
+        }) {
+            return Ok(false);
+        }
+        found = true;
+    }
+    Ok(found)
 }
 
 /// Tests for the output of `next build`, or of `next dev` since Next.js 16.
@@ -284,6 +309,37 @@ mod tests {
         let counterfeit = root.join("node_modules/.cache/user-data");
         fs::create_dir(&counterfeit).unwrap();
         assert_eq!(crate::rules::recognize(&counterfeit, root).unwrap(), None);
+    }
+
+    #[test]
+    fn turbo_cache_needs_only_artifacts_and_an_in_scope_config() {
+        let project = tempfile::tempdir().unwrap();
+        let root = project.path();
+        let state = root.join(".turbo");
+        let output = state.join("cache");
+        fs::create_dir_all(&output).unwrap();
+        fs::write(root.join("turbo.jsonc"), "").unwrap();
+        fs::write(state.join("config.json"), "{}").unwrap();
+        let found = |path: &Path, scope: &Path| {
+            let found = crate::rules::recognize(path, scope).unwrap();
+            found.map(|found| found.rule)
+        };
+        assert_eq!(found(&output, root), None);
+        for name in [
+            "de1a4d6b8aa29f90.tar.zst",
+            "de1a4d6b8aa29f90-meta.json",
+            "de1a4d6b8aa29f90-manifest.json",
+        ] {
+            fs::write(output.join(name), "").unwrap();
+        }
+        assert_eq!(
+            found(&output, root),
+            Some(Match::cache("rerun the turbo tasks"))
+        );
+        assert_eq!(found(&output, &state), None);
+        assert_eq!(found(&state, root), None);
+        fs::write(output.join("notes.txt"), "").unwrap();
+        assert_eq!(found(&output, root), None);
     }
 
     #[test]

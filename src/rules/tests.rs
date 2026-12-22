@@ -249,6 +249,10 @@ fn rules_accept_signatures_and_reject_near_misses() {
                 "output:.yarn-integrity",
             ],
         ),
+        (
+            ".turbo/cache",
+            &["project:turbo.json", "output:de1a4d6b8aa29f90.tar.zst"],
+        ),
         // Yarn 4 with `nodeLinker: pnpm`.
         (
             "node_modules",

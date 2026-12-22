@@ -25,6 +25,15 @@ pnpm (`global/5`, `global/v11/*`), Yarn Classic (`yarn/global`) and Bun
 like a project. Its `node_modules` is protected as
 `globally installed tools, not a project`.
 
+### Turborepo
+
+| Candidate | Evidence | Stays |
+|---|---|---|
+| `.turbo/cache/` | `turbo.json` or `turbo.jsonc` beside `.turbo`; the cache holds only task artifacts: `<16 hex digits>` plus `.tar.zst`, `-meta.json` or `-manifest.json` | The rest of `.turbo/`, such as the remote cache link in `config.json`, and task logs |
+
+**Checked with Turborepo 2.11.17:** after deleting the cache and `dist/`,
+`turbo run build` ran the task again and refilled the cache.
+
 ### Next.js: the whole `.next/`
 
 | Requirement | Evidence |
