@@ -138,6 +138,7 @@ pub(crate) fn scan(root: &Path, options: &Options, selection: Selection<'_>) -> 
         candidates,
         compressions,
         compression_enabled: compress_level.is_some(),
+        json: options.json,
     };
     match selection {
         Selection::All => (),

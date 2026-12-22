@@ -1,7 +1,6 @@
 //! Argument validation: durations, sizes, tool names and retired flags.
 
-use crate::common::{bin, cargo_project, ok, run, scan_accepts};
-use tempfile::tempdir;
+use crate::common::{bin, ok, scan_accepts};
 
 #[test]
 fn older_than_takes_hours_days_or_weeks_and_rejects_bare_numbers() {
@@ -33,7 +32,7 @@ fn only_rejects_unknown_tool() {
 }
 
 #[test]
-fn retired_flags_are_rejected_without_deleting_anything() {
+fn retired_flags_are_rejected() {
     for flags in [
         &["--largest", "1"][..],
         &["--by-directory"],
@@ -44,10 +43,6 @@ fn retired_flags_are_rejected_without_deleting_anything() {
     ] {
         assert!(!scan_accepts(flags), "accepted {flags:?}");
     }
-    let tmp = tempdir().unwrap();
-    cargo_project(tmp.path());
-    assert!(!run("clean", tmp.path(), &["--json"]).status.success());
-    assert!(tmp.path().join("target/release/app").is_file());
 }
 
 #[test]

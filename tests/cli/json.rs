@@ -1,6 +1,6 @@
-//! JSONL schema and read-only behavior of `scan --json`.
+//! JSONL schema and read-only behavior of `--json`.
 
-use crate::common::{cargo_output, cargo_project, jsonl, node_output, run, run_ok, scan_json};
+use crate::common::{bin, cargo_output, cargo_project, jsonl, node_output, run, run_ok, scan_json};
 use std::{fs, path::Path};
 use tempfile::tempdir;
 
@@ -93,6 +93,32 @@ fn reports_candidate_review_and_protected_entries_losslessly_without_mutation() 
     assert!(summary.get("omitted").is_none() && summary.get("compression_candidates").is_none());
     assert_eq!(scan_json(root, &["-v"]), rows);
     assert!(root.join("target/release/app").is_file());
+}
+
+#[test]
+fn clean_reports_the_preview_then_each_change_and_a_summary() {
+    let tmp = tempdir().unwrap();
+    let root = tmp.path();
+    cargo_output(root, 1024);
+    let preview = scan_json(root, &[]);
+
+    // Without `--yes` it must neither prompt nor delete.
+    let refused = bin().args(["clean", "--json"]).arg(root).output().unwrap();
+    assert!(!refused.status.success() && refused.stdout.is_empty());
+    assert!(root.join("target").exists());
+
+    let rows = jsonl(&run_ok("clean", root, &["--json"]));
+    let (before, changes) = rows.split_at(preview.len());
+    assert_eq!(before, preview);
+    assert_eq!(
+        changes,
+        [
+            serde_json::json!({"v": 1, "type": "deleted", "path": {"text": "target"}, "bytes": 1024}),
+            serde_json::json!({"v": 1, "type": "clean_summary", "deleted": 1, "bytes": 1024}),
+        ]
+    );
+    let nothing = jsonl(&run_ok("clean", root, &["--json"]));
+    assert_eq!(nothing.last().unwrap()["deleted"], 0);
 }
 
 #[cfg(unix)]

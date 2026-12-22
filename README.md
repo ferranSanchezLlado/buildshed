@@ -137,7 +137,7 @@ During `clean`, `DELETED` and `COMPRESSED` lines report each change.
 | Use a shorter or longer cutoff | `buildshed clean ~/projects --older-than 2w` |
 | Delete one path from the preview (relative or absolute; case must match) | `buildshed clean ~/projects --candidate api/target` |
 | Skip the prompt (required without a terminal) | `buildshed clean ~/projects --yes` |
-| Stream JSON Lines for scripts | `buildshed ~/projects --json` |
+| Stream JSON Lines for scripts | `buildshed ~/projects --json`, `buildshed clean ~/projects --yes --json` |
 | Review files of 1 GiB or more | `buildshed ~/projects --large 1GiB` |
 | Compress large files with zstd (level 1–10, default 3) | `buildshed clean ~/projects --compress=7` |
 | Restore an archive beside itself | `buildshed unpack logs/server.log.zst` |
@@ -158,6 +158,14 @@ This mode skips file review and conflicts with `--large`, `--compress` and
 $ buildshed app --older-than 0 --json
 {"v":1,"type":"candidate","path":{"text":"target"},"bytes":5000003,"hint":"cargo build [--release]"}
 {"v":1,"type":"summary","candidates":1,"bytes":5000003,"protected":0}
+```
+
+`clean --json` needs `--yes`. It prints the same records, then one per change and
+a `clean_summary`. After an error, which goes to stderr, there is no summary:
+
+```console
+{"v":1,"type":"deleted","path":{"text":"target"},"bytes":5000003}
+{"v":1,"type":"clean_summary","deleted":1,"bytes":5000003}
 ```
 
 Compression is opt-in and cannot be combined with `--candidate`. Buildshed keeps

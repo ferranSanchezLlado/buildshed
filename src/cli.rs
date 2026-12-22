@@ -81,6 +81,9 @@ struct Clean {
     /// Skip the confirmation prompt.
     #[arg(short, long)]
     yes: bool,
+    /// Emit one JSON object per line: the preview, each change, then a summary. Needs --yes.
+    #[arg(long, requires = "yes")]
+    json: bool,
     /// Delete only this path from the preview (repeatable).
     ///
     /// Give the path as the preview prints it: relative to DIR, or absolute
@@ -95,8 +98,8 @@ struct Clean {
 impl Clean {
     fn run(&self) -> Result<()> {
         let selection = (!self.candidate.is_empty()).then_some(self.candidate.as_slice());
-        let plan = self.args.scan(selection, false)?;
-        if plan.is_empty() {
+        let plan = self.args.scan(selection, self.json)?;
+        if plan.is_empty() && !self.json {
             writeln!(std::io::stdout(), "Nothing to clean.")?;
             return Ok(());
         }

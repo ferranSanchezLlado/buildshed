@@ -20,6 +20,8 @@ pub(crate) struct Plan {
     pub(super) compressions: Vec<CompressionCandidate>,
     /// `--compress` was given, so summaries report compression counts.
     pub(super) compression_enabled: bool,
+    /// Report changes as JSON Lines, like the preview.
+    pub(super) json: bool,
 }
 
 /// Something `clean` deletes.

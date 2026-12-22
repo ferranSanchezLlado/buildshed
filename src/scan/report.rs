@@ -162,7 +162,10 @@ pub(super) enum Event<'a> {
         deleted: usize,
         bytes: u128,
         #[serde(skip_serializing_if = "Option::is_none")]
-        compressed: Option<(usize, u128)>,
+        compressed: Option<usize>,
+        /// Bytes saved by compression.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        saved: Option<u128>,
     },
 }
 
@@ -257,6 +260,7 @@ impl fmt::Display for Event<'_> {
                 deleted,
                 bytes,
                 compressed,
+                saved,
             } => {
                 let mut lines = Vec::new();
                 // A compression-only run need not report zero deletions.
@@ -264,9 +268,10 @@ impl fmt::Display for Event<'_> {
                     let deleted = plural(*deleted, "output", "outputs");
                     lines.push(format!("Deleted {deleted} ({}).", Size(*bytes)));
                 }
-                if let Some((count, saved)) = compressed {
+                if let Some(count) = compressed {
                     let count = plural(*count, "file", "files");
-                    lines.push(format!("Compressed {count} ({} saved).", Size(*saved)));
+                    let saved = Size(saved.unwrap_or_default());
+                    lines.push(format!("Compressed {count} ({saved} saved)."));
                 }
                 f.write_str(&lines.join("\n"))
             }
@@ -486,6 +491,7 @@ mod tests {
                 .collect(),
             compressions: Vec::new(),
             compression_enabled: false,
+            json: false,
         }
     }
 
@@ -577,7 +583,8 @@ mod tests {
         let summary = Event::CleanSummary {
             deleted: 1,
             bytes: 1024,
-            compressed: Some((2, 0)),
+            compressed: Some(2),
+            saved: Some(0),
         };
         assert_eq!(
             summary.to_string(),

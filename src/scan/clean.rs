@@ -100,13 +100,14 @@ impl Plan {
     }
 
     /// Revalidate and apply the candidates batch by batch, then compress.
+    /// Reports each change as text, or as JSON Lines ending with a summary.
     ///
     /// # Errors
     /// Stops at the first failed check or deletion. Earlier deletions stand;
     /// a failed directory removal may itself be partial.
     pub(crate) fn delete(mut self) -> Result<()> {
         self.order_candidates();
-        let mut report = Reporter::new(std::io::stdout().lock(), false, false);
+        let mut report = Reporter::new(std::io::stdout().lock(), self.json, false);
         let deleters = rayon::ThreadPoolBuilder::new()
             .num_threads(DELETE_THREADS)
             .stack_size(crate::THREAD_STACK)
@@ -159,7 +160,8 @@ impl Plan {
         report.emit(Event::CleanSummary {
             deleted,
             bytes,
-            compressed: self.compression_enabled.then_some((compressed, reduced)),
+            compressed: self.compression_enabled.then_some(compressed),
+            saved: self.compression_enabled.then_some(reduced),
         })
     }
 
