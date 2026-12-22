@@ -126,20 +126,12 @@ fn config_claim(config: &Path, candidate: &Path) -> Option<Claim> {
         if options.out_file.is_some() {
             return None;
         }
-        let config_dir =
-            |text: &str| resolve(Path::new(""), literal_path(text).ok_or(())?).ok_or(());
-        let out_dir = options
-            .out_dir
-            .as_deref()
-            .map(config_dir)
-            .transpose()
-            .ok()?;
-        let root_dir = options
-            .root_dir
-            .as_deref()
-            .map(config_dir)
-            .transpose()
-            .ok()?;
+        let config_dir = |dir: Option<String>| match dir {
+            Some(text) => resolve(Path::new(""), literal_path(&text)?).map(Some),
+            None => Some(None),
+        };
+        let out_dir = config_dir(options.out_dir)?;
+        let root_dir = config_dir(options.root_dir)?;
         // tsc places the config's name under outDir, preserving the path
         // from rootDir back to the config. Never climb above the project.
         let dir = match (&out_dir, &root_dir) {
