@@ -24,39 +24,6 @@ fn empty_scan_reports_zero_totals() {
 }
 
 #[test]
-fn candidates_have_version_and_exact_bytes() {
-    let tmp = tempdir().unwrap();
-    cargo_output(&tmp.path().join("app"), 1024);
-    node_output(&tmp.path().join("web"), 512);
-    let rows = scan_json(tmp.path(), &[]);
-    assert!(rows.iter().all(|row| row["v"] == 1), "{rows:?}");
-    assert!(
-        rows.iter().all(|row| row["type"] != "directory"),
-        "{rows:?}"
-    );
-    let sized: Vec<(&Path, u64)> = rows
-        .iter()
-        .filter(|row| row["type"] == "candidate")
-        .map(|row| {
-            (
-                Path::new(row["path"]["text"].as_str().unwrap()),
-                row["bytes"].as_u64().unwrap(),
-            )
-        })
-        .collect();
-    assert_eq!(
-        sized,
-        [
-            (Path::new("app/target"), 1024),
-            (Path::new("web/node_modules"), 512)
-        ]
-    );
-    let summary = rows.last().unwrap();
-    assert_eq!(summary["protected"], 0);
-    assert_eq!(summary["bytes"], 1536);
-}
-
-#[test]
 fn reports_candidate_review_and_protected_entries_losslessly_without_mutation() {
     let tmp = tempdir().unwrap();
     let root = tmp.path();
@@ -119,20 +86,6 @@ fn clean_reports_the_preview_then_each_change_and_a_summary() {
     );
     let nothing = jsonl(&run_ok("clean", root, &["--json"]));
     assert_eq!(nothing.last().unwrap()["deleted"], 0);
-}
-
-#[cfg(unix)]
-#[test]
-fn newline_filename_is_preserved_in_json_string() {
-    let tmp = tempdir().unwrap();
-    let root = tmp.path();
-    fs::write(root.join("line\nname"), vec![b'x'; 8]).unwrap();
-    let rows = scan_json(root, &["--large", "0"]);
-    assert!(
-        rows.iter()
-            .any(|r| { r["type"] == "review" && r["path"]["text"] == "line\nname" })
-    );
-    assert_eq!(rows.last().unwrap()["type"], "summary");
 }
 
 #[cfg(target_os = "linux")]

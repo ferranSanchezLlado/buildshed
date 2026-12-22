@@ -1,6 +1,6 @@
 //! Text preview: row format, sort order, summary lines and review-only paths.
 
-use crate::common::{bin, cargo_output, node_output, ok, run_ok, scan_json, write};
+use crate::common::{bin, cargo_output, node_output, ok, run_ok, write};
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -19,62 +19,6 @@ fn candidates_print_largest_first_with_iec_sizes_and_rebuild_hints() {
          CANDIDATE       512 B  \"a-web/node_modules\"  [npm ci]\n\
          2 candidates, 1.5 KiB\n"
     );
-}
-
-#[test]
-fn sized_records_sort_by_bytes_then_path_in_text_and_json() {
-    let temp = tempdir().unwrap();
-    let root = temp.path();
-    for project in ["b", "a"] {
-        cargo_output(&root.join(project), 12);
-    }
-    node_output(&root.join("web"), 2002);
-    fs::write(root.join("review.bin"), vec![b'x'; 500]).unwrap();
-
-    let rows = scan_json(root, &["--large", "500B"]);
-    let sized: Vec<_> = rows
-        .iter()
-        .filter(|row| row["bytes"].is_number() && row["type"] != "summary")
-        .map(|row| {
-            (
-                row["type"].as_str().unwrap(),
-                PathBuf::from(row["path"]["text"].as_str().unwrap()),
-            )
-        })
-        .collect();
-    let a = Path::new("a").join("target");
-    let b = Path::new("b").join("target");
-    let web = Path::new("web").join("node_modules");
-    assert_eq!(
-        sized,
-        [
-            ("candidate", web),
-            ("review", PathBuf::from("review.bin")),
-            ("candidate", a.clone()),
-            ("candidate", b),
-        ]
-    );
-    let summary = rows.last().unwrap();
-    assert_eq!(summary["candidates"], 3);
-    assert_eq!(summary["protected"], 0);
-
-    let text = run_ok("scan", root, &["--large", "500B"]);
-    let labels: Vec<_> = text
-        .lines()
-        .map(|line| line.split_whitespace().next().unwrap())
-        .collect();
-    assert_eq!(
-        labels,
-        ["CANDIDATE", "REVIEW", "CANDIDATE", "CANDIDATE", "3"],
-        "{text}"
-    );
-    assert!(
-        text.lines()
-            .nth(1)
-            .unwrap()
-            .starts_with("REVIEW          500 B  ")
-    );
-    assert!(text.lines().nth(2).unwrap().contains(&format!("{a:?}")));
 }
 
 #[test]

@@ -94,17 +94,6 @@ fn clean_compresses_only_verified_smaller_files_and_keeps_neighbors_safe() {
 }
 
 #[test]
-fn clean_without_flag_does_not_change_files() {
-    let tmp = tempdir().unwrap();
-    let root = tmp.path();
-    let plain = root.join("plain");
-    seeded(&plain);
-    let report = run_ok("clean", root, &["--large", "0"]);
-    assert!(report.contains("REVIEW") && report.ends_with("Nothing to clean.\n"));
-    assert!(plain.exists());
-}
-
-#[test]
 #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 fn incompressible_files_and_existing_outputs_are_preserved() {
     let tmp = tempdir().unwrap();

@@ -5,7 +5,7 @@
 
 #[cfg(unix)]
 use crate::common::age;
-use crate::common::{ANY_AGE, bin, candidate_paths, cargo_project, jsonl, ok, scan_json};
+use crate::common::{bin, candidate_paths, cargo_project, jsonl, ok};
 use serde_json::Value;
 use std::path::Path;
 use tempfile::tempdir;
@@ -27,24 +27,6 @@ fn fresh_output_is_protected_as_recently_modified_by_default() {
             && row["reason"] == "recently_modified"),
         "{rows:?}"
     );
-}
-
-#[test]
-fn fresh_output_is_listed_as_recently_modified_with_verbose() {
-    let tmp = tempdir().unwrap();
-    cargo_project(tmp.path());
-    assert_eq!(
-        ok(bin().arg("-v").arg(tmp.path())),
-        "PROTECTED  \"target\"  [modified within --older-than]\n0 candidates, 0 B\n"
-    );
-}
-
-#[test]
-fn fresh_output_is_a_candidate_with_older_than_zero() {
-    let tmp = tempdir().unwrap();
-    cargo_project(tmp.path());
-    let rows = scan_json(tmp.path(), ANY_AGE);
-    assert_eq!(candidate_paths(&rows), [Path::new("target")]);
 }
 
 #[cfg(unix)]

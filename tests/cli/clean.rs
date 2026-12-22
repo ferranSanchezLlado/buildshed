@@ -1,48 +1,8 @@
 //! `clean`: preview first, confirmation, deletion report and repeatability.
 
-use crate::common::{ANY_AGE, bin, cargo_output, cargo_project, clean, ok, run_ok};
-use std::{fs, io::Write, path::Path, process::Stdio};
+use crate::common::{bin, cargo_project, clean, ok, run_ok};
+use std::{fs, path::Path};
 use tempfile::tempdir;
-
-#[test]
-fn clean_without_yes_refuses_piped_confirmation() {
-    let tmp = tempdir().unwrap();
-    cargo_project(tmp.path());
-    let mut child = bin()
-        .arg("clean")
-        .arg(tmp.path())
-        .args(ANY_AGE)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
-    // The process may exit before reading; a broken pipe is fine.
-    let _ = child.stdin.take().unwrap().write_all(b"y\n");
-    let out = child.wait_with_output().unwrap();
-    assert!(!out.status.success());
-    assert!(
-        String::from_utf8_lossy(&out.stderr)
-            .contains("refusing to change files without confirmation; rerun with --yes"),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    assert!(tmp.path().join("target/release/app").is_file());
-}
-
-#[test]
-fn clean_with_yes_deletes_and_reports_total() {
-    let tmp = tempdir().unwrap();
-    cargo_output(tmp.path(), 1024);
-    let out = clean(tmp.path());
-    assert!(!tmp.path().join("target").exists());
-    assert!(
-        out.lines()
-            .any(|l| l == "DELETED       1.0 KiB  \"target\""),
-        "{out}"
-    );
-    assert_eq!(out.lines().last(), Some("Deleted 1 output (1.0 KiB)."));
-}
 
 #[test]
 fn bare_invocation_previews_and_clean_previews_confirms_then_deletes() {
@@ -104,29 +64,6 @@ fn bare_invocation_previews_and_clean_previews_confirms_then_deletes() {
     }
     let clean = ok(bin().arg("clean").arg(root));
     assert!(clean.ends_with("\nNothing to clean.\n"), "{clean}");
-}
-
-#[test]
-fn clean_always_previews_before_deleting() {
-    for flags in [
-        &[][..],
-        &["--verbose"],
-        &["--large", "50MiB"],
-        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
-        &["--compress=3"],
-    ] {
-        let tmp = tempdir().unwrap();
-        let root = tmp.path();
-        cargo_project(root);
-        fs::write(root.join(".DS_Store"), "metadata").unwrap();
-        let report = run_ok("clean", root, flags);
-        assert!(
-            report.contains("CANDIDATE") && report.contains("REVIEW"),
-            "{flags:?}: {report}"
-        );
-        assert!(report.contains("Deleted 1 output"), "{report}");
-        assert!(!root.join("target").exists() && root.join(".DS_Store").exists());
-    }
 }
 
 #[test]

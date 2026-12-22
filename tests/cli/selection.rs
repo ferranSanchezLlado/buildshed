@@ -90,6 +90,8 @@ fn reclaim_refuses_shortfalls_and_incompatible_requests_before_deletion() {
         );
     }
     assert!(!run("clean", root, &["--reclaim=0B"]).status.success());
+    let compress = run("clean", root, &["--candidate=target", "--compress"]);
+    assert!(!compress.status.success());
     assert!(root.join("target").exists());
     assert!(root.join("other/node_modules").exists());
 }
@@ -161,21 +163,4 @@ fn keep_marker_still_protects_a_selected_candidate() {
     let output = run("clean", root, &["--candidate", "target"]);
     assert!(!output.status.success());
     assert!(root.join("target/release/app").exists());
-}
-
-#[test]
-fn selection_cannot_be_combined_with_compression() {
-    let temp = tempdir().unwrap();
-    let root = temp.path();
-    cargo_output(root, 14);
-    fs::write(root.join("large.bin"), vec![b'x'; 64]).unwrap();
-
-    let output = run(
-        "clean",
-        root,
-        &["--candidate", "target", "--compress=1", "--large", "0"],
-    );
-    assert!(!output.status.success());
-    assert!(root.join("target/release/app").exists());
-    assert!(root.join("large.bin").exists());
 }
