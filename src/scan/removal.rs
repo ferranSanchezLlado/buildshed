@@ -164,23 +164,23 @@ fn clear(parent: impl std::os::fd::AsFd, name: impl rustix::path::Arg) {
     use rayon::prelude::*;
     use rustix::fs::{AtFlags, Dir, FileType, Mode, OFlags, openat, unlinkat};
     let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
-    let Ok(dir) = openat(parent, name, flags, Mode::empty()) else {
+    let Ok(mut dir) = openat(parent, name, flags, Mode::empty()).and_then(Dir::new) else {
         return;
     };
-    let entries: Vec<_> = Dir::read_from(&dir)
-        .into_iter()
-        .flatten()
+    let entries: Vec<_> = dir
+        .by_ref()
         .flatten()
         .map(|entry| (entry.file_name().to_owned(), entry.file_type()))
         .filter(|(name, _)| ![c".", c".."].contains(&name.as_c_str()))
         .collect();
+    let Ok(dir) = dir.fd() else { return };
     entries.par_iter().for_each(|(name, kind)| {
         let mut flags = AtFlags::empty();
         if *kind == FileType::Directory {
-            clear(&dir, name);
+            clear(dir, name);
             flags = AtFlags::REMOVEDIR;
         }
-        let _ = unlinkat(&dir, name, flags);
+        let _ = unlinkat(dir, name, flags);
     });
 }
 
