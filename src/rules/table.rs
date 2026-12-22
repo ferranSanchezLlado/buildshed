@@ -1,9 +1,9 @@
 //! Fixed on-disk signatures: an output name, a manifest beside it, and markers inside it.
-use super::{Context, Match, all, any};
+use super::{Context, Match, all, any, layout};
 
 /// A fixed signature: the output name, any one manifest beside it, and every
 /// [`marker`](super::marker) inside it. A leading `*` in `output` matches a
-/// name suffix.
+/// name suffix; in `DIR/NAME` the manifest is beside `DIR`.
 pub(super) struct Entry {
     pub(super) output: &'static str,
     pub(super) manifests: &'static [&'static str],
@@ -15,11 +15,18 @@ pub(super) struct Entry {
 
 impl Entry {
     pub(super) fn recognize(&self, ctx: &Context<'_>) -> Option<Match> {
-        let named = match self.output.strip_prefix('*') {
-            Some(suffix) => ctx.name.ends_with(suffix),
-            None => ctx.name == self.output,
+        let (project, output) = match self.output.split_once('/') {
+            Some((dir, name)) => (
+                layout(ctx.parent, &[dir]).filter(|project| project.starts_with(ctx.scope))?,
+                name,
+            ),
+            None => (ctx.parent, self.output),
         };
-        (named && any(ctx.parent, self.manifests) && all(ctx.output, self.markers))
+        let named = match output.strip_prefix('*') {
+            Some(suffix) => ctx.name.ends_with(suffix),
+            None => ctx.name == output,
+        };
+        (named && any(project, self.manifests) && all(ctx.output, self.markers))
             .then(|| (self.kind)(self.hint))
     }
 }
@@ -38,18 +45,18 @@ mod tests {
             });
         for entry in entries {
             let tmp = tempfile::tempdir().unwrap();
-            let parent = tmp.path();
-            let name = entry.output.replace('*', "pkg");
-            let output = parent.join(&name);
+            let project = tmp.path();
+            let output = project.join(entry.output.replace('*', "pkg"));
+            let name = output.file_name().unwrap().to_str().unwrap();
             let ctx = Context {
-                parent,
+                parent: output.parent().unwrap(),
                 output: &output,
-                name: &name,
-                scope: parent,
+                name,
+                scope: project,
             };
             for manifest in entry.manifests {
                 assert!(entry.recognize(&ctx).is_none());
-                fs::write(parent.join(manifest), "").unwrap();
+                fs::write(project.join(manifest), "").unwrap();
             }
             for marker in entry.markers {
                 assert!(entry.recognize(&ctx).is_none(), "{name} before {marker}");
@@ -66,6 +73,10 @@ mod tests {
                 }
             }
             assert_eq!(entry.recognize(&ctx), Some((entry.kind)(entry.hint)));
+            // A manifest above the scan root does not count.
+            let scope = ctx.parent;
+            let inner = Context { scope, ..ctx };
+            assert_eq!(entry.recognize(&inner).is_some(), scope == project);
         }
     }
 }

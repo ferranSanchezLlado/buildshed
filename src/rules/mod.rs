@@ -81,6 +81,7 @@ pub(crate) const TOOLS: &[&str] = &[
     "node",
     "object",
     "php",
+    "platformio",
     "pre-commit",
     "python",
     "r",
@@ -349,6 +350,15 @@ const RULES: &[(&str, Rule)] = &[
         ),
     ),
     (
+        "platformio",
+        Rule::cache(
+            ".pio/build",
+            &["platformio.ini"],
+            &["project.checksum"],
+            "pio run",
+        ),
+    ),
+    (
         "vcpkg",
         Rule::cache(
             "vcpkg_installed",
@@ -468,8 +478,9 @@ const PROJECT_MANIFESTS: &[&str] = &[
     "Gemfile",
     "pubspec.yaml",
     "DESCRIPTION",
-    // AWS CDK, vcpkg
+    // AWS CDK, PlatformIO, vcpkg
     "cdk.json",
+    "platformio.ini",
     "vcpkg.json",
 ];
 

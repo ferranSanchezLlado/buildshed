@@ -61,7 +61,7 @@ deleted out from under you. The summary counts them, for example
 | Python | Virtualenvs, `__pycache__/`, pytest, mypy and Ruff caches, tox environments, pip wheel caches |
 | JVM and .NET | Maven, Gradle and sbt outputs, individual `.class` files, restored `obj/` |
 | C and C++ | CMake and Meson build directories, Ninja and SCons logs, relocatable objects beside their source |
-| Others | Bazel, Zig, Mix, rebar3, Dune, Cabal, Lean, SwiftPM, Dart, Julia, Terraform, pre-commit, Xcode, MSBuild, AWS CDK, vcpkg |
+| Others | Bazel, Zig, Mix, rebar3, Dune, Cabal, Lean, SwiftPM, Dart, Julia, Terraform, pre-commit, Xcode, MSBuild, AWS CDK, PlatformIO, vcpkg |
 | Git | Clean, branch-backed linked worktrees, including ones outside the scan root when it contains their owning repository |
 
 Each rule needs a manifest plus tool-specific markers, not just a directory
