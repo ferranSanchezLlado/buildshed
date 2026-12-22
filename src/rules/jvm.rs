@@ -46,18 +46,24 @@ pub(super) fn gradle(ctx: &Context<'_>) -> Option<Match> {
 }
 
 /// Tests for what an Android build leaves of a release below `outputs/`: the
-/// APK or app bundle that was shipped, or the `mapping.txt` that reads its
-/// crash reports. A new build produces neither again byte for byte.
+/// APK or app bundle that was shipped, or the `mapping.txt` and
+/// `native-debug-symbols.zip` that read its crash reports. A new build produces
+/// none of them again byte for byte.
 ///
 /// The plugin names the directory after the variant, such as `apk/free/release`,
 /// `bundle/freeDebug` or `mapping/release`; only debug variants are disposable.
 fn is_android_release(path: &Path) -> bool {
     let name = path.file_name().unwrap_or_default();
-    (name == "mapping.txt" || ends_with_ci(name, ".apk") || ends_with_ci(name, ".aab"))
-        && !path
-            .parent()
-            .and_then(Path::file_name)
-            .is_some_and(|variant| ends_with_ci(variant, "debug"))
+    let variant = path.parent().and_then(Path::file_name).unwrap_or_default();
+    // A build type may be called `nonDebug`.
+    let debug = variant == "debug"
+        || variant.to_str().is_some_and(|name| name.ends_with("Debug"))
+            && !ends_with_ci(variant, "nondebug");
+    (name == "mapping.txt"
+        || name == "native-debug-symbols.zip"
+        || ends_with_ci(name, ".apk")
+        || ends_with_ci(name, ".aab"))
+        && !debug
 }
 
 /// Matches an sbt meta-build's `project/target` beside `build.properties`,
@@ -158,6 +164,14 @@ mod tests {
             ),
             (
                 "apk/free/release/app-free-release.apk",
+                Some(Protection::ReleaseBuild),
+            ),
+            (
+                "bundle/freeNonDebug/app-free-nonDebug.aab",
+                Some(Protection::ReleaseBuild),
+            ),
+            (
+                "native-debug-symbols/release/native-debug-symbols.zip",
                 Some(Protection::ReleaseBuild),
             ),
             (

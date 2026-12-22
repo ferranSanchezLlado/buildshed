@@ -194,7 +194,7 @@ impl fmt::Display for Protection {
             Self::Unreadable => "unreadable",
             Self::SeparateCheckout => "separate Git checkout; scan it directly",
             Self::Virtualenv => "virtualenv without a known way to recreate it",
-            Self::ReleaseBuild => "holds an Android release or its mapping.txt",
+            Self::ReleaseBuild => "holds an Android release or its debug symbols",
             Self::SavedSettings => "may hold settings saved by menuconfig",
             Self::MissingSource => "holds bytecode without its source file",
             Self::GlobalInstall => "globally installed tools, not a project",
