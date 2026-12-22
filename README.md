@@ -97,18 +97,21 @@ flowchart TD
 - **Age gate.** Anything modified within `--older-than` (default `7d`) stays.
 - **Sealed and foreign trees.** Buildshed never enters a macOS or iOS bundle
   (`.app`, `.framework`, `.appex` and other bundle extensions, with an
-  `Info.plist`), so nothing in it is cleaned, reviewed or compressed. A nested
-  submodule or linked checkout is scanned on its own, not as part of DIR. An
-  output that contains a built bundle, such as `target/`, is still removed whole.
+  `Info.plist`), so nothing in it is cleaned, reviewed or compressed. An output
+  that contains a built bundle, such as `target/`, is still removed whole.
 - **Unreadable is not empty.** A directory buildshed cannot read stays, and so does
   any output with an unreadable entry; the scan goes on.
-- **Worktrees.** Dirty, locked, detached and current worktrees stay. Removing
-  a worktree keeps its branch. Worktrees outside `DIR` are offered only when
+- **Stale worktrees.** Dirty, locked, detached and current worktrees stay, and an
+  ignored file counts as dirty. Removing a worktree keeps its branch. Worktrees outside `DIR` are offered only when
   `DIR` contains the repository that owns them, so scanning one linked worktree
   never removes its siblings.
-- **Separate checkouts.** Buildshed does not enter a nested checkout whose `.git`
-  is a file. Outputs inside linked worktrees and submodules are cleaned by
-  scanning that checkout directly, for example `buildshed clean repo/sub`.
+- **Outputs inside worktrees.** A linked worktree in `DIR` is scanned like any
+  other project, even if it is dirty or detached, when `DIR` also contains the
+  repository that owns it. Its own index and ignore rules decide, and its large
+  files are reviewed too. Outputs in worktrees outside `DIR` are not offered.
+- **Separate checkouts.** Buildshed does not enter submodules, locked worktrees,
+  or any other checkout whose `.git` is a file. Clean their outputs by scanning
+  them directly, for example `buildshed clean repo/sub`.
 - **Revalidation.** `clean` checks each path again right before deleting it and
   stops at the first failure. Up to 16 small outputs share one reading of the Git
   index. This is not atomic: stop active builds first.

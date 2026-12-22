@@ -5,7 +5,8 @@
 //! order keeps the result independent of how the threads ran.
 //!
 //! The walk never enters an application bundle, and reports a directory it
-//! cannot read instead of failing.
+//! cannot read instead of failing. It enters a linked worktree only if the
+//! repository that owns it is in scope.
 
 use super::{
     display_path,
@@ -27,12 +28,12 @@ use crate::{
     rules::{ToolFilter, WORKTREE},
     vcs::{
         VerifiedWorktrees,
-        worktrees::{self, Inspection, inspect_registered},
+        worktrees::{self, Inspection, LinkedWorktree, inspect_registered},
     },
 };
 use rayon::prelude::*;
 use std::{
-    collections::HashSet,
+    collections::hash_map::{self, HashMap},
     io,
     path::{Path, PathBuf},
 };
@@ -65,15 +66,26 @@ pub(super) enum Finding {
         bytes: u64,
         reason: Protection,
     },
+    /// A linked worktree the walk entered, by absolute path.
+    Worktree(PathBuf, LinkedWorktree),
 }
 
-/// A finding, or one whose outcome depends on the rest of the walk.
+impl Finding {
+    /// Relative to `root`, or absolute outside it.
+    fn path<'a>(&'a self, root: &Path) -> &'a Path {
+        match self {
+            Self::Candidate(item) => item.path(root),
+            Self::Compression(item) => item.path.as_path(),
+            Self::Protected { path, .. } | Self::Review { path, .. } => path,
+            Self::Worktree(path, _) => display_path(root, path),
+        }
+    }
+}
+
 enum Found {
     Finding(Finding),
-    /// A registered worktree, which more than one repository may list.
-    Registered(PathBuf, Finding),
-    /// A nested linked or submodule checkout the walk stopped at.
-    SeparateCheckout(PathBuf),
+    /// What a repository says of a worktree as a whole. More than one may list it.
+    Registered(Finding),
 }
 
 type Findings = Result<Vec<Found>>;
@@ -101,27 +113,33 @@ pub(super) fn discover(
         review,
         verified: VerifiedWorktrees::default(),
     };
+    let root = &scope.root;
     let mut findings = Vec::new();
-    let mut registered = HashSet::new();
-    let mut separate = Vec::new();
-    for found in walker.walk(&scope.root, root_metadata, allow_cleanup)? {
+    let mut inside = Vec::new();
+    // Whether each worktree reported as a whole is removable.
+    let mut registered = HashMap::new();
+    for found in walker.walk(root, root_metadata, allow_cleanup)? {
         match found {
-            Found::Finding(finding) => findings.push(finding),
-            Found::Registered(path, finding) => {
-                if registered.insert(path) {
+            Found::Finding(finding) => inside.push(finding),
+            Found::Registered(finding) => {
+                if let hash_map::Entry::Vacant(first) =
+                    registered.entry(finding.path(root).to_owned())
+                {
+                    first.insert(matches!(finding, Finding::Candidate(_)));
                     findings.push(finding);
                 }
             }
-            Found::SeparateCheckout(path) => separate.push(path),
         }
     }
-    // A checkout reported as a worktree already explains itself.
-    separate.retain(|path| !registered.contains(path));
-    findings.extend(
-        separate
-            .iter()
-            .map(|path| walker.protection(path, Protection::SeparateCheckout)),
-    );
+    // A removable worktree covers everything inside it, and a protected one
+    // already explains itself.
+    inside.retain(|finding| {
+        let path = finding.path(root);
+        let removable = |dir| registered.get(dir) == Some(&true);
+        !(path.ancestors().any(removable)
+            || matches!(finding, Finding::Protected { .. }) && registered.contains_key(path))
+    });
+    findings.append(&mut inside);
     Ok(findings)
 }
 
@@ -134,8 +152,9 @@ struct Walker<'a> {
 }
 
 impl Walker<'_> {
-    /// Visit the entries of `dir`. A nested linked checkout or Git
-    /// administrative directory is skipped whole; an unreadable one is protected.
+    /// Visit the entries of `dir`. A Git administrative directory is skipped
+    /// whole; an unreadable directory, or a checkout that is not a linked
+    /// worktree in scope, is protected.
     fn walk(&self, dir: &Path, metadata: &EntryMetadata, mut allow_cleanup: bool) -> Findings {
         let entries = list(dir).and_then(|entries| {
             Ok((!protection::holds_git_data(dir, &entries)?).then_some(entries))
@@ -150,18 +169,24 @@ impl Walker<'_> {
         };
         let is_directory =
             |entry: &Entry| matches!(&entry.metadata, Ok(found) if found.kind.is_dir());
-        let is_main_project = match entries.iter().find(|entry| entry.name == ".git") {
-            Some(entry) if is_directory(entry) => true,
-            Some(_) if dir != self.scope.root => {
-                return Ok(allow_cleanup
-                    .then(|| Found::SeparateCheckout(dir.to_owned()))
-                    .into_iter()
-                    .collect());
-            }
-            Some(_) if self.scope.checkout.is_none() => return Ok(Vec::new()),
-            _ => false,
-        };
         let mut findings = Vec::new();
+        let marker = entries.iter().find(|entry| entry.name == ".git");
+        let is_checkout = marker.is_some();
+        let is_main_project = marker.is_some_and(is_directory);
+        if is_checkout && !is_main_project {
+            if dir == self.scope.root {
+                if self.scope.checkout.is_none() {
+                    return Ok(findings);
+                }
+            } else if !allow_cleanup {
+                return Ok(findings);
+            } else if let Ok(Some(worktree)) = self.scope.linked_worktree(dir) {
+                let entered = Finding::Worktree(dir.to_owned(), worktree);
+                findings.push(Found::Finding(entered));
+            } else {
+                return Ok(self.protected(dir, Protection::SeparateCheckout));
+            }
+        }
         if allow_cleanup
             && entries
                 .iter()
@@ -197,7 +222,7 @@ impl Walker<'_> {
                     .collect::<Vec<Findings>>()
             },
         );
-        if is_main_project {
+        if is_checkout {
             self.verified.forget(dir);
         }
         let Some(worktrees) = project? else {
@@ -410,7 +435,7 @@ impl Walker<'_> {
                     Inspection::Protected(reason) => self.protection(path, reason),
                     Inspection::Retained => return Ok(None),
                 };
-                Ok(Some(Found::Registered(path.clone(), finding)))
+                Ok(Some(Found::Registered(finding)))
             })
             .collect();
         let found: Findings = inspected

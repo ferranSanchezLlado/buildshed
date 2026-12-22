@@ -3,7 +3,10 @@
 use crate::common::{
     ANY_AGE, DEFAULT_AGE, buildshed, git, jsonl, linked, ok, repo, run_ok, scan_json, write,
 };
-use std::{fs, path::Path};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+};
 use tempfile::tempdir;
 
 /// Runs a successful `buildshed <action> <root> <flags...>` from `cwd`.
@@ -242,7 +245,7 @@ fn target(project: &Path) {
 }
 
 #[test]
-fn retained_worktrees_and_malformed_repositories_block_descendant_cleanup() {
+fn malformed_repositories_block_descendant_cleanup_but_retained_worktrees_do_not() {
     let temp = tempdir().unwrap();
     let root = temp.path().join("workspace");
     let owner = root.join("z-owner");
@@ -265,11 +268,14 @@ fn retained_worktrees_and_malformed_repositories_block_descendant_cleanup() {
     target(&healthy);
     age_tree(&owner, &linked_path, "topic");
     let output = run_in(temp.path(), "clean", &root, ANY_AGE);
-    assert!(linked_path.join("target").exists());
+    // The worktree is dirty, but its owner is in scope.
+    assert!(!linked_path.join("target").exists(), "{output}");
+    assert!(linked_path.join("tracked").exists());
     assert!(broken.join("target").exists());
     assert!(corrupt_index.join("target").exists());
     assert!(!healthy.join("target").exists(), "{output}");
     // Explicitly targeting a verified linked project permits its ordinary cleanup.
+    target(&linked_path);
     let output = run_in(temp.path(), "clean", &linked_path, ANY_AGE);
     assert!(!linked_path.join("target").exists(), "{output}");
 }
@@ -423,4 +429,138 @@ fn a_recently_written_file_deep_in_the_checkout_keeps_it() {
     age_tree(&owner, &checkout, "topic");
     run_ok("clean", temp.path(), DEFAULT_AGE);
     assert!(!checkout.exists());
+}
+
+/// A repository `workspace/owner` that ignores `target/` and tracks `Cargo.toml`.
+fn cargo_owner(workspace: &Path) -> PathBuf {
+    let owner = workspace.join("owner");
+    repo(&owner);
+    write(&owner.join(".gitignore"), "target/\n");
+    write(&owner.join("Cargo.toml"), "");
+    git(&owner, &["add", "."]);
+    git(&owner, &["commit", "-qm", "cargo"]);
+    owner
+}
+
+#[test]
+fn outputs_of_registered_worktrees_are_offered_by_their_own_rules() {
+    let temp = tempdir().unwrap();
+    let root = temp.path().join("workspace");
+    let owner = cargo_owner(&root);
+    let path = |name: &str| root.join(name);
+    for name in [
+        "a-dirty",
+        "b-stale",
+        "c-locked",
+        "d-tracked",
+        "e-visible",
+        "f-kept",
+        "moved",
+    ] {
+        linked(&owner, &path(name), name);
+        if name != "b-stale" {
+            target(&path(name));
+        }
+    }
+    // Inside the owner and another worktree, as tools that create them do.
+    let nested = path("a-dirty").join(".worktrees/nested");
+    linked(&owner, &nested, "nested");
+    git(&nested, &["checkout", "-q", "--detach"]);
+    target(&nested);
+    let external = temp.path().join("external");
+    linked(&owner, &external, "external");
+    target(&external);
+
+    write(&path("a-dirty").join("tracked"), "unsaved");
+    git(
+        &owner,
+        &["worktree", "lock", path("c-locked").to_str().unwrap()],
+    );
+    // Only this worktree's index tracks a file in the output.
+    git(
+        &path("d-tracked"),
+        &["add", "-f", "target/.rustc_info.json"],
+    );
+    // Only this worktree's rules no longer ignore it.
+    write(&path("e-visible").join(".gitignore"), "");
+    write(&path("f-kept").join(".buildshedkeep"), "");
+    // Git still lists the old path of a worktree moved by hand.
+    fs::rename(path("moved"), path("g-moved")).unwrap();
+    // A copied pointer is not a registration.
+    target(&path("h-copied"));
+    fs::copy(path("a-dirty").join(".git"), path("h-copied/.git")).unwrap();
+
+    let rows = scan_json(&root, ANY_AGE);
+    let found: Vec<_> = rows[..rows.len() - 1]
+        .iter()
+        .map(|row| {
+            let kind = row["reason"].as_str().or(row["type"].as_str()).unwrap();
+            let path = Path::new(row["path"]["text"].as_str().unwrap()).to_owned();
+            (path, kind)
+        })
+        .collect();
+    let dirty = Path::new("a-dirty");
+    let expected = [
+        // Worktrees reported as a whole come first, then paths in walking order.
+        (Path::new("f-kept").to_owned(), "keep_marker"),
+        (Path::new("c-locked").to_owned(), "separate_checkout"),
+        (Path::new("d-tracked").join("target"), "tracked_files"),
+        (Path::new("e-visible").join("target"), "not_ignored"),
+        (Path::new("g-moved").to_owned(), "separate_checkout"),
+        (Path::new("h-copied").to_owned(), "separate_checkout"),
+        // Sized rows follow, largest first. The stale worktree is offered whole.
+        (Path::new("b-stale").to_owned(), "worktree"),
+        (dirty.join(".worktrees/nested/target"), "candidate"),
+        (dirty.join("target"), "candidate"),
+    ];
+    assert_eq!(found, expected);
+    assert_eq!(rows, scan_json(&root, ANY_AGE));
+
+    run_ok("clean", &root, ANY_AGE);
+    assert!(!path("a-dirty").join("target").exists() && !nested.join("target").exists());
+    assert_eq!(
+        fs::read_to_string(path("a-dirty").join("tracked")).unwrap(),
+        "unsaved"
+    );
+    assert!(!path("b-stale").exists());
+    for name in [
+        "c-locked",
+        "d-tracked",
+        "e-visible",
+        "f-kept",
+        "g-moved",
+        "h-copied",
+    ] {
+        assert!(path(name).join("target").exists(), "{name}");
+    }
+    assert!(external.join("target").exists());
+}
+
+#[test]
+fn outputs_of_a_worktree_need_its_owner_in_scope() {
+    let temp = tempdir().unwrap();
+    let owner = cargo_owner(temp.path());
+    let root = temp.path().join("elsewhere");
+    let checkout = root.join("topic");
+    linked(&owner, &checkout, "topic");
+    target(&checkout);
+    let kept = |root: &Path| {
+        run_ok("clean", root, ANY_AGE);
+        assert!(checkout.join("target").exists());
+    };
+    kept(&root);
+    write(&owner.join(".buildshedkeep"), "");
+    kept(temp.path());
+    fs::remove_file(owner.join(".buildshedkeep")).unwrap();
+    // `--only` leaves out the worktree itself, not its outputs.
+    let rows = scan_json(temp.path(), &["--older-than=0", "--only=cargo"]);
+    assert_eq!(rows.len(), 2, "{rows:?}");
+    // Its large files are compressed like those of any project.
+    write(&checkout.join("target.log"), "line\n".repeat(4096));
+    write(&checkout.join(".gitignore"), "target/\n*.log*\n");
+    let flags = ["--older-than=0", "--large=16KiB", "--compress"];
+    run_ok("clean", temp.path(), &flags);
+    assert!(!checkout.join("target").exists());
+    assert!(!checkout.join("target.log").exists());
+    assert!(checkout.join("target.log.zst").exists());
 }

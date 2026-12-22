@@ -476,6 +476,7 @@ mod tests {
             scope: Scope {
                 root: root.to_owned(),
                 checkout: None,
+                worktrees: Default::default(),
                 cutoff: crate::protection::Cutoff::new(std::time::Duration::ZERO),
             },
             candidates: files

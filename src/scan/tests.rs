@@ -49,6 +49,7 @@ fn findings(
     let scope = Scope {
         root: root.clone(),
         checkout: None,
+        worktrees: Default::default(),
         cutoff: crate::protection::Cutoff::new(age(older_than_days)),
     };
     let only: Vec<String> = only.iter().map(|tool| tool.to_string()).collect();
@@ -59,7 +60,7 @@ fn findings(
         match finding {
             Finding::Candidate(item) => found.push((item.path(&root).to_owned(), None)),
             Finding::Protected { path, reason } => found.push((path, Some(reason))),
-            Finding::Compression(_) | Finding::Review { .. } => (),
+            Finding::Compression(_) | Finding::Review { .. } | Finding::Worktree(..) => (),
         }
     }
     found
@@ -747,4 +748,54 @@ fn an_output_stays_when_an_earlier_deletion_took_its_evidence() {
     let error = plan.delete().unwrap_err().to_string();
     assert!(error.contains(".next"), "{error}");
     assert!(!root.join("pages").exists() && root.join(".next/BUILD_ID").exists());
+}
+
+#[test]
+fn a_worktree_locked_or_unregistered_after_planning_keeps_its_outputs() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let owner = root.join("owner");
+    let checkout = root.join("topic");
+    fs::create_dir(&owner).unwrap();
+    target_and_object(&owner);
+    fs::remove_dir_all(owner.join("target")).unwrap();
+    git(&owner, &["add", ".gitignore", "Cargo.toml"]);
+    let identity = ["-c", "user.name=Test", "-c", "user.email=test@example.com"];
+    let commit = ["-c", "commit.gpgsign=false", "commit", "-qm", "initial"];
+    git(&owner, &[identity.as_slice(), &commit].concat());
+    let path = checkout.to_str().unwrap();
+    git(&owner, &["worktree", "add", "-qb", "topic", path]);
+    let output = checkout.join("target");
+    fs::create_dir(&output).unwrap();
+    fs::write(output.join(".rustc_info.json"), "{}").unwrap();
+
+    let admin = owner.join(".git/worktrees/topic");
+    let hidden = owner.join(".git/topic");
+    let plan = || {
+        let plan = preview(root, 50, 0, None).unwrap();
+        assert_eq!(directories(&plan).count(), 1);
+        plan
+    };
+    let locked = plan();
+    git(&owner, &["worktree", "lock", path]);
+    assert!(locked.delete().is_err());
+    git(&owner, &["worktree", "unlock", path]);
+
+    let unregistered = plan();
+    fs::rename(&admin, &hidden).unwrap();
+    assert!(unregistered.delete().is_err());
+    fs::rename(&hidden, &admin).unwrap();
+
+    // Registered again, but not as the worktree that was planned.
+    let replaced = plan();
+    fs::rename(&admin, &hidden).unwrap();
+    fs::create_dir(&admin).unwrap();
+    for entry in fs::read_dir(&hidden).unwrap() {
+        let entry = entry.unwrap().path();
+        fs::rename(&entry, admin.join(entry.file_name().unwrap())).unwrap();
+    }
+    assert!(replaced.delete().is_err());
+    assert!(output.exists());
+    plan().delete().unwrap();
+    assert!(!output.exists() && checkout.join("Cargo.toml").exists());
 }

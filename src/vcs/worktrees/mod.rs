@@ -73,6 +73,14 @@ pub(crate) struct CheckoutRoot {
     git_identity: Identity,
 }
 
+/// A linked worktree whose outputs are cleaned along with its owner's.
+#[derive(PartialEq)]
+pub(crate) struct LinkedWorktree {
+    /// Canonical path of the main worktree.
+    pub(crate) owner: PathBuf,
+    checkout: CheckoutRoot,
+}
+
 /// The outcome of [`inspect_registered`].
 pub(crate) enum Inspection {
     Eligible(Measured),
@@ -82,7 +90,7 @@ pub(crate) enum Inspection {
     Retained,
 }
 
-pub(crate) use registration::{Registration, checkout_root, checkouts};
+pub(crate) use registration::{Registration, checkout_root, checkouts, linked_worktree};
 
 /// Inspect only a checkout listed by an owning main repository in the scan scope.
 pub(crate) fn inspect_registered(

@@ -1,8 +1,9 @@
 //! Verifies that a checkout path corresponds to the expected linked-worktree registration.
 
-use super::{Candidate, CheckoutRoot};
+use super::{Candidate, CheckoutRoot, LinkedWorktree};
 use crate::{
     Result,
+    fs::present,
     vcs::{canonical_absolute_path, git, git_marker, git_outputs, git_path},
 };
 use std::{
@@ -115,9 +116,30 @@ pub(crate) fn checkout_root(path: &Path) -> Result<Option<CheckoutRoot>> {
             None => return Ok(None),
         },
     };
-    Ok(Some(CheckoutRoot {
+    Ok(Some(identify(path, &git_dir)?))
+}
+
+fn identify(path: &Path, git_dir: &Path) -> Result<CheckoutRoot> {
+    Ok(CheckoutRoot {
         identity: super::Identity::from_metadata(&fs::metadata(path)?),
         git_identity: super::Identity::from_metadata(&fs::metadata(git_dir)?),
+    })
+}
+
+/// The linked worktree at `path`, unless it is locked. It may be dirty or detached.
+pub(crate) fn linked_worktree(path: &Path) -> Result<Option<LinkedWorktree>> {
+    if !has_pointer(path)? {
+        return Ok(None);
+    }
+    let Some((owner, git_dir)) = linked_root(path)? else {
+        return Ok(None);
+    };
+    if present(&git_dir.join("locked"))? {
+        return Ok(None);
+    }
+    Ok(Some(LinkedWorktree {
+        owner,
+        checkout: identify(path, &git_dir)?,
     }))
 }
 

@@ -99,13 +99,14 @@ pub(crate) fn scan(root: &Path, options: &Options, selection: Selection<'_>) -> 
         .transpose()?
         .unwrap_or(false);
     let allow_cleanup = !inherited_keep && !scope::inside_opaque_checkout(parent)?;
-    let scope = Scope {
+    let mut scope = Scope {
         checkout: if allow_cleanup {
             worktrees::checkout_root(&root)?
         } else {
             None
         },
         root,
+        worktrees: Default::default(),
         cutoff: protection::Cutoff::new(options.older_than),
     };
 
@@ -131,6 +132,9 @@ pub(crate) fn scan(root: &Path, options: &Options, selection: Selection<'_>) -> 
                 bytes,
                 reason,
             } => preview.reviews.push((path, bytes, reason)),
+            Finding::Worktree(path, worktree) => {
+                scope.worktrees.insert(path, worktree);
+            }
         }
     }
     let mut plan = Plan {

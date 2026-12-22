@@ -8,10 +8,13 @@ use crate::{
     rules,
     vcs::{
         self,
-        worktrees::{self, CheckoutRoot},
+        worktrees::{self, CheckoutRoot, LinkedWorktree},
     },
 };
-use std::path::{Path, PathBuf};
+use std::{
+    collections::HashMap,
+    path::{Path, PathBuf},
+};
 
 /// Whether `path` or an ancestor is a Git checkout buildshed must not enter.
 pub(super) fn inside_opaque_checkout(path: Option<&Path>) -> Result<bool> {
@@ -29,6 +32,9 @@ pub(super) struct Scope {
     /// Set when the root is itself a verified `.git`-file checkout: a linked
     /// worktree or a submodule. Its owner or superproject stays out of scope.
     pub(super) checkout: Option<CheckoutRoot>,
+    /// The linked worktrees beneath the root that discovery entered; empty until
+    /// it ends.
+    pub(super) worktrees: HashMap<PathBuf, LinkedWorktree>,
     /// Computed once, so discovery and revalidation agree on what is recent.
     pub(super) cutoff: Cutoff,
 }
@@ -41,11 +47,39 @@ pub(super) enum RouteTarget {
 }
 
 impl Scope {
-    /// Candidates never sit beneath another checkout, an application bundle,
-    /// or a recognized output, whether that output is eligible or protected.
+    /// The linked worktree at `path`, if its outputs belong to this scan: it is
+    /// not locked, and its owner is in scope.
+    pub(super) fn linked_worktree(&self, path: &Path) -> Result<Option<LinkedWorktree>> {
+        Ok(match worktrees::linked_worktree(path)? {
+            Some(worktree) if self.reaches(&worktree.owner)? => Some(worktree),
+            _ => None,
+        })
+    }
+
+    /// Whether discovery entered `path` as a linked worktree that is still the same.
+    fn entered(&self, path: &Path) -> Result<bool> {
+        Ok(match self.worktrees.get(path) {
+            Some(expected) => self.linked_worktree(path)?.as_ref() == Some(expected),
+            None => false,
+        })
+    }
+
+    /// Whether the repository `owner` is inside the root, reachable without
+    /// encountering a different checkout, recognized output, or filesystem
+    /// boundary, and free of keep markers.
+    pub(super) fn reaches(&self, owner: &Path) -> Result<bool> {
+        Ok(
+            (owner == self.root || owner.starts_with(&self.root) && self.checkout_route(owner))
+                && !protection::kept_by_ancestor(owner)?,
+        )
+    }
+
+    /// Candidates never sit beneath a checkout discovery did not enter, an
+    /// application bundle, or a recognized output, whether that output is
+    /// eligible or protected.
     fn blocks_descendants(&self, path: &Path) -> Result<bool> {
         Ok(protection::application_bundle(path)
-            || vcs::opaque_checkout(path)?
+            || (vcs::opaque_checkout(path)? && !self.entered(path)?)
             || rules::recognize(path, &self.root)?.is_some())
     }
 

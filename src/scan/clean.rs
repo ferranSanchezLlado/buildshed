@@ -4,7 +4,8 @@
 //! ```text
 //!  every candidate  checkout scope unchanged, no keep marker at or above it,
 //!                   route from the root still free of links, boundaries,
-//!                   Git metadata, and recognized outputs
+//!                   Git metadata, and recognized outputs; a linked worktree
+//!                   on it still registered to the same owner, and not locked
 //!  worktree         still registered, clean, and inactive (Measured::remove)
 //!  directory        not a checkout; same identity, rule, VCS status, size,
 //!                   and age (Removal::revalidate)
@@ -191,12 +192,7 @@ impl Plan {
             )
             .into());
         }
-        // The owning project must still be inside the root and reachable without
-        // encountering a different checkout, recognized output, or filesystem boundary.
-        if (item.owner() != scope.root
-            && (!item.owner().starts_with(&scope.root) || !scope.checkout_route(item.owner())))
-            || !scope.checkout_route(item.path())
-        {
+        if !scope.reaches(item.owner())? || !scope.checkout_route(item.path()) {
             return Err(format!("Git worktree scope changed: {:?}", item.path()).into());
         }
         item.remove(&scope.root, scope.cutoff)
