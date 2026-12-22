@@ -102,7 +102,7 @@ lakefile, `gradle/wrapper/gradle-wrapper.properties`. Any other, such as those i
 | npm | Literal project `.npmrc` cache setting and lockfile integrity | The user's shared cache stays |
 | pre-commit | The store database, wherever the store lies in the project | It must register this project's config and no other. The user's default store stays |
 | Maven | Literal project-relative `<build><directory>` in the nearest `pom.xml` | Requires generated `maven-status/`; does not evaluate plugins, profiles or `${…}` |
-| CMake | Generated `CMakeCache.txt` records the source and build directories | A custom `-B` directory must match both recorded paths and contain `CMakeFiles/cmake.check_cache` |
+| CMake | Generated `CMakeCache.txt` records the source and build directories | A custom `-B` directory, or an Android module's `.cxx/`, must be the recorded build directory and contain `CMakeFiles/cmake.check_cache`; the recorded source must hold a `CMakeLists.txt` inside the scan root, above the build or beside it |
 | Meson | Generated `meson-info/meson-info.json` records `directories.source` and `directories.build` | Any directory name; the build path must equal the directory itself and the source must be an in-scope ancestor with `meson.build`. Build directories outside their source tree are not recognized |
 
 Environment variables such as `CARGO_TARGET_DIR` are ignored, so the same tree

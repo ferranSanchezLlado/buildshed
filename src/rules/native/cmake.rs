@@ -1,7 +1,9 @@
 //! CMake build directories, by name or by what their cache records.
 use crate::fs::EntryMetadata;
 use crate::protection::Protection;
-use crate::rules::{Context, Match, any, file, holds, layout, owner, read_text};
+use crate::rules::{
+    Context, Match, any, file, holds, layout, plain_relative, read_text, regular_relative,
+};
 use crate::vcs::worktrees::untouched_clone;
 use std::{path::Path, time::SystemTime};
 
@@ -30,8 +32,9 @@ fn build(output: &Path) -> Match {
 
 /// Matches any build directory whose cache records it and its in-scope source.
 ///
-/// CMake records both sides of `cmake -S SOURCE -B OUTPUT` in its cache. Compare
-/// them with directories the scanner already reached; never follow a cached path.
+/// CMake records both sides of `cmake -S SOURCE -B OUTPUT` in its cache. The
+/// source may lie above the output or beside it, as in the `.cxx` of an Android
+/// module, but not inside. Its path is only followed below the scan root.
 pub(in crate::rules) fn configured(ctx: &Context<'_>) -> Option<Match> {
     if !file(ctx.output, "CMakeCache.txt") || !file(ctx.output, "CMakeFiles/cmake.check_cache") {
         return None;
@@ -42,12 +45,14 @@ pub(in crate::rules) fn configured(ctx: &Context<'_>) -> Option<Match> {
         let value = values.next()?;
         values.next().is_none().then(|| Path::new(value))
     };
-    if cached("CMAKE_CACHEFILE_DIR:INTERNAL=")? != ctx.output {
-        return None;
-    }
     let source = cached("CMAKE_HOME_DIRECTORY:INTERNAL=")?;
-    let owner = owner(ctx.parent, ctx.scope, &["CMakeLists.txt"])?;
-    (source == owner).then(|| build(ctx.output))
+    let list = source.join("CMakeLists.txt");
+    let list = list.strip_prefix(plain(ctx.scope)).ok()?;
+    (cached("CMAKE_CACHEFILE_DIR:INTERNAL=")? == plain(ctx.output)
+        && !source.starts_with(plain(ctx.output))
+        && plain_relative(list)
+        && regular_relative(ctx.scope, list))
+    .then(|| build(ctx.output))
 }
 
 /// A dependency in a build directory, as FetchContent downloaded it.
@@ -128,7 +133,7 @@ mod tests {
     #[test]
     fn custom_build_cache_names_both_sides_within_scope() {
         let tmp = tempdir().unwrap();
-        let owner = tmp.path();
+        let owner = &tmp.path().join("project");
         let parent = owner.join("artifacts");
         let output = parent.join("debug");
         fs::create_dir_all(output.join("CMakeFiles")).unwrap();
@@ -154,6 +159,21 @@ mod tests {
         fs::write(output.join("zephyr/.config"), "CONFIG_GPIO=y\n").unwrap();
         assert_eq!(protection(), Some(Protection::SavedSettings));
         assert!(super::configured(&context(&parent)).is_none());
+        // The source beside the output, inside it, and with a path that leads out.
+        for (source, matches) in [
+            ("standalone", true),
+            ("artifacts/debug/src", false),
+            ("artifacts/../../elsewhere", false),
+        ] {
+            let list = owner.join(source).join("CMakeLists.txt");
+            fs::create_dir_all(list.parent().unwrap()).unwrap();
+            fs::write(&list, "").unwrap();
+            let home = format!("DIRECTORY:INTERNAL={}", owner.display());
+            let text = text.replace(&home, &format!("{home}/{source}"));
+            fs::write(&cache, text).unwrap();
+            let found = super::configured(&context(owner)).is_some();
+            assert_eq!(found, matches, "{source}");
+        }
         fs::write(&cache, text.replace("debug", "release")).unwrap();
         assert!(super::configured(&context(owner)).is_none());
         fs::write(&cache, format!("{text}{text}")).unwrap();
