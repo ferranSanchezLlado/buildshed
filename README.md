@@ -94,8 +94,9 @@ flowchart TD
 - **Git decides ownership.** Inside a repository, an output must be ignored
   and untracked: the directory itself, or every entry in it, as with `*.pyc`.
   Paths in non-Git repositories stay.
-- **`.buildshedkeep` wins.** An empty `.buildshedkeep` protects its directory and
-  everything below. A marker inside a candidate protects the whole candidate.
+- **`.buildshedkeep` wins.** An empty `.buildshedkeep`, in any letter case, protects
+  its directory and everything below. A marker inside a candidate protects the
+  whole candidate.
 - **Age gate.** Anything modified within `--older-than` (default `7d`) stays.
 - **Sealed and foreign trees.** Buildshed never enters a macOS or iOS bundle
   (`.app`, `.framework`, `.appex` and other bundle extensions, with an

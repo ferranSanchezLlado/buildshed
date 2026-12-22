@@ -47,7 +47,8 @@ fn project_keep_marker_applies_even_when_started_inside_its_subtree() {
     let temp = tempdir().unwrap();
     let root = temp.path();
     cargo_project(&root.join("subproject"));
-    fs::write(root.join(".buildshedkeep"), "").unwrap();
+    // Found in any case, even where the filesystem tells them apart.
+    fs::write(root.join(".BuildshedKeep"), "").unwrap();
     for start in [root.to_owned(), root.join("subproject")] {
         let report = run_ok("clean", &start, &["--verbose"]);
         assert!(

@@ -49,11 +49,40 @@ pub(crate) fn staleness(newest: SystemTime, cutoff: Cutoff) -> Option<Protection
 /// Reports whether `path` or any ancestor contains the keep marker.
 pub(crate) fn kept_by_ancestor(path: &Path) -> io::Result<bool> {
     for ancestor in path.ancestors() {
-        if present(&ancestor.join(KEEP_MARKER))? {
+        if holds_keep_marker(ancestor)? {
             return Ok(true);
         }
     }
     Ok(false)
+}
+
+/// Compares names like the walk does, ignoring case on every filesystem. A
+/// directory that cannot be listed may still answer for the exact name.
+fn holds_keep_marker(dir: &Path) -> io::Result<bool> {
+    let listed = || {
+        // One lookup finds every spelling, much faster than a listing.
+        #[cfg(target_os = "macos")]
+        if ignores_case(dir) {
+            return present(&dir.join(KEEP_MARKER));
+        }
+        for entry in std::fs::read_dir(dir)? {
+            if entry?.file_name().eq_ignore_ascii_case(KEEP_MARKER) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    };
+    listed().or_else(|_: io::Error| present(&dir.join(KEEP_MARKER)))
+}
+
+/// Whether lookups in `dir` are known to ignore case.
+#[cfg(target_os = "macos")]
+fn ignores_case(dir: &Path) -> bool {
+    use std::os::unix::ffi::OsStrExt;
+    std::ffi::CString::new(dir.as_os_str().as_bytes()).is_ok_and(|dir| {
+        // SAFETY: the path is NUL-terminated and outlives the call.
+        unsafe { libc::pathconf(dir.as_ptr(), libc::_PC_CASE_SENSITIVE) == 0 }
+    })
 }
 
 /// Returns whether a name identifies version-control administrative metadata.
