@@ -467,6 +467,12 @@ impl<W: Write> Reporter<W> {
             compression_candidates: plan.compression_enabled.then_some(plan.compressions.len()),
             protected,
         })?;
+        let excludes = plan.compressions.iter().filter(|c| c.exclude.is_some());
+        let excludes = excludes.count();
+        if excludes > 0 && !self.json {
+            let archives = plural(excludes, "archive", "archives");
+            writeln!(self.writer, "{archives} to add to .git/info/exclude")?;
+        }
         if brief {
             if grouped > 0 {
                 writeln!(self.writer, "{grouped} grouped (use -v to list)")?;

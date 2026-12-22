@@ -1,9 +1,7 @@
 //! Optional large-file compression: eligibility, integrity and preserved files.
 
-#[cfg(any(target_os = "linux", target_os = "macos"))]
-use crate::common::git;
 #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
-use crate::common::{buildshed, jsonl, ok, scan_json};
+use crate::common::{buildshed, git, jsonl, ok, scan_json};
 use crate::common::{run_ok, scan_accepts};
 use std::{fs, path::Path};
 use tempfile::tempdir;
@@ -138,11 +136,11 @@ fn hardly_compressible_files_and_existing_outputs_are_preserved() {
 #[test]
 #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 fn reviewed_files_say_why_they_are_not_compressed() {
-    use crate::common::{git, write};
+    use crate::common::write;
     let tmp = tempdir().unwrap();
     let root = tmp.path();
     git(root, &["init", "-q"]);
-    write(&root.join(".gitignore"), "*.log\ndata*\n");
+    write(&root.join(".gitignore"), "*.log\n!*.log.*\ndata*\n");
     let expected = [
         ("tracked", "tracked_files"),
         ("untracked", "not_ignored"),
@@ -287,6 +285,100 @@ fn windows_compression_preserves_streams_hard_links_and_readonly_files() {
     assert!(readonly.exists());
     assert!(!eligible.exists());
     assert!(root.join("eligible-ordinary.zst").exists());
+}
+
+#[test]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+fn an_archive_that_git_would_show_is_added_to_the_exclude_file() {
+    use crate::common::{bin, linked, repo};
+    let tmp = tempdir().unwrap();
+    let root = tmp.path();
+    let (owner, checkout) = (root.join("owner"), root.join("checkout"));
+    repo(&owner);
+    fs::write(owner.join(".gitignore"), "*.log\n*.bin*\n").unwrap();
+    git(&owner, &["add", "."]);
+    git(&owner, &["commit", "-m", "ignore"]);
+    linked(&owner, &checkout, "topic");
+    let exclude = owner.join(".git/info/exclude");
+    fs::write(&exclude, "# mine").unwrap();
+    #[cfg(target_os = "linux")]
+    let odd = "!a [1]*\\?/#b\u{e9}e\u{301} \\.log";
+    #[cfg(target_os = "macos")]
+    let odd = "!a [1]*\\?/#b \\.log";
+    #[cfg(windows)]
+    let odd = "!a [1]/#b\u{e9}.log";
+    let files = [
+        owner.join(odd),
+        owner.join("data.bin"),
+        checkout.join("x/run.log"),
+    ];
+    let status = || {
+        [&owner, &checkout].map(|dir| git(dir, &["status", "--porcelain", "--untracked-files=all"]))
+    };
+    let pack = || {
+        for file in &files {
+            fs::create_dir_all(file.parent().unwrap()).unwrap();
+            seeded(file);
+        }
+        let report = run_ok("clean", root, COMPRESS);
+        assert!(report.contains("Compressed 3 files"), "{report}");
+        assert_eq!(status(), ["", ""]);
+        report
+    };
+    assert!(pack().contains("\n2 archives to add to .git/info/exclude\n"));
+    let lines = fs::read_to_string(&exclude).unwrap();
+    assert!(lines.starts_with("# mine\n") && lines.contains("\n/x/run.log.zst\n"));
+    assert_eq!(
+        lines.lines().filter(|line| line.contains(".zst")).count(),
+        2
+    );
+    // They match nothing else.
+    fs::create_dir_all(owner.join("y/x")).unwrap();
+    fs::write(owner.join("y/x/run.log.zst"), "").unwrap();
+    assert_eq!(status()[0], "?? y/x/run.log.zst\n");
+    fs::remove_file(owner.join("y/x/run.log.zst")).unwrap();
+
+    ok(bin().args(["restore", "--yes"]).arg(root));
+    assert!(files.iter().all(|file| file.exists()));
+    // The lines are still there, so they are not written again.
+    assert!(!pack().contains("info/exclude"));
+    assert_eq!(fs::read_to_string(&exclude).unwrap(), lines);
+
+    // Git composes `e\u{301}` there, so a line with it would match nothing.
+    #[cfg(target_os = "macos")]
+    {
+        seeded(&owner.join("e\u{301}.log"));
+        run_ok("clean", root, COMPRESS);
+        assert_eq!(status()[0], "");
+    }
+}
+
+#[test]
+#[cfg(unix)]
+fn a_linked_exclude_file_is_not_changed_and_keeps_the_source() {
+    let tmp = tempdir().unwrap();
+    let root = tmp.path().join("root");
+    fs::create_dir(&root).unwrap();
+    git(&root, &["init", "-q"]);
+    fs::write(root.join(".gitignore"), "*.log\n").unwrap();
+    seeded(&root.join("a.log"));
+    let (exclude, outside) = (root.join(".git/info/exclude"), tmp.path().join("outside"));
+    fs::rename(&exclude, &outside).unwrap();
+    let before = fs::read(&outside).unwrap();
+    for link in [
+        |from: &Path, to: &Path| std::os::unix::fs::symlink(from, to).unwrap(),
+        |from: &Path, to: &Path| fs::hard_link(from, to).unwrap(),
+    ] {
+        link(&outside, &exclude);
+        let report = run_ok("clean", &root, COMPRESS);
+        assert!(report.contains("NOT COMPRESSED  \"a.log\""), "{report}");
+        assert!(root.join("a.log").exists() && !root.join("a.log.zst").exists());
+        assert_eq!(fs::read(&outside).unwrap(), before);
+        fs::remove_file(&exclude).unwrap();
+    }
+    // An absent one is created.
+    run_ok("clean", &root, COMPRESS);
+    assert!(root.join("a.log.zst").exists() && exclude.exists());
 }
 
 #[test]

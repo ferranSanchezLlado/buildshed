@@ -380,6 +380,7 @@ impl Walker<'_> {
                         path: self.relative(path)?,
                         stamp,
                         level,
+                        exclude: self.verified.undecided(&compression::destination(path)),
                     })));
                 }
                 Err(reason) => reason,
@@ -437,10 +438,14 @@ impl Walker<'_> {
         if let Some(reason) = self.verified.protection_during_scan(path) {
             return Err(reason);
         }
-        if self.verified.protection_during_scan(&destination).is_some() {
-            return Err(Protection::ArchiveNotIgnored);
+        match self.verified.protection_during_scan(&destination) {
+            None => Ok(stamp),
+            // `clean` adds it to `info/exclude`.
+            Some(Protection::NotIgnored) if self.verified.undecided(&destination).is_some() => {
+                Ok(stamp)
+            }
+            Some(_) => Err(Protection::ArchiveNotIgnored),
         }
-        Ok(stamp)
     }
 
     /// Inspect the linked worktrees registered in the main repository `owner`,

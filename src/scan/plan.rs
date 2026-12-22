@@ -49,6 +49,8 @@ pub(super) struct CompressionCandidate {
     pub(super) path: RelativePath,
     pub(super) stamp: Stamp,
     pub(super) level: u8,
+    /// The worktree whose `info/exclude` must name the archive for Git to ignore it.
+    pub(super) exclude: Option<PathBuf>,
 }
 
 impl Candidate {

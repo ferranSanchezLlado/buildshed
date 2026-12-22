@@ -319,6 +319,19 @@ pub(crate) fn open_regular(path: &Path) -> io::Result<File> {
     Ok(file)
 }
 
+/// Open `path` for appending, creating it if needed. Refuses links, also hard ones.
+pub(crate) fn open_append(path: &Path) -> io::Result<File> {
+    if present(path)? {
+        open_regular(path)?;
+    }
+    let file = File::options().create(true).append(true).open(path)?;
+    #[cfg(unix)]
+    if file.metadata()?.nlink() != 1 {
+        return Err(io::Error::other("another file is hard-linked to it"));
+    }
+    Ok(file)
+}
+
 /// Opens the final component itself, even a reparse point, for handle-based inspection.
 #[cfg(windows)]
 pub(crate) fn open_reparse_point(path: &Path) -> io::Result<File> {

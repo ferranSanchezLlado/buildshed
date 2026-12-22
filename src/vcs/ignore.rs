@@ -18,7 +18,7 @@ const RESPONSE_TIMEOUT: Duration = Duration::from_secs(5);
 pub(super) struct IgnoreProcess {
     child: Child,
     requests: Sender<Vec<u8>>,
-    replies: Receiver<Option<bool>>,
+    replies: Receiver<Option<Option<bool>>>,
 }
 
 impl IgnoreProcess {
@@ -75,8 +75,9 @@ impl IgnoreProcess {
         })
     }
 
-    /// Query whether a relative path is ignored; return `None` on protocol failure.
-    pub(super) fn query(&mut self, relative: &[u8]) -> Option<bool> {
+    /// Query whether the pattern that decides about a relative path ignores it, if any
+    /// matches; return `None` on protocol failure.
+    pub(super) fn query(&mut self, relative: &[u8]) -> Option<Option<bool>> {
         if relative.len() > MAX_PATH_BYTES || relative.contains(&0) {
             return None;
         }
@@ -103,7 +104,7 @@ fn stop(child: &mut Child) {
 }
 
 /// Parse one bounded verbose `check-ignore` response for the requested path.
-fn read_response(output: &mut impl BufRead, path: &[u8]) -> Option<bool> {
+fn read_response(output: &mut impl BufRead, path: &[u8]) -> Option<Option<bool>> {
     let mut output = output.take(MAX_RESPONSE_BYTES);
     let source = read_field(&mut output)?;
     let line = read_field(&mut output)?;
@@ -112,7 +113,7 @@ fn read_response(output: &mut impl BufRead, path: &[u8]) -> Option<bool> {
         return None;
     }
     if source.is_empty() && line.is_empty() && pattern.is_empty() {
-        return Some(false);
+        return Some(None);
     }
     if source.is_empty()
         || !line.iter().all(u8::is_ascii_digit)
@@ -122,7 +123,7 @@ fn read_response(output: &mut impl BufRead, path: &[u8]) -> Option<bool> {
         return None;
     }
     // Verbose output includes negations; an escaped leading `!` keeps its backslash.
-    Some(pattern[0] != b'!')
+    Some(Some(pattern[0] != b'!'))
 }
 
 /// Read one NUL-terminated field from the bounded response.
@@ -150,15 +151,15 @@ mod tests {
         fs::write(root.join(".gitignore"), "*.tmp\n!keep.tmp\n\\!literal\n").unwrap();
         let mut process = IgnoreProcess::start(root).unwrap();
         for (path, expected) in [
-            ("absent", false),
-            ("keep.tmp", false),
-            ("drop.tmp", true),
-            ("!literal", true),
+            ("absent", None),
+            ("keep.tmp", Some(false)),
+            ("drop.tmp", Some(true)),
+            ("!literal", Some(true)),
         ] {
             assert_eq!(process.query(path.as_bytes()), Some(expected), "{path}");
         }
         #[cfg(unix)]
-        assert_eq!(process.query(b"with\nnewline.tmp"), Some(true));
+        assert_eq!(process.query(b"with\nnewline.tmp"), Some(Some(true)));
     }
 
     #[test]

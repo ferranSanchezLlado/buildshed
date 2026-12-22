@@ -19,7 +19,7 @@
 use crate::{
     Result,
     compression::{self, eligible::Stamp, unpack::unpack},
-    fs::{RelativePath, is_canonical, open_regular, present, read_regular},
+    fs::{RelativePath, is_canonical, open_append, present, read_regular},
     scan::{PathRecord, plural},
 };
 use serde::{Deserialize, Serialize};
@@ -27,7 +27,7 @@ use std::{
     borrow::Cow,
     collections::{BTreeMap, BTreeSet},
     ffi::OsStr,
-    fs::{self, File},
+    fs,
     io::{self, Write},
     path::{Path, PathBuf},
 };
@@ -105,16 +105,8 @@ pub(crate) fn append<'a>(root: &Path, records: impl Iterator<Item = Record<'a>>)
         if !present(&ignore)? {
             fs::write(ignore, "*\n")?;
         }
-        if present(&path)? {
-            open_regular(&path)?;
-        }
-        let mut log = File::options().create(true).append(true).open(&path)?;
-        let metadata = log.metadata()?;
-        #[cfg(unix)]
-        if std::os::unix::fs::MetadataExt::nlink(&metadata) != 1 {
-            return Err("another file is hard-linked to it".into());
-        }
-        let length = metadata.len();
+        let mut log = open_append(&path)?;
+        let length = log.metadata()?.len();
         let mut lines = Vec::new();
         if length > 0 {
             // A full disk may have cut the last line short.
@@ -133,7 +125,7 @@ pub(crate) fn append<'a>(root: &Path, records: impl Iterator<Item = Record<'a>>)
         log.sync_all()?;
         #[cfg(unix)]
         for dir in [&dir, root] {
-            File::open(dir)?.sync_all()?;
+            fs::File::open(dir)?.sync_all()?;
         }
         Ok(())
     };

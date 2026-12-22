@@ -159,6 +159,18 @@ impl Plan {
         }
         let mut compressed = 0usize;
         let mut reduced = 0_u128;
+        for group in self.compressions.chunk_by(|a, b| a.exclude == b.exclude) {
+            let Some(worktree) = &group[0].exclude else {
+                continue;
+            };
+            let files = group
+                .iter()
+                .map(|item| self.scope.root.join(item.path.as_path()));
+            let archives = files.map(|file| compression::destination(&file));
+            if let Err(error) = vcs::exclude(worktree, archives) {
+                eprintln!("warning: cannot add to the info/exclude of {worktree:?}: {error}");
+            }
+        }
         let mut rest = self.compressions.as_slice();
         while !rest.is_empty() {
             let sizes = rest.iter().map(|item| item.stamp.bytes);
@@ -281,10 +293,17 @@ impl Plan {
         let mut published = Vec::new();
         for (item, packed) in batch.iter().zip(packed) {
             let publish = |packed: compression::Packed| {
+                // Without its line in `info/exclude`, the archive would not be ignored.
+                let dest = compression::destination(&at(item));
+                if item.exclude.is_some()
+                    && verified.protection(&dest)? == Some(Protection::NotIgnored)
+                {
+                    return Ok(None);
+                }
                 self.check_compression(item, &verified)?;
-                packed.publish()
+                packed.publish().map(Some)
             };
-            match packed.and_then(|packed| packed.map(publish).transpose()) {
+            match packed.and_then(|packed| packed.map_or(Ok(None), publish)) {
                 Ok(file) => published.push((item, file)),
                 Err(error) => {
                     keep_first(item, error);

@@ -19,6 +19,7 @@
 //! Each worktree has its own lock, so threads scanning different repositories
 //! do not wait for each other.
 
+mod exclude;
 mod git;
 mod ignore;
 mod index;
@@ -26,6 +27,7 @@ pub(crate) mod worktrees;
 
 use crate::protection::Protection;
 use crate::{Result, fs::present};
+pub(crate) use exclude::exclude;
 use git::git_command;
 pub(crate) use git::{
     canonical_absolute_path, git, git_marker, git_outputs, git_path, git_read, opaque_checkout,
@@ -77,6 +79,19 @@ enum IndexCache {
     Unavailable,
 }
 
+/// Spell a path as Git does. An index can still spell it differently on a
+/// case-insensitive filesystem.
+fn git_relative(path: &Path) -> OsString {
+    let mut relative = OsString::new();
+    for component in path.components() {
+        if !relative.is_empty() {
+            relative.push("/");
+        }
+        relative.push(component.as_os_str());
+    }
+    relative
+}
+
 /// A panic while holding a lock ends the scan anyway, so poison adds nothing.
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
@@ -123,14 +138,7 @@ impl VerifiedWorktrees {
                 continue;
             }
 
-            // An index can spell a path differently on a case-insensitive filesystem.
-            let mut relative = OsString::new();
-            for component in path.strip_prefix(ancestor)?.components() {
-                if !relative.is_empty() {
-                    relative.push("/");
-                }
-                relative.push(component.as_os_str());
-            }
+            let relative = git_relative(path.strip_prefix(ancestor)?);
             if let Some(reason) = self.repository_protection(ancestor, &relative, check_ignore)? {
                 return Ok(Some(reason));
             }
@@ -138,6 +146,20 @@ impl VerifiedWorktrees {
             check_ignore = false;
         }
         Ok(None)
+    }
+
+    /// The worktree that owns `path`, if none of its patterns decides whether to
+    /// ignore it. One in `info/exclude` then does. Ask for its protection first.
+    pub(crate) fn undecided(&self, path: &Path) -> Option<PathBuf> {
+        let mut above = path.ancestors().skip(1);
+        let root = above.find(|dir| dir.join(".git").exists())?;
+        let relative = git_relative(path.strip_prefix(root).ok()?);
+        let answer = query(&mut lock(&self.worktree(root)).ignore, root, &relative).ok()?;
+        // A pattern cannot hold a line break. On macOS, Git may compose the accents of
+        // a name before it compares, but not for the stream asked here.
+        let writable = !relative.as_encoded_bytes().contains(&b'\n')
+            && (relative.is_ascii() || !cfg!(target_os = "macos"));
+        (answer.is_none() && writable).then(|| root.to_owned())
     }
 
     /// Check whether a path is tracked or not ignored in one Git worktree.
@@ -237,7 +259,7 @@ fn index_exists(index: &Path) -> Result<bool> {
 /// that pytest, mypy and Ruff write into their caches. An ignored directory
 /// cannot hold an entry that is not, so one level is enough.
 fn ignored(ignore: &mut Option<IgnoreProcess>, root: &Path, relative: &OsStr) -> Result<bool> {
-    if query(ignore, root, relative)? {
+    if query(ignore, root, relative)? == Some(true) {
         return Ok(true);
     }
     let Ok(entries) = std::fs::read_dir(root.join(relative)) else {
@@ -247,16 +269,20 @@ fn ignored(ignore: &mut Option<IgnoreProcess>, root: &Path, relative: &OsStr) ->
         let mut path = relative.to_owned();
         path.push("/");
         path.push(entry?.file_name());
-        if !query(ignore, root, &path)? {
+        if query(ignore, root, &path)? != Some(true) {
             return Ok(false);
         }
     }
     Ok(true)
 }
 
-/// Ask the worktree's reusable ignore stream. A failed stream is an error and
-/// is discarded, so a later query starts a new one.
-fn query(ignore: &mut Option<IgnoreProcess>, root: &Path, relative: &OsStr) -> Result<bool> {
+/// Ask the worktree's reusable ignore stream; `None` if no pattern matches. A failed
+/// stream is an error and is discarded, so a later query starts a new one.
+fn query(
+    ignore: &mut Option<IgnoreProcess>,
+    root: &Path,
+    relative: &OsStr,
+) -> Result<Option<bool>> {
     let answer = ignore
         .as_mut()
         .and_then(|process| process.query(relative.as_encoded_bytes()));

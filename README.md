@@ -214,14 +214,18 @@ A file is replaced only if its archive is at least 5% smaller, decodes byte for 
 and keeps its permissions, modification time and extended attributes, such as the
 download origin that macOS records. `restore` puts them back. Programs, sparse files
 and files with hard links, ACLs or file flags stay; on Windows, so do read-only files
-and those with alternate streams. So does a file that a symbolic link in the scan points to;
-links from elsewhere dangle until `restore`.
+and those with alternate streams. So does a file that a symbolic link in the scan
+points to; links from elsewhere dangle until `restore`.
 
-In a Git repository, both the file and its `.zst` must be ignored. Neither the archive
-nor the unpacked file may be open to more people: where a new file inherits other
-access rights (ACLs) from its directory, the original stays. A killed run can leave
-`.buildshed-compress-*` files, which previews list as `REVIEW`; delete them once no
-buildshed is running.
+In a Git repository, the file must be ignored. If no rule covers its `.zst`, `clean`
+first adds that one path to the repository's local `.git/info/exclude`, as the preview
+says; the line stays after `restore`. The file stays if a rule such as `!*.zst` exempts
+the archive, or if that exclude file is a link.
+
+Neither the archive nor the unpacked file may be open to more people: where a new file
+inherits other access rights (ACLs) from its directory, the original stays. A killed run
+can leave `.buildshed-compress-*` files, which previews list as `REVIEW`; delete them
+once no buildshed is running.
 
 `clean DIR` first records what it is about to change in `DIR/.buildshed/log.jsonl`,
 which Git ignores, and changes nothing if it cannot. `restore DIR` reads that log,
