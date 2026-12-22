@@ -1,5 +1,8 @@
 //! Maven and Gradle build output.
-use super::{Context, Match, all, any, directory, file, layout, owner, plain_relative};
+use super::{
+    Context, Match, all, any, directory, ends_with_ci, file, holds, layout, owner, plain_relative,
+};
+use crate::protection::Protection;
 use std::path::{Path, PathBuf};
 
 /// Compiler state that Gradle keeps in its build directory; any one set will do.
@@ -35,7 +38,29 @@ pub(super) fn gradle(ctx: &Context<'_>) -> Option<Match> {
     (ctx.name == "build"
         && any(ctx.parent, &["build.gradle", "build.gradle.kts"])
         && GRADLE_STATE.iter().any(|state| all(ctx.output, state)))
-    .then(|| Match::build("use the project's Gradle build task"))
+    .then(|| {
+        let build = Match::build("use the project's Gradle build task");
+        if holds(&ctx.output.join("outputs"), is_android_release, 4) {
+            build.protected(Protection::ReleaseBuild)
+        } else {
+            build
+        }
+    })
+}
+
+/// Tests for what an Android build leaves of a release below `outputs/`: the
+/// APK or app bundle that was shipped, or the `mapping.txt` that reads its
+/// crash reports. A new build produces neither again byte for byte.
+///
+/// The plugin names the directory after the variant, such as `apk/free/release`,
+/// `bundle/freeDebug` or `mapping/release`; only debug variants are disposable.
+fn is_android_release(path: &Path) -> bool {
+    let name = path.file_name().unwrap_or_default();
+    (name == "mapping.txt" || ends_with_ci(name, ".apk") || ends_with_ci(name, ".aab"))
+        && !path
+            .parent()
+            .and_then(Path::file_name)
+            .is_some_and(|variant| ends_with_ci(variant, "debug"))
 }
 
 /// Matches an sbt meta-build's `project/target` beside `build.properties`,
@@ -104,4 +129,53 @@ fn maven_build_directory(project: &Path) -> Option<PathBuf> {
     }
     let raw = node.text()?.trim();
     (!raw.contains('$') && plain_relative(Path::new(raw))).then(|| raw.into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    #[test]
+    fn an_android_release_protects_the_gradle_build() {
+        let project = tempfile::tempdir().unwrap();
+        let output = project.path().join("build");
+        fs::create_dir_all(output.join("intermediates")).unwrap();
+        fs::write(project.path().join("build.gradle"), "").unwrap();
+        for (path, expected) in [
+            ("apk/debug/app-debug.apk", None),
+            (
+                "apk/androidTest/free/debug/app-free-debug-androidTest.apk",
+                None,
+            ),
+            ("bundle/freeDebug/app-free-debug.aab", None),
+            ("mapping/debug/mapping.txt", None),
+            ("mapping/release/usage.txt", None),
+            (
+                "mapping/release/mapping.txt",
+                Some(Protection::ReleaseBuild),
+            ),
+            (
+                "mapping/free/release/mapping.txt",
+                Some(Protection::ReleaseBuild),
+            ),
+            (
+                "apk/free/release/app-free-release.apk",
+                Some(Protection::ReleaseBuild),
+            ),
+            (
+                "bundle/release/app-release.aab",
+                Some(Protection::ReleaseBuild),
+            ),
+        ] {
+            let path = output.join("outputs").join(path);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(&path, "").unwrap();
+            let found = crate::rules::recognize(&output, project.path())
+                .unwrap()
+                .unwrap();
+            assert_eq!(found.rule.protection, expected, "{path:?}");
+            fs::remove_dir_all(output.join("outputs")).unwrap();
+        }
+    }
 }

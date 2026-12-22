@@ -1,6 +1,6 @@
 //! Node.js dependency installs and selected bundler caches.
 use crate::protection::Protection;
-use crate::rules::{Context, Match, all, any, directory, file, layout};
+use crate::rules::{Context, Match, all, any, directory, file, holds, layout};
 use std::{ffi::OsStr, fs, io, path::Path};
 
 // These packages use the conventional `find-cache-dir` location
@@ -127,19 +127,6 @@ fn is_script(path: &Path) -> bool {
 fn is_route(path: &Path) -> bool {
     let stem = path.file_stem().and_then(OsStr::to_str);
     is_script(path) && matches!(stem, Some("page" | "layout" | "route"))
-}
-
-/// Searches `dir` and `depth` levels below it for a `wanted` regular file.
-fn holds(dir: &Path, wanted: fn(&Path) -> bool, depth: u8) -> bool {
-    fs::read_dir(dir).is_ok_and(|entries| {
-        entries.flatten().any(|entry| {
-            let path = entry.path();
-            entry.file_type().is_ok_and(|kind| {
-                (kind.is_file() && wanted(&path))
-                    || (kind.is_dir() && depth > 0 && holds(&path, wanted, depth - 1))
-            })
-        })
-    })
 }
 
 /// Requires one registry package laid out as `.bun/NAME@VERSION/node_modules/NAME`.

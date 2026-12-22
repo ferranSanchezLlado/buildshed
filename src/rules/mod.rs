@@ -555,6 +555,19 @@ fn directory(dir: &Path, name: &str) -> bool {
     evidence(dir, name).is_some_and(|kind| kind.is_dir())
 }
 
+/// Searches `dir` and `depth` levels below it for a `wanted` regular file.
+fn holds(dir: &Path, wanted: fn(&Path) -> bool, depth: u8) -> bool {
+    std::fs::read_dir(dir).is_ok_and(|entries| {
+        entries.flatten().any(|entry| {
+            let path = entry.path();
+            entry.file_type().is_ok_and(|kind| {
+                (kind.is_file() && wanted(&path))
+                    || (kind.is_dir() && depth > 0 && holds(&path, wanted, depth - 1))
+            })
+        })
+    })
+}
+
 /// Tests for a regular file beneath `dir`, or a directory when `name` ends in `/`.
 fn marker(dir: &Path, name: &str) -> bool {
     match name.strip_suffix('/') {
