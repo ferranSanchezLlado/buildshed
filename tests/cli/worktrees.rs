@@ -407,3 +407,20 @@ fn a_file_of_the_users_in_the_worktree_metadata_keeps_the_checkout() {
     run_ok("clean", temp.path(), ANY_AGE);
     assert!(!checkout.exists());
 }
+
+#[test]
+fn a_recently_written_file_deep_in_the_checkout_keeps_it() {
+    let temp = tempdir().unwrap();
+    let owner = temp.path().join("main");
+    let checkout = temp.path().join("topic");
+    repo(&owner);
+    linked(&owner, &checkout, "topic");
+    age_tree(&owner, &checkout, "topic");
+    // The same content again: clean for Git, but in use.
+    fs::write(checkout.join("tracked"), "base").unwrap();
+    run_ok("clean", temp.path(), DEFAULT_AGE);
+    assert!(checkout.exists());
+    age_tree(&owner, &checkout, "topic");
+    run_ok("clean", temp.path(), DEFAULT_AGE);
+    assert!(!checkout.exists());
+}

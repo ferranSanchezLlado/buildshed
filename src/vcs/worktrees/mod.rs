@@ -150,6 +150,7 @@ pub(crate) fn inspect_registered(
     }
     let bytes = match tree::tree_size(path, TreeKind::LinkedCheckoutRoot)? {
         Measurement::Protected(reason) => return Ok(Protected(reason)),
+        Measurement::Bytes(size) if cutoff.is_recent(size.newest) => return Ok(Retained),
         Measurement::Bytes(size) => size.bytes,
     };
     Ok(Eligible(Measured { candidate, bytes }))
