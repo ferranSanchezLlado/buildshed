@@ -93,5 +93,8 @@ fn a_commit_without_an_index_protects_ignored_outputs() {
     git(root, &["commit", "-m", "target"]);
     fs::remove_file(root.join(".git/index")).unwrap();
     assert!(run_ok("clean", root, &[]).contains("Nothing to clean."));
+    // A branch that cannot be read does not make the repository a new one.
+    fs::write(root.join(".git/HEAD"), "ref: refs/heads/lost\n").unwrap();
+    assert!(run_ok("clean", root, &[]).contains("Nothing to clean."));
     assert!(root.join("target/release/app").exists());
 }

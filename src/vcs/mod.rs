@@ -197,14 +197,15 @@ fn verify(root: &Path) -> Result<()> {
         .filter(|_| output.status.success())
         .ok_or_else(|| format!("could not verify Git worktree at {root:?}"))?;
     readable_index(index)?;
-    // Without an index nothing looks tracked; only a repository that never had
-    // a commit is known to track nothing.
-    if !present(index)?
-        && git(root, &["rev-parse", "--verify", "HEAD"], None)?
-            .status
-            .success()
-    {
-        return Err(format!("the Git index is missing: {index:?}").into());
+    // Without an index nothing looks tracked. Only a repository that never stored
+    // an object, not even a borrowed one, is known to track nothing.
+    if !present(index)? {
+        let objects = git(root, &["count-objects", "-v"], None)?;
+        let text = String::from_utf8_lossy(&objects.stdout);
+        let none = |line: &&str| matches!(*line, "count: 0" | "in-pack: 0");
+        if text.lines().filter(none).count() != 2 || text.contains("\nalternate: ") {
+            return Err(format!("the Git index is missing: {index:?}").into());
+        }
     }
     Ok(())
 }
