@@ -117,14 +117,33 @@ fn directory_size(dir: &Path, metadata: &EntryMetadata, kind: TreeKind) -> io::R
     Ok(Bytes(total))
 }
 
-/// CMake writes its own Makefiles into the build tree; they don't mark a nested project.
+/// Manifests a build tool wrote itself don't mark a nested project: CMake's
+/// Makefiles, and the CMake projects Meson generates to look up dependencies.
+/// The first bytes of the file must say so.
 fn generated_manifest(dir: &Path, name: &OsStr) -> bool {
     use std::io::Read;
-    const HEADER: &[u8] = b"# CMAKE generated file: DO NOT EDIT!";
-    let mut start = [0; HEADER.len()];
-    name == "Makefile"
-        && crate::fs::open_regular(&dir.join(name))
-            .is_ok_and(|mut file| file.read_exact(&mut start).is_ok() && start == *HEADER)
+    let private = |dir: &Path| dir.ends_with("meson-private");
+    let meson = name == "CMakeLists.txt" && dir.parent().is_some_and(private);
+    if !meson && name != "Makefile" {
+        return false;
+    }
+    let mut start = Vec::new();
+    let read = crate::fs::open_regular(&dir.join(name))
+        .and_then(|file| file.take(128).read_to_end(&mut start));
+    if read.is_err() {
+        return false;
+    }
+    if !meson {
+        return start.starts_with(b"# CMAKE generated file: DO NOT EDIT!");
+    }
+    // After `cmake_minimum_required`, Meson names its dependency and compiler probes.
+    start
+        .split(|&byte| byte == b'\n')
+        .filter(|line| !line.trim_ascii().is_empty())
+        .nth(1)
+        .is_some_and(|line| {
+            line.starts_with(b"project(MesonTemp ") || line.starts_with(b"project(CompInfo ")
+        })
 }
 
 /// Checks and measures one entry of `dir`.
@@ -225,6 +244,36 @@ mod tests {
                 tree_size(temp.path(), TreeKind::Contents).unwrap(),
                 Protected(expected)
             );
+        }
+    }
+
+    #[test]
+    fn manifests_written_by_meson_are_not_nested_projects() {
+        let temp = tempfile::tempdir().unwrap();
+        let measure = || tree_size(temp.path(), TreeKind::BuildOutput).unwrap();
+        let write = |dir: &str, text: &str| {
+            let dir = temp.path().join(dir);
+            fs::create_dir_all(&dir).unwrap();
+            fs::write(dir.join("CMakeLists.txt"), text).unwrap();
+            dir
+        };
+        let dependency =
+            "\ncmake_minimum_required(VERSION ${CMAKE_VERSION})\nproject(MesonTemp LANGUAGES C)\n";
+        write("meson-private/cmake_ZLIB", dependency);
+        write(
+            "meson-private/__CMake_compiler_info__",
+            "\ncmake_minimum_required(VERSION 3.10)\nproject(CompInfo C CXX)\n",
+        );
+        assert!(matches!(measure(), Bytes(_)));
+        // Neither the place nor the text is enough alone.
+        let handwritten = "cmake_minimum_required(VERSION 3.10)\nproject(local CXX)\n";
+        for (dir, text) in [
+            ("meson-private/local", handwritten),
+            ("subprojects/zlib", dependency),
+        ] {
+            let project = write(dir, text);
+            assert_eq!(measure(), Protected(Protection::ProjectManifest), "{dir}");
+            fs::remove_dir_all(project).unwrap();
         }
     }
 
