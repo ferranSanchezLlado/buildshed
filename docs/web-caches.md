@@ -65,8 +65,8 @@ output and traces. Files put there by hand, or written by a server run from
 A deployed copy of `.next/standalone` holds the same markers but not the pages
 it was built from, so it is kept. Its `app/` can exist and hold only data that
 the pages read, such as posts, which is why the directory alone is not enough.
-A static export (`output: "export"`) goes to `out/` or a
-custom `distDir`; those directories are never matched. Without a direct `next`
+A static export (`output: "export"`) to `out/` matches
+on its own; one to a custom `distDir` does not. Without a direct `next`
 dependency, only `.next/cache/webpack` can match.
 
 **Checked with Next.js 16.5.3:** default, `output: "export"` and

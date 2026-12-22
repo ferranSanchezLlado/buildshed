@@ -133,3 +133,33 @@ fn members_of_a_workspace_go_before_the_state_file_that_names_them() {
         assert!(root.join("packages/b/node_modules").exists());
     }
 }
+
+#[test]
+fn a_next_export_goes_only_from_where_next_wrote_it() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let output = root.join("out");
+    write(
+        &root.join("package.json"),
+        r#"{"dependencies":{"next":"16"}}"#,
+    );
+    for file in [
+        "pages/index.js",
+        "out/index.html",
+        ".next/BUILD_ID",
+        ".next/routes-manifest.json",
+        ".next/required-server-files.json",
+        ".next/server/pages.js",
+    ] {
+        write(&root.join(file), "");
+    }
+    let exported = |dir: &Path, success: bool| {
+        let detail = serde_json::json!({"version": 1, "outDirectory": dir, "success": success});
+        write(&root.join(".next/export-detail.json"), detail.to_string());
+        candidates(root).contains(&"out".into())
+    };
+    assert!(!exported(&output, false) && !exported(&root.join("pages"), true));
+    assert!(exported(&output, true));
+    clean(root);
+    assert!(!output.exists() && !root.join(".next").exists());
+}

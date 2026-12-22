@@ -119,6 +119,29 @@ const OUTPUTS: &[(&str, &str, &[&str])] = &[
         "pnpm-lock.yaml",
         &["v3/files/59/73b9b4cb646dc9d9af-index.json"],
     ),
+    (
+        ".output",
+        "nuxt.config.ts",
+        &[
+            "nitro.json={\n  \"date\": \"2026-12-22T18:12:15.126Z\",\n",
+            "server/package.json",
+            "public/robots.txt",
+        ],
+    ),
+    (
+        "docs/.vitepress/dist",
+        "docs/.vitepress/config.mts",
+        &[
+            "hashmap.json={\"index.md\":\"BWGbnTrJ\"}",
+            "404.html",
+            "assets/style.css",
+        ],
+    ),
+    (
+        "website/build",
+        "website/docusaurus.config.js",
+        &["404.html=<!doctype html><meta name=generator content=\"Docusaurus v3.10.2\">"],
+    ),
 ];
 
 #[test]

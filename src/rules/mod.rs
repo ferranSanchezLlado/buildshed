@@ -465,6 +465,46 @@ const RULES: &[(&str, Rule)] = &[
         ),
     ),
     ("node", Rule::Fallible(javascript::node::recognize)),
+    // Nitro, also under Nuxt, SolidStart and TanStack Start.
+    (
+        "node",
+        Rule::cache(
+            ".output",
+            &[
+                "nuxt.config.ts",
+                "nuxt.config.js",
+                "nuxt.config.mjs",
+                "nitro.config.ts",
+                "nitro.config.js",
+                "nitro.config.mjs",
+                "app.config.ts",
+                "app.config.js",
+                "vite.config.ts",
+                "vite.config.js",
+                "vite.config.mjs",
+            ],
+            &["nitro.json={\n  \"date\": \""],
+            "rerun the Nitro, Nuxt, SolidStart or TanStack Start build",
+        ),
+    ),
+    (
+        "node",
+        Rule::build(
+            ".vitepress/dist",
+            &[
+                ".vitepress/config.ts",
+                ".vitepress/config.mts",
+                ".vitepress/config.js",
+                ".vitepress/config.mjs",
+                ".vitepress/config/index.ts",
+                ".vitepress/config/index.mts",
+                ".vitepress/config/index.js",
+                ".vitepress/config/index.mjs",
+            ],
+            &["hashmap.json={\"", "404.html", "assets/"],
+            "vitepress build",
+        ),
+    ),
     // A pnpm store inside the project: pnpm 11 and later, 10, 8 and 9.
     (
         "node",

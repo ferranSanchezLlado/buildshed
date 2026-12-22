@@ -78,6 +78,13 @@ const WORKSPACES: &[(&str, &str, &str)] = &[
     ),
 ];
 
+const DOCUSAURUS: &[&str] = &[
+    "docusaurus.config.ts",
+    "docusaurus.config.js",
+    "docusaurus.config.mjs",
+    "docusaurus.config.cjs",
+];
+
 const RUSH: &str = "rush install";
 
 /// Where package managers keep the tools a user installed globally. Each is an
@@ -138,6 +145,18 @@ pub(crate) fn recognize(ctx: &Context<'_>) -> crate::Result<Option<Match>> {
                 }) =>
         {
             return Ok(Some(Match::build("rerun the Next.js webpack build")));
+        }
+        "out" if next_export(parent, output) => {
+            let hint = "next build with the settings of a static export";
+            return Ok(Some(Match::build(hint).first()));
+        }
+        // `docusaurus build` empties it first.
+        "build"
+            if any(parent, DOCUSAURUS)
+                && read_text(&output.join("404.html"), 1024 * 1024)
+                    .is_some_and(|page| page.contains("content=\"Docusaurus v")) =>
+        {
+            return Ok(Some(Match::build("docusaurus build")));
         }
         "temp"
             if ctx
@@ -225,10 +244,14 @@ fn member_install(ctx: &Context<'_>) -> Option<&'static str> {
 /// and that `rush purge` empties: package manager, store and `node_modules`.
 fn rush_installed(project: &Path, output: &Path) -> bool {
     file(project, "rush.json")
-        && read_json(&output.join("last-install.flag"), 64 * 1024).is_some_and(|flag| {
-            let installed = flag["rushJsonFolder"].as_str().map(Path::new);
-            installed.is_some_and(|dir| dir.canonicalize().is_ok_and(|dir| dir == project))
-        })
+        && read_json(&output.join("last-install.flag"), 64 * 1024)
+            .is_some_and(|flag| is_path(&flag["rushJsonFolder"], project))
+}
+
+/// Tests that a tool recorded the canonical path `dir` in `value`.
+fn is_path(value: &serde_json::Value, dir: &Path) -> bool {
+    let recorded = value.as_str().map(Path::new);
+    recorded.is_some_and(|path| path.canonicalize().is_ok_and(|path| path == dir))
 }
 
 /// Tests for a nonempty directory of nothing but Turborepo's cached task
@@ -273,6 +296,14 @@ fn next_output(project: &Path, output: &Path) -> bool {
         ]
         .iter()
         .any(|&(dir, wanted)| directory(project, dir) && holds(&project.join(dir), wanted, 4))
+}
+
+/// Tests for the static export of the build in `.next`, which records its directory.
+fn next_export(project: &Path, output: &Path) -> bool {
+    let build = project.join(".next");
+    read_json(&build.join("export-detail.json"), 64 * 1024)
+        .is_some_and(|export| export["success"] == true && is_path(&export["outDirectory"], output))
+        && next_output(project, &build)
 }
 
 fn is_script(path: &Path) -> bool {

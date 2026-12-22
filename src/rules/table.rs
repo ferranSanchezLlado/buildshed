@@ -53,7 +53,9 @@ mod tests {
             };
             for manifest in entry.manifests {
                 assert!(entry.recognize(&ctx).is_none());
-                fs::write(project.join(manifest.replace('*', "pkg")), "").unwrap();
+                let manifest = project.join(manifest.replace('*', "pkg"));
+                fs::create_dir_all(manifest.parent().unwrap()).unwrap();
+                fs::write(manifest, "").unwrap();
             }
             for marker in entry.markers {
                 assert!(entry.recognize(&ctx).is_none(), "{name} before {marker}");
