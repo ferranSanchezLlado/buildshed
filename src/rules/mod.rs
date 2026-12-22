@@ -36,6 +36,7 @@ mod cargo;
 mod cocoapods;
 mod composer;
 mod dart;
+mod esp_idf;
 pub(crate) mod file;
 mod go;
 mod godot;
@@ -89,6 +90,7 @@ pub(crate) const TOOLS: &[&str] = &[
     "dotnet",
     "dune",
     "elm",
+    "esp-idf",
     "fpm",
     "gleam",
     "go",
@@ -436,6 +438,7 @@ const RULES: &[(&str, Rule)] = &[
     ("sphinx", Rule::Check(sphinx::recognize)),
     ("ruby", Rule::Check(bundler::recognize)),
     ("dart", Rule::Check(dart::recognize)),
+    ("esp-idf", Rule::Check(esp_idf::recognize)),
     ("godot", Rule::Check(godot::recognize)),
     ("unity", Rule::Check(unity::recognize)),
     (
