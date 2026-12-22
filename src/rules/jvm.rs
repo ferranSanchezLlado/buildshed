@@ -6,6 +6,9 @@ use super::{
 use crate::protection::Protection;
 use std::path::{Path, PathBuf};
 
+const POM_LIMIT: u64 = 128 * 1024;
+const GRADLE_SETTINGS: &[&str] = &["settings.gradle", "settings.gradle.kts"];
+
 /// Compiler state that Gradle keeps in its build directory; any one set will do.
 /// The Kotlin plugin writes `previous-compilation-data.bin` before Kotlin 2.4.
 const GRADLE_STATE: &[&[&str]] = &[
@@ -41,11 +44,14 @@ fn kotlin_state(output: &Path) -> bool {
         })
 }
 
-/// Matches a Gradle build directory holding generated compiler state.
+/// Matches a Gradle build directory holding generated compiler state. Settings
+/// may give a build file any name, often that of the project.
 pub(super) fn gradle(ctx: &Context<'_>) -> Option<Match> {
     (ctx.name == "build"
-        && any(ctx.parent, &["build.gradle", "build.gradle.kts"])
-        && (GRADLE_STATE.iter().any(|state| all(ctx.output, state)) || kotlin_state(ctx.output)))
+        && (GRADLE_STATE.iter().any(|state| all(ctx.output, state)) || kotlin_state(ctx.output))
+        && (any(ctx.parent, &["build.gradle", "build.gradle.kts"])
+            || any(ctx.parent, &["*.gradle", "*.gradle.kts"])
+                && owner(ctx.parent, ctx.scope, GRADLE_SETTINGS).is_some()))
     .then(|| {
         let released = holds(&ctx.output.join("outputs"), is_android_release, 4);
         Match::build("use the project's Gradle build task")
@@ -88,20 +94,44 @@ pub(super) fn sbt_meta_build(ctx: &Context<'_>) -> Option<Match> {
     .then(|| Match::build("sbt compile"))
 }
 
+/// Matches the `target` of an sbt subproject, which only the build above it
+/// describes, by the record of its incremental compiler.
+pub(super) fn sbt_subproject(ctx: &Context<'_>) -> Option<Match> {
+    (ctx.name == "target"
+        && all(ctx.output, &["streams/", "*/zinc/*.zip"])
+        && owner(ctx.parent, ctx.scope, &["project/build.properties"])
+            .is_some_and(|root| file(root, "build.sbt")))
+    .then(|| Match::build("sbt compile"))
+}
+
 /// Matches the nearest in-scope Maven project's configured build directory.
 pub(super) fn maven(ctx: &Context<'_>) -> Option<Match> {
-    if !ctx.output.starts_with(ctx.scope) || !directory(ctx.output, "maven-status") {
+    if !ctx.output.starts_with(ctx.scope) {
         return None;
     }
     let project = owner(ctx.parent, ctx.scope, &["pom.xml"])?;
+    if !directory(ctx.output, "maven-status") && packaged(project, ctx.output) != Some(true) {
+        return None;
+    }
     let expected = project.join(maven_build_directory(project)?);
     (expected == ctx.output).then(|| Match::build("use the project's Maven wrapper or mvn package"))
+}
+
+/// Whether Maven made a jar of this project in `output`. Builds without
+/// incremental compilation leave no `maven-status/`.
+fn packaged(project: &Path, output: &Path) -> Option<bool> {
+    let jar = read_text(&output.join("maven-archiver/pom.properties"), POM_LIMIT)?;
+    let name = jar
+        .lines()
+        .find_map(|line| line.strip_prefix("artifactId="))?;
+    let pom = read_text(&project.join("pom.xml"), POM_LIMIT)?;
+    Some(pom.contains(&format!("<artifactId>{name}</artifactId>")))
 }
 
 /// Reads `project.build.directory` from `pom.xml`, defaulting to `target`.
 /// Duplicates, interpolation and non-literal paths make it unknowable.
 fn maven_build_directory(project: &Path) -> Option<PathBuf> {
-    let xml = read_text(&project.join("pom.xml"), 128 * 1024)?;
+    let xml = read_text(&project.join("pom.xml"), POM_LIMIT)?;
     let doc = roxmltree::Document::parse(&xml).ok()?;
     let root = doc.root_element();
     if root.tag_name().name() != "project"

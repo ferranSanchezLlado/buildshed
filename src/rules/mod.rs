@@ -387,13 +387,17 @@ const RULES: &[(&str, Rule)] = &[
         ),
     ),
     ("python", Rule::Fallible(python::cache::recognize)),
-    ("maven", Rule::Holding(&["maven-status"], jvm::maven)),
+    (
+        "maven",
+        Rule::Holding(&["maven-status", "maven-archiver"], jvm::maven),
+    ),
     ("python", Rule::Check(python::tools::recognize)),
     (
         "sbt",
         Rule::build("target", &["build.sbt"], &["streams/"], "sbt compile"),
     ),
     ("sbt", Rule::Check(jvm::sbt_meta_build)),
+    ("sbt", Rule::Check(jvm::sbt_subproject)),
     ("gradle", Rule::Check(jvm::gradle)),
     ("cmake", Rule::Check(native::cmake::conventional)),
     ("dotnet", Rule::Fallible(platform::dotnet::obj)),
