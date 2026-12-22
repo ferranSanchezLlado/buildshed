@@ -212,3 +212,25 @@ fn recently_modified_files_are_not_compressed() {
     assert!(tmp.path().join("server.log").exists());
     assert!(!tmp.path().join("old.log").exists());
 }
+
+#[test]
+#[cfg(unix)]
+fn a_round_trip_keeps_permissions_and_modification_time() {
+    use crate::common::age;
+    use std::os::unix::fs::PermissionsExt;
+    let tmp = tempdir().unwrap();
+    let path = tmp.path().join("data.csv");
+    seeded(&path);
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o664)).unwrap();
+    age(&path, 400);
+    let facts = |path: &Path| {
+        let metadata = fs::metadata(path).unwrap();
+        (metadata.permissions().mode(), metadata.modified().unwrap())
+    };
+    let expected = facts(&path);
+    let archive = tmp.path().join("data.csv.zst");
+    run_ok("clean", tmp.path(), COMPRESS);
+    assert_eq!(facts(&archive), expected);
+    run_ok("unpack", &archive, &[]);
+    assert_eq!(facts(&path), expected);
+}

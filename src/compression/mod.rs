@@ -101,6 +101,7 @@ pub(crate) fn archive(
     encoder.multithread(rayon::current_num_threads().min(4) as u32)?;
     io::copy(&mut source, &mut encoder)?;
     encoder.finish()?;
+    sys::copy_metadata(&source, compressed.as_file())?;
 
     let packed = compressed.as_file().metadata()?;
     if packed.len() >= original.len() {

@@ -63,6 +63,21 @@ pub(super) fn matches_stamp(_: &File, opened: &fs::Metadata, stamp: &Stamp) -> i
     Ok(&snapshot(opened) == stamp)
 }
 
+/// Give `to` the modification time, group and permissions of `from`. If the
+/// group cannot be set, its permissions are dropped rather than granted to another.
+pub(super) fn copy_metadata(from: &File, to: &File) -> io::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    let metadata = from.metadata()?;
+    let mut mode = metadata.mode() & 0o777;
+    if to.metadata()?.gid() != metadata.gid()
+        && std::os::unix::fs::fchown(to, None, Some(metadata.gid())).is_err()
+    {
+        mode &= !0o070;
+    }
+    to.set_permissions(fs::Permissions::from_mode(mode))?;
+    to.set_modified(metadata.modified()?)
+}
+
 /// Allocated size in 512-byte blocks, from metadata already read for the file.
 pub(super) fn allocated(_: &File, metadata: &fs::Metadata) -> io::Result<u64> {
     Ok(metadata.blocks())

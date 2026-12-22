@@ -177,6 +177,11 @@ fn stamp(
     })
 }
 
+/// Give `to` the modification time of `from`; [`security_matches`] covers the rest.
+pub(super) fn copy_metadata(from: &File, to: &File) -> io::Result<()> {
+    to.set_modified(from.metadata()?.modified()?)
+}
+
 /// Allocated size in bytes, read from the handle.
 pub(super) fn allocated(file: &File, _metadata: &fs::Metadata) -> io::Result<u64> {
     let standard: FILE_STANDARD_INFO = info(file.as_raw_handle().cast(), FileStandardInfo)?;
