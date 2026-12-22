@@ -1,14 +1,20 @@
 //! Dart and Flutter package state, build-runner output, and test caches.
-use super::{Context, Match, directory, file, layout, lower_hex};
+use super::{Context, Match, any, directory, file, layout, lower_hex};
+use crate::protection::Protection;
 use std::{fs, path::Path};
 
 pub(super) fn recognize(ctx: &Context<'_>) -> Option<Match> {
     let (parent, output) = (ctx.parent, ctx.output);
     match ctx.name {
         ".dart_tool" if file(parent, "pubspec.yaml") && file(output, "package_config.json") => {
-            Some(Match::cache(
-                "dart pub get or flutter pub get; rerun project generators",
-            ))
+            let state = Match::cache("dart pub get or flutter pub get; rerun project generators");
+            // sqflite's default databases and the browser profile of `flutter run`.
+            let data = any(output, &["sqflite_common_ffi/", "chrome-device/"]);
+            Some(if data {
+                state.protected(Protection::UnexpectedEntry)
+            } else {
+                state
+            })
         }
         "build"
             if layout(parent, &[".dart_tool"])
@@ -53,6 +59,23 @@ fn flutter_test_kernel(output: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn application_data_protects_dart_tool() {
+        let project = tempfile::tempdir().unwrap();
+        let root = project.path();
+        let output = root.join(".dart_tool");
+        fs::create_dir(&output).unwrap();
+        fs::write(root.join("pubspec.yaml"), "name: example\n").unwrap();
+        fs::write(output.join("package_config.json"), "{}").unwrap();
+        let protection = || {
+            let found = super::super::recognize(&output, root).unwrap().unwrap();
+            found.rule.protection
+        };
+        assert_eq!(protection(), None);
+        fs::create_dir_all(output.join("sqflite_common_ffi/databases")).unwrap();
+        assert_eq!(protection(), Some(Protection::UnexpectedEntry));
+    }
 
     #[test]
     fn build_runner_requires_both_markers_inside_dart_tool() {
