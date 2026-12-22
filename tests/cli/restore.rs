@@ -96,6 +96,86 @@ fn restore_undoes_several_runs_in_a_moved_tree() {
 }
 
 #[test]
+fn a_record_lasts_until_a_restore_not_until_another_kind_of_change() {
+    let tmp = tempdir().unwrap();
+    let root = tmp.path();
+    let (file, archive) = (root.join("target"), root.join("target.zst"));
+    write(&file, data());
+    run_ok("clean", root, COMPRESS);
+    cargo_project(root);
+    clean(root);
+    assert!(archive.exists() && !file.exists());
+    assert!(restore(root).status.success());
+    assert_eq!(fs::read(&file).unwrap(), data());
+    assert!(!archive.exists());
+    // The user archives the file again, so this archive is not ours to remove.
+    fs::write(&archive, zstd::encode_all(&data()[..], 1).unwrap()).unwrap();
+    fs::remove_file(&file).unwrap();
+    assert!(!text(&restore(root).stdout).contains("UNPACK"));
+    assert!(archive.exists() && !file.exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn an_archive_replaced_while_it_is_unpacked_stays() {
+    let tmp = tempdir().unwrap();
+    let root = tmp.path().join("root");
+    let (archive, newer) = (root.join("a.zst"), tmp.path().join("newer"));
+    write(
+        &archive,
+        zstd::encode_all(&vec![0; 64 << 20][..], 1).unwrap(),
+    );
+    write(&newer, "newer");
+    write(&log(&root), r#"{"type":"compressed","path":{"text":"a"}}"#);
+    let mut command = bin();
+    let mut child = command
+        .args(["restore", "--yes"])
+        .arg(&root)
+        .spawn()
+        .unwrap();
+    // Its temporary file shows that it has opened the archive.
+    let unpacking = || {
+        let mut entries = fs::read_dir(&root).unwrap();
+        entries.any(|entry| {
+            entry
+                .unwrap()
+                .file_name()
+                .as_encoded_bytes()
+                .starts_with(b".buildshed-")
+        })
+    };
+    while !unpacking() && child.try_wait().unwrap().is_none() {}
+    fs::rename(&newer, &archive).unwrap();
+    child.wait().unwrap();
+    assert_eq!(fs::read(&archive).unwrap(), b"newer");
+    assert_eq!(fs::metadata(root.join("a")).unwrap().len(), 64 << 20);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_path_that_cannot_be_checked_is_an_error_but_does_not_stop_the_rest() {
+    let tmp = tempdir().unwrap();
+    let root = tmp.path();
+    write(
+        &root.join("good.zst"),
+        zstd::encode_all(&b"data"[..], 1).unwrap(),
+    );
+    let long = "x".repeat(300);
+    // Nothing lies beneath a file, so the second path is only absent.
+    let lines = [&long, "good.zst/x", "good"]
+        .map(|name| format!(r#"{{"type":"compressed","path":{{"text":"{name}"}}}}"#));
+    write(&log(root), lines.join("\n"));
+    let output = restore(root);
+    assert!(!output.status.success() && root.join("good").exists());
+    let stderr = text(&output.stderr);
+    assert!(
+        stderr.starts_with(&format!("error: cannot check {long:?}: ")),
+        "{stderr}"
+    );
+    assert_eq!(stderr.lines().count(), 1, "{stderr}");
+}
+
+#[test]
 fn a_hostile_or_damaged_log_cannot_reach_outside_or_stop_the_rest() {
     let tmp = tempdir().unwrap();
     let root = tmp.path().join("root");
@@ -136,6 +216,10 @@ fn a_hostile_or_damaged_log_cannot_reach_outside_or_stop_the_rest() {
     assert!(!output.status.success());
     assert!(stderr.contains("ignored 7 invalid lines"), "{stderr}");
     assert!(stdout.contains("UNPACKED  \"good\"\n"), "{stdout}");
+    assert!(
+        stdout.contains("KEPT      \"both\" and its archive"),
+        "{stdout}"
+    );
     let by_hand = r#"w\u{202e}" by hand, from branch "b" of "#;
     assert!(stdout.contains(by_hand), "{stdout}");
     assert!(stdout.ends_with("REBUILD   \"\\u{1b}[2J\\nmake\"\n          \"t\"\n"));

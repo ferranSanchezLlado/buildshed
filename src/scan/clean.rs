@@ -97,28 +97,28 @@ impl Plan {
     }
 
     /// Everything this plan is about to change, for the log.
-    fn records(&self) -> impl Iterator<Item = Record> {
+    fn records<'a>(&'a self) -> impl Iterator<Item = Record<'a>> {
         let root = &self.scope.root;
-        let deleted = move |item: &Candidate| {
-            let path = item.path(root).to_owned();
+        let deleted = move |item: &'a Candidate| {
+            let path = item.path(root).into();
             let hint = match item {
                 Candidate::Directory(item) => item.removal.hint(),
                 Candidate::File(item) => item.hint.label(),
                 Candidate::Worktree(item) => {
                     return Record::Worktree {
                         path,
-                        owner: display_path(root, item.owner()).to_owned(),
-                        branch: item.branch().to_owned(),
+                        owner: display_path(root, item.owner()).into(),
+                        branch: item.branch().into(),
                     };
                 }
             };
             Record::Deleted {
                 path,
-                hint: hint.to_owned(),
+                hint: hint.into(),
             }
         };
-        let compressed = |item: &CompressionCandidate| Record::Compressed {
-            path: item.path.as_path().to_owned(),
+        let compressed = |item: &'a CompressionCandidate| Record::Compressed {
+            path: item.path.as_path().into(),
         };
         let deleted = self.candidates.iter().map(deleted);
         deleted.chain(self.compressions.iter().map(compressed))
@@ -134,7 +134,8 @@ impl Plan {
     pub(crate) fn delete(mut self) -> Result<()> {
         self.order_candidates();
         if !self.is_empty() {
-            log::append(&self.scope.root, self.records())?;
+            log::append(&self.scope.root, self.records())
+                .map_err(|error| format!("nothing changed: {error}"))?;
         }
         let mut report = Reporter::new(std::io::stdout().lock(), self.json, false);
         let deleters = rayon::ThreadPoolBuilder::new()

@@ -3,12 +3,14 @@
 //!
 //! ```text
 //! clean    confirm ─▶ append the whole plan to .buildshed/log.jsonl, fsync ─▶ change
-//! restore  read the log ─▶ compare with the disk ─▶ confirm ─▶ unpack ─▶ say what is left
+//! restore  read the log ─▶ compare with the disk ─▶ confirm
+//!                       ─▶ unpack, record ─▶ say what is left
 //! ```
 //!
 //! The plan is recorded before its first change, so no crash leaves a change
 //! unrecorded. A record may therefore describe a change that never happened, or
-//! was undone since; `restore` lets the disk decide.
+//! was undone since; `restore` lets the disk decide. It records each file it
+//! unpacks, so that a later archive of that name is left to its maker.
 //!
 //! The log travels with its tree, so it is untrusted: a changed path must lie
 //! beneath the root without passing through a link, and commands are printed for
@@ -17,15 +19,16 @@
 use crate::{
     Result,
     compression::{self, unpack::unpack},
-    fs::{RelativePath, is_canonical, open_regular, present, read_regular},
+    fs::{Identity, RelativePath, is_canonical, open_regular, present, read_regular},
     scan::{PathRecord, plural},
 };
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::BTreeMap,
+    borrow::Cow,
+    collections::{BTreeMap, BTreeSet},
     ffi::OsStr,
     fs::{self, File},
-    io::Write,
+    io::{self, Write},
     path::{Path, PathBuf},
 };
 
@@ -42,45 +45,31 @@ const LISTED: usize = 10;
 /// One change. Paths are relative to the root, except a worktree outside it.
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
-pub(crate) enum Record {
+pub(crate) enum Record<'a> {
     Deleted {
-        #[serde(with = "native_path")]
-        path: PathBuf,
-        hint: String,
+        path: PathRecord<'a>,
+        hint: Cow<'a, str>,
     },
     Compressed {
-        #[serde(with = "native_path")]
-        path: PathBuf,
+        path: PathRecord<'a>,
+    },
+    /// Ends an earlier `Compressed`.
+    Restored {
+        path: PathRecord<'a>,
     },
     Worktree {
-        #[serde(with = "native_path")]
-        path: PathBuf,
+        path: PathRecord<'a>,
         /// The repository that keeps the branch; empty for the root itself.
-        #[serde(with = "native_path")]
-        owner: PathBuf,
-        branch: String,
+        owner: PathRecord<'a>,
+        branch: Cow<'a, str>,
     },
-}
-
-mod native_path {
-    use super::{Deserialize, Path, PathBuf, PathRecord, Serialize};
-
-    pub(super) fn serialize<S: serde::Serializer>(path: &Path, to: S) -> Result<S::Ok, S::Error> {
-        PathRecord::from(path).serialize(to)
-    }
-
-    pub(super) fn deserialize<'de, D: serde::Deserializer<'de>>(
-        from: D,
-    ) -> Result<PathBuf, D::Error> {
-        PathRecord::deserialize(from).map(PathBuf::from)
-    }
 }
 
 /// Durably append `records` to the log of `root`, creating it if needed.
 ///
 /// # Errors
-/// The caller must not change anything if this fails.
-pub(crate) fn append(root: &Path, records: impl Iterator<Item = Record>) -> Result<()> {
+/// `clean` must not change anything if this fails.
+pub(crate) fn append<'a>(root: &Path, records: impl Iterator<Item = Record<'a>>) -> Result<()> {
     let dir = root.join(DIR);
     let path = dir.join(LOG);
     let write = || -> Result<()> {
@@ -119,25 +108,42 @@ pub(crate) fn append(root: &Path, records: impl Iterator<Item = Record>) -> Resu
         }
         Ok(())
     };
-    write()
-        .map_err(|error| format!("nothing changed: cannot record it in {path:?}: {error}").into())
+    write().map_err(|error| format!("cannot record it in {path:?}: {error}").into())
 }
 
-/// The change recorded in `line`, unless it is malformed, of an unknown type,
-/// or names a path outside the root.
-fn parse(line: &[u8]) -> Option<(PathBuf, Record)> {
-    let inside = |path: &PathBuf| RelativePath::try_from(path.clone()).is_ok();
-    let record = serde_json::from_slice(line).ok()?;
-    let (path, valid) = match &record {
-        Record::Deleted { path, .. } | Record::Compressed { path } => (path, inside(path)),
-        // A worktree is only looked up and printed, so it may lie elsewhere.
-        Record::Worktree { path, owner, .. } => (
-            path,
-            (path.is_absolute() || inside(path)) && (*owner == Path::new("") || inside(owner)),
-        ),
-    };
-    let path = valid.then(|| path.clone())?;
-    Some((path, record))
+/// The last change of each kind to each path.
+#[derive(Default)]
+struct Changes {
+    compressed: BTreeSet<PathBuf>,
+    deleted: BTreeMap<PathBuf, String>,
+    /// The owner and branch of each worktree.
+    worktrees: BTreeMap<PathBuf, (PathBuf, String)>,
+}
+
+impl Changes {
+    /// Add the record in `line`, or return `None` if it is malformed, of an
+    /// unknown type, or names a path outside the root.
+    fn add(&mut self, line: &[u8]) -> Option<()> {
+        let inside = |path: &Path| RelativePath::try_from(path.to_owned()).is_ok();
+        let checked = |path| Some(PathBuf::from(path)).filter(|path| inside(path));
+        match serde_json::from_slice(line).ok()? {
+            Record::Compressed { path } => _ = self.compressed.insert(checked(path)?),
+            Record::Restored { path } => _ = self.compressed.remove(&checked(path)?),
+            Record::Deleted { path, hint } => _ = self.deleted.insert(checked(path)?, hint.into()),
+            Record::Worktree {
+                path,
+                owner,
+                branch,
+            } => {
+                let (path, owner) = (PathBuf::from(path), PathBuf::from(owner));
+                // It is only looked up and printed, so it may lie elsewhere.
+                let valid = (path.is_absolute() || inside(&path))
+                    && (owner == Path::new("") || inside(&owner));
+                valid.then(|| self.worktrees.insert(path, (owner, branch.into())))?;
+            }
+        }
+        Some(())
+    }
 }
 
 /// What the log of a tree leaves to do, compared with the disk.
@@ -145,10 +151,10 @@ pub(crate) struct Restore {
     root: PathBuf,
     /// Files, relative to the root, that exist only as their archive.
     pub(crate) archived: Vec<PathBuf>,
-    /// Missing outputs by the hint that says how to rebuild them.
-    rebuild: BTreeMap<String, Vec<PathBuf>>,
-    /// Commands that check out missing worktrees.
-    worktrees: Vec<String>,
+    /// What is left to the user, as printed.
+    left: Vec<u8>,
+    /// Paths that cannot be checked, and why.
+    problems: Vec<String>,
 }
 
 impl Restore {
@@ -165,109 +171,137 @@ impl Restore {
             .ok_or_else(|| {
                 format!("cannot read {path:?}; restore the directory that `clean` was given")
             })?;
-        let mut records = BTreeMap::new();
-        let mut ignored = 0;
-        for line in log.split(|&byte| byte == b'\n').filter(|l| !l.is_empty()) {
-            match parse(line) {
-                Some((path, record)) => _ = records.insert(path, record),
-                None => ignored += 1,
-            }
-        }
+        let mut changes = Changes::default();
+        let lines = log.split(|&byte| byte == b'\n').filter(|l| !l.is_empty());
+        let ignored = lines.filter(|line| changes.add(line).is_none()).count();
         if ignored > 0 {
             let lines = plural(ignored, "invalid line", "invalid lines");
             eprintln!("warning: ignored {lines} in {path:?}");
         }
 
-        // Commands spell the root as the user did: Git rejects `\\?\` paths.
-        let shown = std::path::absolute(given)?;
-        let mut restore = Self {
-            root,
-            archived: Vec::new(),
-            rebuild: BTreeMap::new(),
-            worktrees: Vec::new(),
+        let mut problems = Vec::new();
+        let mut exists = |relative: &Path| match present(&root.join(relative)) {
+            Ok(present) => Some(present),
+            // Nothing lies beneath a file.
+            Err(error) if error.kind() == io::ErrorKind::NotADirectory => Some(false),
+            Err(error) => {
+                problems.push(format!("cannot check {relative:?}: {error}"));
+                None
+            }
         };
-        for (relative, record) in records {
-            let path = restore.root.join(&relative);
-            if present(&path).unwrap_or(false) {
+        let (mut archived, mut left) = (Vec::new(), Vec::new());
+        for path in changes.compressed {
+            let unpacked = exists(&path);
+            if unpacked.is_none() || exists(&compression::destination(&path)) != Some(true) {
                 continue;
             }
-            match record {
-                Record::Compressed { .. } => {
-                    if present(&compression::destination(&path)).unwrap_or(false) {
-                        restore.archived.push(relative);
-                    }
-                }
-                Record::Deleted { hint, .. } => {
-                    // Without its project there is nothing to rebuild, or not
-                    // until the worktree that held it is added again.
-                    if path
-                        .parent()
-                        .is_some_and(|dir| is_canonical(dir).unwrap_or(false))
-                    {
-                        restore.rebuild.entry(hint).or_default().push(relative);
-                    }
-                }
-                Record::Worktree { owner, branch, .. } => {
-                    let (owner, path) = (shown.join(owner), shown.join(relative));
-                    let quoted = [owner.as_os_str(), path.as_os_str(), branch.as_ref()].map(quoted);
-                    restore.worktrees.push(match quoted {
-                        [Some(owner), Some(path), Some(branch)] => {
-                            format!("git -C {owner} worktree add -- {path} {branch}")
-                        }
-                        _ => format!("add {path:?} by hand, from branch {branch:?} of {owner:?}"),
-                    });
-                }
+            if unpacked == Some(true) {
+                let advice = "and its archive both exist; delete the one you do not need";
+                writeln!(left, "KEPT      {path:?} {advice}")?;
+            } else {
+                archived.push(path);
             }
         }
-        Ok(restore)
+        // Commands spell the root as the user did: Git rejects `\\?\` paths.
+        let shown = std::path::absolute(given)?;
+        for (path, (owner, branch)) in changes.worktrees {
+            if exists(&path) != Some(false) {
+                continue;
+            }
+            let (owner, path) = (shown.join(owner), shown.join(path));
+            let quoted = [owner.as_os_str(), path.as_os_str(), branch.as_ref()].map(quoted);
+            let line = match quoted {
+                [Some(owner), Some(path), Some(branch)] => {
+                    format!("git -C {owner} worktree add -- {path} {branch}")
+                }
+                _ => format!("add {path:?} by hand, from branch {branch:?} of {owner:?}"),
+            };
+            writeln!(left, "WORKTREE  {line}")?;
+        }
+        let mut rebuild = BTreeMap::<_, Vec<_>>::new();
+        for (path, hint) in changes.deleted {
+            // Without its project there is nothing to rebuild, or not until the
+            // worktree that held it is added again.
+            let project = |path: &Path| is_canonical(path.parent()?).ok();
+            if exists(&path) == Some(false) && project(&root.join(&path)) == Some(true) {
+                rebuild.entry(hint).or_default().push(path);
+            }
+        }
+        for (hint, paths) in rebuild {
+            writeln!(left, "REBUILD   {hint:?}")?;
+            for path in paths.iter().take(LISTED) {
+                writeln!(left, "          {path:?}")?;
+            }
+            if paths.len() > LISTED {
+                writeln!(left, "          and {} more", paths.len() - LISTED)?;
+            }
+        }
+        Ok(Self {
+            root,
+            archived,
+            left,
+            problems,
+        })
     }
 
     /// Unpack every archive, removing each once its file is durable, then print
-    /// what is left to rebuild.
+    /// what is left to the user.
     ///
     /// # Errors
-    /// An archive that cannot be unpacked is reported and stays; the rest go on.
-    pub(crate) fn apply(&self, mut out: impl Write) -> Result<()> {
-        let mut failed = 0;
-        for relative in &self.archived {
-            match self.unpack(relative) {
-                Ok(()) => writeln!(out, "UNPACKED  {relative:?}")?,
+    /// Everything that went wrong, a line each; no problem stops the rest.
+    pub(crate) fn apply(mut self, mut out: impl Write) -> Result<()> {
+        for path in &self.archived {
+            let removed = match extract(&compression::destination(&self.root.join(path))) {
+                Ok(removed) => removed,
                 Err(error) => {
-                    failed += 1;
-                    eprintln!("error: {relative:?}: {error}");
+                    self.problems.push(format!("{path:?}: {error}"));
+                    continue;
                 }
+            };
+            if let Err(error) = removed {
+                let problem = format!("{path:?} is unpacked, but its archive stays: {error}");
+                self.problems.push(problem);
             }
-        }
-        for command in &self.worktrees {
-            writeln!(out, "WORKTREE  {command}")?;
-        }
-        for (hint, paths) in &self.rebuild {
-            writeln!(out, "REBUILD   {hint:?}")?;
-            for path in paths.iter().take(LISTED) {
-                writeln!(out, "          {path:?}")?;
+            // Even if its archive stays: what lies there from now on is the user's.
+            let record = Record::Restored {
+                path: path.as_path().into(),
+            };
+            if let Err(error) = append(&self.root, [record].into_iter()) {
+                let problem = format!("{path:?} is unpacked, but {error}");
+                self.problems.push(problem);
             }
-            if paths.len() > LISTED {
-                writeln!(out, "          and {} more", paths.len() - LISTED)?;
-            }
+            writeln!(out, "UNPACKED  {path:?}")?;
         }
-        if self.archived.is_empty() && self.rebuild.is_empty() && self.worktrees.is_empty() {
+        out.write_all(&self.left)?;
+        if !self.problems.is_empty() {
+            return Err(self.problems.join("\nerror: ").into());
+        }
+        if self.archived.is_empty() && self.left.is_empty() {
             writeln!(out, "Nothing to restore.")?;
-        }
-        if failed > 0 {
-            let files = plural(failed, "file", "files");
-            return Err(format!("{files} not restored; the archives were kept").into());
         }
         Ok(())
     }
+}
 
-    fn unpack(&self, relative: &Path) -> Result<()> {
-        let archive = compression::destination(&self.root.join(relative));
-        if !is_canonical(&archive)? {
-            return Err("the archive is behind a link".into());
+/// Unpack `archive`, then remove it. The inner error says why it stays, such as
+/// that another file replaced it meanwhile.
+fn extract(archive: &Path) -> Result<Result<()>> {
+    let stamp = || -> Result<_> {
+        if !is_canonical(archive)? {
+            return Err("the archive was renamed or is behind a link".into());
         }
-        unpack(&archive)?;
+        let metadata = archive.symlink_metadata()?;
+        let identity = Identity::from_metadata(&metadata);
+        Ok((identity, metadata.len(), metadata.modified()?))
+    };
+    let before = stamp()?;
+    unpack(archive)?;
+    Ok(stamp().and_then(|now| {
+        if now != before {
+            return Err("it changed meanwhile".into());
+        }
         Ok(fs::remove_file(archive)?)
-    }
+    }))
 }
 
 /// `text` as one literal shell argument, unless it is not Unicode or holds
@@ -289,19 +323,19 @@ mod tests {
         use std::os::unix::ffi::OsStrExt;
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path().canonicalize().unwrap();
-        let odd = || Path::new(OsStr::from_bytes(b"x\xff/\xfe")).to_owned();
-        append(&root, [Record::Compressed { path: odd() }].into_iter()).unwrap();
+        let odd = Path::new(OsStr::from_bytes(b"x\xff/\xfe"));
+        let record = || Record::Compressed { path: odd.into() };
+        append(&root, [record()].into_iter()).unwrap();
         let path = root.join(".buildshed/log.jsonl");
         let first = fs::read(&path).unwrap();
         fs::write(&path, &first[..first.len() - 5]).unwrap();
-        append(&root, [Record::Compressed { path: odd() }].into_iter()).unwrap();
+        append(&root, [record()].into_iter()).unwrap();
         let log = fs::read(&path).unwrap();
-        let paths: Vec<_> = log
-            .split(|&byte| byte == b'\n')
-            .filter_map(parse)
-            .map(|(path, _)| path)
-            .collect();
-        assert_eq!(paths, [odd()]);
+        let mut changes = Changes::default();
+        for line in log.split(|&byte| byte == b'\n') {
+            changes.add(line);
+        }
+        assert_eq!(changes.compressed, [odd.to_owned()].into());
     }
 
     #[test]

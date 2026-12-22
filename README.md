@@ -220,12 +220,15 @@ REBUILD   "npm ci"
 ```
 
 - An archive is removed once its file is unpacked and on disk. A file that exists is
-  never replaced, and a damaged archive stays, with an error, while the rest go on.
+  never replaced: if its archive exists too, both stay and are listed as `KEPT`.
+- After a problem, such as a damaged archive or an unreadable directory, the rest go
+  on, and `restore` ends with the errors and a non-zero status.
 - `restore` prints commands and never runs them. They come from the log, so read
   them first if the tree came from someone else. A worktree whose path or branch a
   terminal would not show as it is gets no command.
 - Outputs of a removed worktree are listed once it exists again, so run `restore`
-  again after adding it.
+  again after adding it. Those cleaned from another `DIR`, such as the worktree
+  itself, are not listed: its log went with it.
 - The log belongs to the directory you clean: run `clean` on the directory you
   will archive, and restore that same directory.
 - `.buildshedkeep` stops `clean`, not `restore`.
