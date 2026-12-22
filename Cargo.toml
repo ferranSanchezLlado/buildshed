@@ -34,3 +34,7 @@ windows-sys = { version = "0.61", features = [
     "Win32_System_IO",
     "Wdk_Storage_FileSystem",
 ] }
+
+# Without it, SHA-256 ignores the processor's own instructions on ARM.
+[target.'cfg(all(target_arch = "aarch64", not(target_env = "msvc")))'.dependencies]
+sha2 = { version = "0.10", features = ["asm"] }

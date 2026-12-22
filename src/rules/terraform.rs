@@ -1,8 +1,8 @@
 //! Terraform and OpenTofu provider packages whose contents match the lockfile.
 use std::{
     fs,
-    io::{self, Read},
-    path::{Path, PathBuf},
+    io::{self, BufReader, Read},
+    path::Path,
 };
 
 use sha2::{Digest, Sha256};
@@ -10,7 +10,8 @@ use sha2::{Digest, Sha256};
 use super::{Context, Match, digits, file, layout};
 
 const LOCK_LIMIT: u64 = 1024 * 1024;
-const PACKAGE_LIMIT: u64 = 256 * 1024 * 1024;
+/// Large enough for the AWS provider, which passes 750 MiB.
+const PACKAGE_LIMIT: u64 = 2 * 1024 * 1024 * 1024;
 
 /// Matches one platform's provider directory, never its parent cache.
 ///
@@ -177,8 +178,12 @@ fn quoted_value(s: &str) -> Option<&str> {
 }
 
 /// Terraform h1 uses Go dirhash.Hash1: SHA256 of sorted file SHA256/name lines.
+///
+/// The names and total size are checked before the first byte is hashed. Files
+/// are opened one at a time, and each must still have the size it was listed with.
 fn package_hash(directory: &Path) -> Option<String> {
-    let mut files: Vec<(String, PathBuf)> = Vec::new();
+    let mut files = Vec::new();
+    let mut total = 0u64;
     let entries = fs::read_dir(directory).ok()?;
     for entry in entries {
         let entry = entry.ok()?;
@@ -187,23 +192,24 @@ fn package_hash(directory: &Path) -> Option<String> {
         if !kind.is_file() || name.contains(['\n', '\r']) {
             return None;
         }
-        files.push((name, entry.path()));
+        let length = entry.metadata().ok()?.len();
+        total = total.checked_add(length)?;
+        if total > PACKAGE_LIMIT {
+            return None;
+        }
+        files.push((name, entry.path(), length));
     }
     if files.is_empty() {
         return None;
     }
     files.sort_by(|a, b| a.0.cmp(&b.0));
-    let mut total = 0u64;
     let mut list = Sha256::new();
-    for (name, path) in files {
+    for (name, path, length) in files {
         let file = crate::fs::open_regular(&path).ok()?;
-        let length = file.metadata().ok()?.len();
-        total = total.checked_add(length)?;
-        if total > PACKAGE_LIMIT {
-            return None;
-        }
         let mut file_hash = Sha256::new();
-        let copied = io::copy(&mut file.take(length.saturating_add(1)), &mut file_hash).ok()?;
+        let mut contents =
+            BufReader::with_capacity(256 * 1024, file.take(length.saturating_add(1)));
+        let copied = io::copy(&mut contents, &mut file_hash).ok()?;
         if copied != length {
             return None;
         }
@@ -219,7 +225,7 @@ fn package_hash(directory: &Path) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::fs;
+    use std::{fs, path::PathBuf};
     use tempfile::tempdir;
 
     fn setup() -> (tempfile::TempDir, PathBuf, String) {
@@ -260,6 +266,18 @@ mod tests {
         fs::write(&lock, format!("provider \"registry.terraform.io/hashicorp/null\" {{\n version = \"3.2.2\"\n hashes = [\"{hash}\"]\n}}\n")).unwrap();
         fs::write(output.join("unexpected.txt"), "").unwrap();
         assert_eq!(recognize(&ctx), None);
+    }
+
+    /// Sparse files: the limit applies to the sum, before anything is read.
+    #[cfg(unix)]
+    #[test]
+    fn package_over_the_size_limit_is_not_hashed() {
+        let tmp = tempdir().unwrap();
+        for name in ["a", "b"] {
+            let file = fs::File::create(tmp.path().join(name)).unwrap();
+            file.set_len(PACKAGE_LIMIT / 2 + 1).unwrap();
+        }
+        assert_eq!(package_hash(tmp.path()), None);
     }
 
     #[test]
