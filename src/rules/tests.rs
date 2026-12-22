@@ -114,6 +114,21 @@ fn lake_build_needs_a_lakefile_above_and_leaves_packages() {
     assert_eq!(decide(&output, &project), None);
     fs::create_dir(output.join("ir")).unwrap();
     assert_eq!(decide(&output, &project), Some(Match::build("lake build")));
+    // A dependency that only resembles Mathlib, then Mathlib itself; the hint
+    // also covers the builds of its packages.
+    let manifest = project.join("lake-manifest.json");
+    fs::write(&manifest, r#"{"packages":[{"name":"mathlib-extras"}]}"#).unwrap();
+    assert_eq!(decide(&output, &project), Some(Match::build("lake build")));
+    fs::write(&manifest, r#"{"packages":[{"name":"mathlib"}]}"#).unwrap();
+    let package = lake.join("packages/mathlib");
+    fs::create_dir_all(package.join(".lake/build/lib")).unwrap();
+    fs::create_dir(package.join(".lake/build/ir")).unwrap();
+    fs::write(package.join("lakefile.lean"), "").unwrap();
+    for output in [&output, &package.join(".lake/build")] {
+        let hint = decide(output, &project).unwrap().hint;
+        assert!(hint.starts_with("lake exe cache get"), "{hint}");
+    }
+    fs::remove_dir_all(lake.join("packages")).unwrap();
     // The lakefile is out of scope when scanning only `.lake`.
     assert_eq!(decide(&output, &lake), None);
 
