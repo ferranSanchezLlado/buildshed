@@ -1,7 +1,7 @@
 //! `clean`: preview first, confirmation, deletion report and repeatability.
 
 use crate::common::{bin, cargo_project, clean, ok, run_ok};
-use std::{fs, path::Path};
+use std::{fs, io::Write, path::Path};
 use tempfile::tempdir;
 
 #[test]
@@ -39,8 +39,12 @@ fn bare_invocation_previews_and_clean_previews_confirms_then_deletes() {
         );
         assert!(target.is_dir());
 
-        // Without a terminal there is nobody to ask, so clean refuses after the preview.
-        let refused = invoke(&["clean"]).output().unwrap();
+        // Without a terminal there is nobody to ask, so clean refuses after the
+        // preview, whatever a pipe answers.
+        let (answer, mut pipe) = std::io::pipe().unwrap();
+        pipe.write_all(b"y\n").unwrap();
+        drop(pipe);
+        let refused = invoke(&["clean"]).stdin(answer).output().unwrap();
         assert!(!refused.status.success());
         assert!(
             String::from_utf8_lossy(&refused.stderr)
