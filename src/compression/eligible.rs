@@ -5,14 +5,14 @@
 //! metadata that cannot round-trip.
 
 use super::sys;
-use std::{io, path::Path};
+use std::{io, path::Path, time::SystemTime};
 
 /// Identity, length, and nanosecond change times captured at discovery.
 #[derive(Debug, PartialEq)]
 pub(crate) struct Stamp {
     pub(super) identity: sys::FileId,
     pub(crate) bytes: u64,
-    pub(super) modified: sys::Time,
+    pub(crate) modified: SystemTime,
     pub(super) changed: sys::Time,
 }
 

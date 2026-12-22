@@ -45,22 +45,22 @@ pub(super) fn eligible_stamp(path: &Path) -> io::Result<Option<Stamp>> {
     if has_unsafe_xattrs(path)? {
         return Ok(None);
     }
-    Ok(Some(snapshot(&meta)))
+    snapshot(&meta).map(Some)
 }
 
 /// Capture the same identity fields from a path lookup or an open descriptor.
-fn snapshot(meta: &fs::Metadata) -> Stamp {
-    Stamp {
+fn snapshot(meta: &fs::Metadata) -> io::Result<Stamp> {
+    Ok(Stamp {
         identity: (meta.dev(), meta.ino()),
         bytes: meta.len(),
-        modified: (meta.mtime(), meta.mtime_nsec()),
+        modified: meta.modified()?,
         changed: (meta.ctime(), meta.ctime_nsec()),
-    }
+    })
 }
 
 /// Compare the scan-time stamp with metadata already read from the opened source.
 pub(super) fn matches_stamp(_: &File, opened: &fs::Metadata, stamp: &Stamp) -> io::Result<bool> {
-    Ok(&snapshot(opened) == stamp)
+    Ok(&snapshot(opened)? == stamp)
 }
 
 /// Give `to` the modification time, group and permissions of `from`. If the

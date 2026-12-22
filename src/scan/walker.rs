@@ -404,14 +404,6 @@ impl Walker<'_> {
     /// source and destination names must be eligible in every enclosing repository.
     fn compression_stamp(&self, dir: &Path, path: &Path) -> std::result::Result<Stamp, Protection> {
         let destination = compression::destination(path);
-        // The stamp taken below holds the same time, so cleanup need not ask again.
-        let recent = path
-            .symlink_metadata()
-            .and_then(|metadata| metadata.modified())
-            .map_or(true, |modified| self.scope.cutoff.is_recent(modified));
-        if recent {
-            return Err(Protection::RecentlyModified);
-        }
         if compression::reserved(path) {
             return Err(Protection::AlreadyArchived);
         }
@@ -421,6 +413,10 @@ impl Walker<'_> {
         let Ok(Some(stamp)) = Stamp::read(path) else {
             return Err(Protection::UnsupportedMetadata);
         };
+        // Cleanup only accepts the same stamp, so it need not ask again.
+        if self.scope.cutoff.is_recent(stamp.modified) {
+            return Err(Protection::RecentlyModified);
+        }
         if let Some(reason) = removal::protection_during_scan(&self.verified, dir, path) {
             return Err(reason);
         }

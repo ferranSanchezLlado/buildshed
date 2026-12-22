@@ -146,7 +146,7 @@ fn read_stamp(path: &Path) -> io::Result<Option<Stamp>> {
     {
         return Ok(None);
     }
-    Ok(Some(stamp(handle, standard, basic)?))
+    Ok(Some(stamp(&file, standard, basic)?))
 }
 
 /// Compare the scan-time stamp with one read afresh from the opened handle.
@@ -157,22 +157,18 @@ pub(super) fn matches_stamp(
 ) -> io::Result<bool> {
     let handle = file.as_raw_handle().cast();
     Ok(&self::stamp(
-        handle,
+        file,
         info(handle, FileStandardInfo)?,
         info(handle, FileBasicInfo)?,
     )? == stamp)
 }
 
-fn stamp(
-    handle: HANDLE,
-    standard: FILE_STANDARD_INFO,
-    basic: FILE_BASIC_INFO,
-) -> io::Result<Stamp> {
-    let id: FILE_ID_INFO = info(handle, FileIdInfo)?;
+fn stamp(file: &File, standard: FILE_STANDARD_INFO, basic: FILE_BASIC_INFO) -> io::Result<Stamp> {
+    let id: FILE_ID_INFO = info(file.as_raw_handle().cast(), FileIdInfo)?;
     Ok(Stamp {
         identity: (id.VolumeSerialNumber, id.FileId.Identifier),
         bytes: standard.EndOfFile.max(0) as u64,
-        modified: basic.LastWriteTime,
+        modified: file.metadata()?.modified()?,
         changed: basic.ChangeTime,
     })
 }
