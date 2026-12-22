@@ -693,3 +693,58 @@ fn an_entry_unreadable_after_discovery_blocks_removal() {
     assert!(error.contains("unreadable"), "{error}");
     assert!(release.join("app").is_file());
 }
+
+#[test]
+fn a_failed_check_keeps_its_candidate_and_every_later_one() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    // More than one batch, with two failures inside the first.
+    let projects: Vec<String> = (0..20).map(|index| format!("p{index:02}")).collect();
+    let names: Vec<&str> = projects.iter().map(String::as_str).collect();
+    let plan = plan_ignored_targets(root, &names);
+    for changed in ["p07", "p11"] {
+        fs::write(root.join(changed).join("target/added"), [1]).unwrap();
+    }
+    let error = plan.delete().unwrap_err().to_string();
+    assert!(error.contains("p07"), "{error}");
+    assert!(error.ends_with("7 prior candidates deleted"), "{error}");
+    for (index, name) in names.iter().enumerate() {
+        assert_eq!(
+            root.join(name).join("target").exists(),
+            index >= 7,
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn an_output_stays_when_an_earlier_deletion_took_its_evidence() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    // Maven builds the pages that Next.js would need to build `.next` again.
+    for dir in ["pages/maven-status", ".next/server"] {
+        fs::create_dir_all(root.join(dir)).unwrap();
+    }
+    for (file, text) in [
+        (
+            "pom.xml",
+            "<project><build><directory>pages</directory></build></project>",
+        ),
+        ("package.json", r#"{"dependencies":{"next":"1"}}"#),
+        ("pages/index.js", ""),
+        (".next/BUILD_ID", ""),
+        (".next/routes-manifest.json", ""),
+        (".next/required-server-files.json", ""),
+    ] {
+        fs::write(root.join(file), text).unwrap();
+    }
+    let mut plan = preview(root, 50, 0, None).unwrap();
+    plan.candidates.reverse(); // `--reclaim` deletes the largest first.
+    assert_eq!(
+        directories(&plan).collect::<Vec<_>>(),
+        [Path::new("pages"), Path::new(".next")]
+    );
+    let error = plan.delete().unwrap_err().to_string();
+    assert!(error.contains(".next"), "{error}");
+    assert!(!root.join("pages").exists() && root.join(".next/BUILD_ID").exists());
+}

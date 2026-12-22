@@ -84,6 +84,7 @@ dependencies = [
  "rayon",
  "roxmltree",
  "rusqlite",
+ "rustix",
  "serde",
  "serde_json",
  "serde_json_lenient",

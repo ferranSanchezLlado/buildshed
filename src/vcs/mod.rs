@@ -2,7 +2,7 @@
 //! tracks it and its owning worktree ignores it. Other VCS markers always protect.
 //!
 //! Discovery reuses one [`VerifiedWorktrees`] across many paths; cleanup uses a
-//! fresh one per path, so it always sees the current repository state.
+//! fresh one per small batch, so it sees the current repository state.
 //!
 //! ```text
 //! path ─▶ each ancestor with .git, nearest first

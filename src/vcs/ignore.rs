@@ -13,7 +13,8 @@ const MAX_PATH_BYTES: usize = 16 * 1024;
 const MAX_RESPONSE_BYTES: u64 = 256 * 1024;
 const RESPONSE_TIMEOUT: Duration = Duration::from_secs(5);
 
-/// Git can reuse ignore rules across requests. Only use this snapshot during discovery.
+/// Git can reuse ignore rules across requests. Only use this snapshot during discovery
+/// or for one cleanup batch.
 pub(super) struct IgnoreProcess {
     child: Child,
     requests: Sender<Vec<u8>>,

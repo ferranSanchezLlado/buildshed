@@ -7,16 +7,21 @@
 //!                   Git metadata, and recognized outputs
 //!  worktree         still registered, clean, and inactive (Measured::remove)
 //!  directory        not a checkout; same identity, rule, VCS status, size,
-//!                   and age (Removal::apply)
+//!                   and age (Removal::revalidate)
 //!  file             same identity, size, and rule; not recent; not protected
 //!  compression      same stamp; neither name protected, at each commit point
 //! ```
+//!
+//! Only what Git says is shared, because starting Git is slow: a batch of outputs
+//! asks about all its members at once. Batches stay small so that little time
+//! passes before the last of them is deleted.
 //!
 //! The first failure stops cleanup; earlier changes stand.
 
 use super::{
     Plan,
     plan::{Candidate, CompressionCandidate, DirectoryCandidate, FileCandidate},
+    removal,
     report::{Event, Reporter, Size, plural},
     scope::RouteTarget,
 };
@@ -27,7 +32,19 @@ use crate::{
     rules,
     vcs::{self, VerifiedWorktrees, worktrees::Measured},
 };
+use rayon::prelude::*;
 use std::io::{BufRead, Write};
+
+/// Most outputs that share one view of their repositories.
+const BATCH: usize = 16;
+
+/// A batch ends once it holds this many bytes, so that its view is no older
+/// than the time it takes to delete about one large output.
+const BATCH_BYTES: u64 = 64 << 20;
+
+/// On APFS, four threads delete about twice as fast as one; twelve only use
+/// more processor time.
+const DELETE_THREADS: usize = 4;
 
 /// Ask `question` and read one answer line. Only `y` or `yes` (any case) agrees.
 ///
@@ -53,6 +70,17 @@ fn confirm(
     Ok(answer.eq_ignore_ascii_case("y") || answer.eq_ignore_ascii_case("yes"))
 }
 
+/// The length of the next batch of `items`.
+fn batch_len(items: &[Candidate]) -> usize {
+    let mut bytes = 0_u64;
+    let full = items.iter().take(BATCH).position(|item| {
+        bytes = bytes.saturating_add(item.bytes());
+        // Removing a worktree changes its repository.
+        bytes >= BATCH_BYTES || matches!(item, Candidate::Worktree(_))
+    });
+    full.map_or(items.len().min(BATCH), |last| last + 1)
+}
+
 impl Plan {
     /// Ask whether to apply this plan, describing what it deletes and compresses.
     pub(crate) fn confirm(
@@ -71,7 +99,7 @@ impl Plan {
         confirm(&question, input, output, is_terminal)
     }
 
-    /// Revalidate and apply each candidate in turn, then compress.
+    /// Revalidate and apply the candidates batch by batch, then compress.
     ///
     /// # Errors
     /// Stops at the first failed check or deletion. Earlier deletions stand;
@@ -79,27 +107,39 @@ impl Plan {
     pub(crate) fn delete(mut self) -> Result<()> {
         self.order_candidates();
         let mut report = Reporter::new(std::io::stdout().lock(), false, false);
+        let deleters = rayon::ThreadPoolBuilder::new()
+            .num_threads(DELETE_THREADS)
+            .stack_size(crate::THREAD_STACK)
+            .build()?;
+        let mut deleted = 0;
         let mut bytes = 0_u128;
-        for (deleted, item) in self.candidates.iter().enumerate() {
-            let path = item.path(&self.scope.root);
-            match item {
-                Candidate::Worktree(item) => self.remove_worktree(item),
-                Candidate::Directory(item) => self.remove_directory(item),
-                Candidate::File(item) => self.remove_file(item),
+        let mut rest = self.candidates.as_slice();
+        while !rest.is_empty() {
+            let (batch, tail) = rest.split_at(batch_len(rest));
+            rest = tail;
+            let verified = self.ask_git(batch);
+            for item in batch {
+                let path = item.path(&self.scope.root);
+                match item {
+                    Candidate::Worktree(item) => self.remove_worktree(item),
+                    Candidate::Directory(item) => self.remove_directory(item, &verified, &deleters),
+                    Candidate::File(item) => self.remove_file(item, &verified),
+                }
+                .map_err(|error| {
+                    let deleted = plural(deleted, "prior candidate", "prior candidates");
+                    format!("stopped at {path:?}: {error}; {deleted} deleted")
+                })?;
+                deleted += 1;
+                bytes += u128::from(item.bytes());
+                report.emit(Event::Deleted {
+                    path,
+                    bytes: item.bytes(),
+                    hint: match item {
+                        Candidate::File(item) => Some(item.hint.label()),
+                        _ => None,
+                    },
+                })?;
             }
-            .map_err(|err| {
-                let deleted = super::report::plural(deleted, "prior candidate", "prior candidates");
-                format!("stopped at {path:?}: {err}; {deleted} deleted")
-            })?;
-            bytes += u128::from(item.bytes());
-            report.emit(Event::Deleted {
-                path,
-                bytes: item.bytes(),
-                hint: match item {
-                    Candidate::File(item) => Some(item.hint.label()),
-                    _ => None,
-                },
-            })?;
         }
         let mut compressed = 0usize;
         let mut reduced = 0_u128;
@@ -117,10 +157,25 @@ impl Plan {
             })?;
         }
         report.emit(Event::CleanSummary {
-            deleted: self.candidates.len(),
+            deleted,
             bytes,
             compressed: self.compression_enabled.then_some((compressed, reduced)),
         })
+    }
+
+    /// Query the repositories of `batch` in parallel. The answers are only
+    /// remembered here: each removal asks again, and an error repeats there.
+    fn ask_git(&self, batch: &[Candidate]) -> VerifiedWorktrees {
+        let verified = VerifiedWorktrees::default();
+        batch.par_iter().for_each(|item| {
+            let path = self.scope.root.join(item.path(&self.scope.root));
+            if !matches!(item, Candidate::Worktree(_))
+                && let Some(parent) = path.parent()
+            {
+                let _ = verified.protection(parent, &path);
+            }
+        });
+        verified
     }
 
     fn remove_worktree(&self, item: &Measured) -> Result<()> {
@@ -145,7 +200,12 @@ impl Plan {
         item.remove(&scope.root, scope.cutoff)
     }
 
-    fn remove_directory(&self, item: &DirectoryCandidate) -> Result<()> {
+    fn remove_directory(
+        &self,
+        item: &DirectoryCandidate,
+        verified: &VerifiedWorktrees,
+        deleters: &rayon::ThreadPool,
+    ) -> Result<()> {
         let scope = &self.scope;
         let path = scope.recheck(&item.path, RouteTarget::Directory)?;
         if vcs::opaque_checkout(&path)? {
@@ -154,13 +214,14 @@ impl Plan {
         if Identity::from_metadata(&path.symlink_metadata()?) != item.identity {
             return Err(format!("candidate directory changed: {path:?}").into());
         }
-        item.removal.apply(&scope.root, &path, scope.cutoff)
+        item.removal
+            .revalidate(&scope.root, &path, verified, scope.cutoff)?;
+        deleters.install(|| removal::remove_tree(&path))
     }
 
-    fn remove_file(&self, item: &FileCandidate) -> Result<()> {
+    fn remove_file(&self, item: &FileCandidate, verified: &VerifiedWorktrees) -> Result<()> {
         let scope = &self.scope;
         let path = scope.recheck(&item.path, RouteTarget::File)?;
-        let parent = path.parent().ok_or("missing generated file parent")?;
         let metadata = path.symlink_metadata()?;
         if !metadata.file_type().is_file()
             || Identity::from_metadata(&metadata) != item.identity
@@ -169,9 +230,10 @@ impl Plan {
         {
             return Err(format!("generated file candidate changed: {path:?}").into());
         }
+        let parent = path.parent().ok_or("missing generated file parent")?;
         let protection = match protection::staleness(metadata.modified()?, scope.cutoff) {
             Some(reason) => Some(reason),
-            None => VerifiedWorktrees::default().protection(parent, &path)?,
+            None => verified.protection(parent, &path)?,
         };
         if let Some(reason) = protection {
             return Err(format!("{path:?}: {reason}").into());

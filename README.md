@@ -100,8 +100,9 @@ flowchart TD
 - **Separate checkouts.** Buildshed does not enter a nested checkout whose `.git`
   is a file. Outputs inside linked worktrees and submodules are cleaned by
   scanning that checkout directly, for example `buildshed clean repo/sub`.
-- **Revalidation.** `clean` checks each path again right before deleting it
-  and stops at the first failure. This is not atomic: stop active builds first.
+- **Revalidation.** `clean` checks each path again right before deleting it and
+  stops at the first failure. Up to 16 small outputs share one reading of the Git
+  index. This is not atomic: stop active builds first.
 
 ## Reading the preview
 

@@ -1,8 +1,8 @@
 //! Whether a recognized directory may be removed, and its removal.
 //!
-//! Discovery calls [`inspect`]; cleanup calls [`Removal::apply`], which repeats
-//! the same checks on the live tree. A repository state that cannot be verified
-//! protects the candidate.
+//! Discovery calls [`inspect`]; cleanup calls [`Removal::revalidate`], which
+//! repeats the same checks on the live tree, and then [`remove_tree`]. A
+//! repository state that cannot be verified protects the candidate.
 
 use crate::protection::{self, Cutoff, Protection};
 use crate::{
@@ -103,44 +103,94 @@ impl Removal {
         self.rule.rule.hint
     }
 
-    /// Revalidate against the live tree, then delete it.
+    /// Check `path` again on the live tree. `verified` must not date from
+    /// discovery, whose Git state may be out of date.
     ///
     /// # Errors
-    /// Fails if the rule, VCS protection, size, or age changed, or if removal
-    /// fails; a failed removal may be partial.
-    pub(crate) fn apply(&self, root: &Path, path: &Path, cutoff: Cutoff) -> Result<()> {
-        if contains_working_directory(path)? || !self.unchanged(root, path, cutoff)? {
-            return Err(format!("candidate changed or is no longer eligible: {path:?}").into());
-        }
-        fs::remove_dir_all(path).map_err(|error| {
-            format!("artifact removal may be partial; some contents may already have been deleted at {path:?}: {error}").into()
-        })
-    }
-
-    /// Whether the rule and size still match. A new protection or a recent
-    /// modification is an error that names the reason.
-    fn unchanged(&self, root: &Path, path: &Path, cutoff: Cutoff) -> Result<bool> {
+    /// Fails if the rule, VCS protection, size, or age changed.
+    pub(crate) fn revalidate(
+        &self,
+        root: &Path,
+        path: &Path,
+        verified: &vcs::VerifiedWorktrees,
+        cutoff: Cutoff,
+    ) -> Result<()> {
+        let changed = || format!("candidate changed or is no longer eligible: {path:?}");
         let parent = path.parent().ok_or("missing output parent")?;
-        if rules::recognize(path, root)?.as_ref() != Some(&self.rule) {
-            return Ok(false);
+        if contains_working_directory(path)?
+            || rules::recognize(path, root)?.as_ref() != Some(&self.rule)
+        {
+            return Err(changed().into());
         }
-        // Measure while Git checks the current index and ignore rules; both
-        // must succeed before removal.
-        std::thread::scope(|scope| {
-            let size = std::thread::Builder::new()
-                .spawn_scoped(scope, || tree_size(path, tree_kind(&self.rule)))?;
-            let protection = vcs::VerifiedWorktrees::default().protection(parent, path)?;
-            let bytes = size.join().map_err(|_| "size worker panicked")??;
-            let size = match (protection, bytes) {
-                (Some(reason), _) | (None, Measurement::Protected(reason)) => {
-                    return Err(format!("{path:?}: {reason}").into());
-                }
-                (None, Measurement::Bytes(size)) => size,
-            };
-            if let Some(reason) = protection::staleness(size.newest, cutoff) {
-                return Err(format!("{path:?}: {reason}").into());
-            }
-            Ok(size.bytes == self.bytes)
-        })
+        let refused = |reason| Err(format!("{path:?}: {reason}").into());
+        if let Some(reason) = verified.protection(parent, path)? {
+            return refused(reason);
+        }
+        let size = match tree_size(path, tree_kind(&self.rule))? {
+            Measurement::Bytes(size) => size,
+            Measurement::Protected(reason) => return refused(reason),
+        };
+        if let Some(reason) = protection::staleness(size.newest, cutoff) {
+            return refused(reason);
+        }
+        if size.bytes != self.bytes {
+            return Err(changed().into());
+        }
+        Ok(())
     }
+}
+
+/// Delete the directory `path`, clearing it in parallel where that is possible
+/// without following a link.
+///
+/// # Errors
+/// A failed removal may be partial.
+pub(crate) fn remove_tree(path: &Path) -> Result<()> {
+    #[cfg(unix)]
+    clear(rustix::fs::CWD, path);
+    fs::remove_dir_all(path).map_err(|error| {
+        format!("artifact removal may be partial; some contents may already have been deleted at {path:?}: {error}").into()
+    })
+}
+
+/// Only a head start: whatever fails here is left for the caller's own
+/// removal, which reports the error. Like that removal, this goes through open
+/// directories, so a directory replaced by a link meanwhile is never followed.
+#[cfg(unix)]
+fn clear(parent: impl std::os::fd::AsFd, name: impl rustix::path::Arg) {
+    use rayon::prelude::*;
+    use rustix::fs::{AtFlags, Dir, FileType, Mode, OFlags, openat, unlinkat};
+    let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+    let Ok(dir) = openat(parent, name, flags, Mode::empty()) else {
+        return;
+    };
+    let entries: Vec<_> = Dir::read_from(&dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|entry| (entry.file_name().to_owned(), entry.file_type()))
+        .filter(|(name, _)| ![c".", c".."].contains(&name.as_c_str()))
+        .collect();
+    entries.par_iter().for_each(|(name, kind)| {
+        let mut flags = AtFlags::empty();
+        if *kind == FileType::Directory {
+            clear(&dir, name);
+            flags = AtFlags::REMOVEDIR;
+        }
+        let _ = unlinkat(&dir, name, flags);
+    });
+}
+
+#[cfg(all(test, unix))]
+#[test]
+fn links_inside_a_removed_tree_are_not_followed() {
+    let temp = tempfile::tempdir().unwrap();
+    let (tree, outside) = (temp.path().join("tree"), temp.path().join("outside"));
+    fs::create_dir_all(tree.join("a/b")).unwrap();
+    fs::create_dir_all(outside.join("src")).unwrap();
+    std::os::unix::fs::symlink(&outside, tree.join("a/link")).unwrap();
+    clear(rustix::fs::CWD, tree.join("a/link"));
+    assert!(outside.join("src").exists());
+    remove_tree(&tree).unwrap();
+    assert!(!tree.exists() && outside.join("src").exists());
 }

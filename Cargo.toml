@@ -26,6 +26,7 @@ rayon = "1"
 
 [target."cfg(unix)".dependencies]
 libc = "0.2.191"
+rustix = { version = "1", features = ["fs"] }
 
 [target."cfg(windows)".dependencies]
 windows-sys = { version = "0.61", features = [
