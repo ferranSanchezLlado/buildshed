@@ -30,6 +30,7 @@ use std::{
 mod beam;
 mod bundler;
 mod cargo;
+mod cocoapods;
 mod composer;
 mod dart;
 pub(crate) mod file;
@@ -65,6 +66,7 @@ pub(crate) const TOOLS: &[&str] = &[
     "cargo",
     "cdk",
     "cmake",
+    "cocoapods",
     "dart",
     "dotnet",
     "dune",
@@ -367,6 +369,7 @@ const RULES: &[(&str, Rule)] = &[
             "vcpkg install (slow without a binary cache)",
         ),
     ),
+    ("cocoapods", Rule::Check(cocoapods::recognize)),
     ("ruby", Rule::Check(bundler::recognize)),
     ("dart", Rule::Check(dart::recognize)),
     (
@@ -478,7 +481,8 @@ const PROJECT_MANIFESTS: &[&str] = &[
     "Gemfile",
     "pubspec.yaml",
     "DESCRIPTION",
-    // AWS CDK, PlatformIO, vcpkg
+    // CocoaPods, AWS CDK, PlatformIO, vcpkg
+    "Podfile",
     "cdk.json",
     "platformio.ini",
     "vcpkg.json",
