@@ -34,7 +34,10 @@ pub(super) fn recognize(ctx: &Context<'_>) -> Option<Match> {
     let cache = env("CARGO_BUILD_BUILD_DIR");
     let expected = if cache.is_some() || build.build_dir.is_some() {
         // A stray .rustc_info.json alone is not evidence of a split cache.
-        if !file(ctx.output, ".rustc_info.json") || !has_profile(ctx.output, ".cargo-build-lock") {
+        // Cargo 1.100 no longer writes `deps/` or `.fingerprint/` here.
+        if !file(ctx.output, ".rustc_info.json")
+            || !has_profile(ctx.output, ".cargo-build-lock", ["build", "incremental"])
+        {
             return None;
         }
         // Finished binaries nested inside the cache must stay.
@@ -51,15 +54,14 @@ pub(super) fn recognize(ctx: &Context<'_>) -> Option<Match> {
 
 /// Detects Cargo's own bookkeeping: rustc metadata or one complete profile.
 pub(super) fn has_output_markers(output: &Path) -> bool {
-    file(output, ".rustc_info.json") || has_profile(output, ".cargo-lock")
+    file(output, ".rustc_info.json") || has_profile(output, ".cargo-lock", [".fingerprint", "deps"])
 }
 
-fn has_profile(output: &Path, lock: &str) -> bool {
+fn has_profile(output: &Path, lock: &str, dirs: [&str; 2]) -> bool {
     ["debug", "release"].iter().any(|p| {
         let profile = output.join(p);
         directory(output, p)
-            && directory(&profile, ".fingerprint")
-            && directory(&profile, "deps")
+            && dirs.iter().all(|dir| directory(&profile, dir))
             && file(&profile, lock)
     })
 }

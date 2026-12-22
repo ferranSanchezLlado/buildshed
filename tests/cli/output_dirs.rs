@@ -89,13 +89,13 @@ fn split_cargo_builds_clean_only_the_active_intermediate_cache() {
         let output = root.join(path);
         write(&output.join(".rustc_info.json"), "{}");
         write(&output.join("debug/.cargo-build-lock"), "");
-        fs::create_dir_all(output.join("debug/.fingerprint")).unwrap();
-        fs::create_dir_all(output.join("release/deps")).unwrap();
+        fs::create_dir_all(output.join("debug/build")).unwrap();
+        fs::create_dir_all(output.join("release/incremental")).unwrap();
     }
     // Neither rustc metadata nor markers split across profiles suffice.
     assert!(candidates(root).is_empty());
     for path in ["cache/rust", "override"] {
-        fs::create_dir_all(root.join(path).join("debug/deps")).unwrap();
+        fs::create_dir_all(root.join(path).join("debug/incremental")).unwrap();
     }
     assert_eq!(candidates(root), [Path::new("cache/rust")]);
     // A cache that also holds the finished binaries is kept whole.

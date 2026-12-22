@@ -60,7 +60,7 @@ A setting selects **where to look**, not what to delete. Buildshed still require
 
 For Cargo with a separate `build-dir`, Buildshed selects only the intermediate cache.
 It requires `.rustc_info.json` and a single `debug/` or `release/` profile with
-`.cargo-build-lock`, `.fingerprint/` and `deps/`. The separate directory of
+`.cargo-build-lock`, `build/` and `incremental/`. The separate directory of
 finished binaries stays. Use literal project-relative config paths; Buildshed skips
 templates and configs with `include`.
 
