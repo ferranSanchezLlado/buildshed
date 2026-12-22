@@ -107,6 +107,7 @@ pub(crate) const TOOLS: &[&str] = &[
     "rustup",
     "sbt",
     "scons",
+    "snakemake",
     "swift",
     "terraform",
     "typescript",
@@ -415,7 +416,11 @@ const RULES: &[(&str, Rule)] = &[
     ),
     ("cocoapods", Rule::Check(cocoapods::recognize)),
     ("pixi", Rule::Check(pixi::recognize)),
-    // After Pixi, whose environments are Conda's too.
+    (
+        "snakemake",
+        Rule::Holding(&["conda-meta"], python::tools::snakemake),
+    ),
+    // After Pixi and Snakemake, whose environments are Conda's too.
     ("python", Rule::Holding(&["conda-meta"], python::conda)),
     ("ruby", Rule::Check(bundler::recognize)),
     ("dart", Rule::Check(dart::recognize)),

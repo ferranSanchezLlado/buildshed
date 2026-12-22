@@ -1,5 +1,10 @@
-//! Individual tox environments; a container or generic virtualenv is insufficient.
-use crate::rules::{Context, Match, any, file, read_json};
+//! Environments that tox and Snakemake name themselves; a container or generic
+//! virtualenv is insufficient.
+use crate::{
+    fs::read_regular,
+    rules::{Context, Match, any, file, read_json},
+};
+use md5::{Digest, Md5};
 use std::path::Path;
 
 /// Matches `.tox/NAME` when tox's own metadata names this environment.
@@ -28,4 +33,25 @@ fn configures_tox(project: &Path) -> bool {
                 .and_then(|tool| tool.get("tox"))
                 .is_some_and(toml::Value::is_table)
         })
+}
+
+/// Matches `.snakemake/conda/HASH_`, which Snakemake installed from `HASH_.yaml`.
+///
+/// The hash is of where the environment is and what was asked for. It differs
+/// if the tree has moved, when Snakemake no longer uses the environment, and
+/// where a script or container adds to it.
+pub(crate) fn snakemake(ctx: &Context<'_>) -> Option<Match> {
+    let project = ctx.project(&[".snakemake", "conda"])?;
+    let hash = ctx.name.strip_suffix('_')?;
+    let snakefiles = ["Snakefile", "workflow/Snakefile"];
+    if !any(project, &snakefiles) || !file(ctx.output, super::CONDA_HISTORY) {
+        return None;
+    }
+    let spec = read_regular(&ctx.output.with_extension("yaml"), 1024 * 1024)?;
+    let requested = Md5::new()
+        .chain_update(ctx.parent.to_str()?)
+        .chain_update(spec)
+        .finalize();
+    (format!("{requested:x}") == hash)
+        .then(|| Match::cache("snakemake --use-conda --conda-create-envs-only"))
 }

@@ -1,6 +1,7 @@
 //! Python manager evidence reviewed alongside tool-specific recognition.
 //! The CLI integration verifies the externally visible candidate behavior.
-use crate::common::clean;
+use crate::common::{candidates, clean, write};
+use md5::{Digest, Md5};
 use std::fs;
 use tempfile::tempdir;
 
@@ -88,4 +89,33 @@ fn tox_uv_environments_configured_in_pyproject_are_cleaned() {
     tox_info(&env, r#"{"ToxEnv":{"name":"py","type":"UvVenvRunner"}}"#);
     clean(&project);
     assert!(!env.exists());
+}
+
+#[test]
+fn snakemake_environments_must_match_their_name_and_place() {
+    let temp = tempdir().unwrap();
+    let project = temp.path().canonicalize().unwrap().join("project");
+    let envs = project.join(".snakemake/conda");
+    let install = |spec: &str, post_deploy: &str| {
+        let requested = Md5::new()
+            .chain_update(envs.to_str().unwrap())
+            .chain_update(post_deploy)
+            .chain_update(spec);
+        let name = format!("{:x}_", requested.finalize());
+        write(&envs.join(&name).join("conda-meta/history"), "");
+        write(&envs.join(format!("{name}.yaml")), spec);
+        envs.join(name)
+    };
+    let plain = install("dependencies: [sqlite]\n", "");
+    let scripted = install("dependencies: [nodejs]\n", "npm install -g x\n");
+    clean(&project);
+    assert!(plain.exists());
+    write(&project.join("workflow/Snakefile"), "");
+    clean(&project);
+    assert!(!plain.exists() && scripted.exists());
+
+    let moved = temp.path().join("moved");
+    install("dependencies: [sqlite]\n", "");
+    fs::rename(&project, &moved).unwrap();
+    assert!(candidates(&moved).is_empty());
 }
