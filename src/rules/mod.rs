@@ -453,6 +453,34 @@ const RULES: &[(&str, Rule)] = &[
         ),
     ),
     ("node", Rule::Fallible(javascript::node::recognize)),
+    // A pnpm store inside the project: pnpm 11 and later, 10, 8 and 9.
+    (
+        "node",
+        Rule::cache(
+            ".pnpm-store",
+            &["pnpm-lock.yaml"],
+            &["v11/files/", "v11/index.db=SQLite format 3"],
+            "pnpm install --frozen-lockfile",
+        ),
+    ),
+    (
+        "node",
+        Rule::cache(
+            ".pnpm-store",
+            &["pnpm-lock.yaml"],
+            &["v10/files/", "v10/index/*/*.json"],
+            "pnpm install --frozen-lockfile",
+        ),
+    ),
+    (
+        "node",
+        Rule::cache(
+            ".pnpm-store",
+            &["pnpm-lock.yaml"],
+            &["v3/files/*/*-index.json"],
+            "pnpm install --frozen-lockfile",
+        ),
+    ),
     ("python", Rule::Fallible(python::recognize)),
     ("go", Rule::Check(go::vendor)),
     ("go", Rule::Holding(&["cache"], go::module_cache)),

@@ -98,6 +98,27 @@ const OUTPUTS: &[(&str, &str, &[&str])] = &[
             "Routing.Hash/foreign.js",
         ],
     ),
+    (
+        ".pnpm-store",
+        "pnpm-lock.yaml",
+        &[
+            "v11/index.db=SQLite format 3\0",
+            "v11/files/59/73b9b4cb646dc9d9af",
+        ],
+    ),
+    (
+        ".pnpm-store",
+        "pnpm-lock.yaml",
+        &[
+            "v10/files/00/1d9d2ff0fb2b7f71",
+            "v10/index/59/73b9b4cb646dc9d9af-ms@2.1.3.json",
+        ],
+    ),
+    (
+        ".pnpm-store",
+        "pnpm-lock.yaml",
+        &["v3/files/59/73b9b4cb646dc9d9af-index.json"],
+    ),
 ];
 
 #[test]
