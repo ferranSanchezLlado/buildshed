@@ -95,3 +95,37 @@ real binary.
 | Parallel outer walk | Drop | The walk is ~0.2 s of a 5 s scan. |
 
 Combined: bench scan 0.59×, clean 0.67×; real tree 7.2 → 4.1 s.
+
+## Parallel scan and cleanup (2026-12-22)
+
+Measured on an M4 Pro (12 cores, APFS), warm, alternating old and new release
+builds. The corpus is 81 checkouts of open-source projects with real build
+outputs (719,000 entries). Other programs were running, so trust ratios more
+than times.
+
+| Workload | Before | After |
+|---|---:|---:|
+| Preview, corpus | 15.0–15.7 s | 3.7–4.1 s |
+| Preview, 41 small repositories | 1.1 s | 0.23 s |
+| `tools/bench.py` fixtures, preview / clean (12 pairs) | 299 / 1134 ms | 143 / 589 ms |
+| Clean, 41 small repositories (121 outputs) | 3.8–3.9 s | 0.7–1.0 s |
+| Clean, one 670 MiB pnpm `node_modules` | 4.4 s | 2.3 s |
+| Compress a 194 MiB log, level 3 / 9 | 0.8 / 2.4 s | 0.5 / 0.7 s |
+| Linux container (4 cores, overlayfs), preview / clean | 74 / 502 ms | 51 / 305 ms |
+
+| Trial | Decision | Evidence |
+|---|---|---|
+| List directories with `getattrlistbulk` on macOS | Keep, APFS only | 72,000 entries: 0.15 s against 1.2 s for one `lstat` after another. Elsewhere the kernel emulates the call and silently leaves out entries it cannot read. |
+| Take directory metadata from the bulk call | Drop | A mount point reports the device of the directory it covers, which hides the boundary. |
+| Visit directories in parallel, collect findings in name order | Keep | Output is identical with any number of threads. |
+| Cap the scan at 6 or 8 threads | Drop | No difference from 12 beyond noise. |
+| Load the Git index on the first query; allow 64 MiB | Keep | One process fewer per repository, and large repositories no longer start one per candidate. |
+| Query Git for up to 16 small outputs at once | Keep | Starting Git for each output dominated cleanup. Everything else is checked in full right before each deletion; a batch ends at 64 MiB. |
+| Check a whole batch in full, then delete it | Drop | Deleting one output can remove the evidence for the next. |
+| Remember which directories hold version control markers | Drop | No measurable gain. |
+| Run one worktree's Git checks in parallel | Drop | About 20 ms per deleted worktree, for harder code. |
+| Delete one tree with 4 threads | Keep | About 2× on APFS; 12 threads are no faster. |
+| Delete several outputs at once | Drop | After a failed deletion, later outputs would still go. |
+| Clear subdirectories by path | Drop | A package replaced by a link during cleanup led outside the output. Open directory handles do not. |
+| Multithreaded zstd, at most 4 threads | Keep | Sizes within 0.2%. With 12 threads, level 10 needed 571 MB of memory instead of 34 MB. |
+| Share one directory listing among all recognizers | Not tried | A few lookups per directory remain; every rule would have to change. |

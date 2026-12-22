@@ -183,6 +183,10 @@ The benchmark builds seeded fixture trees, runs both binaries in randomized
 pairs, and checks that previews, deletion reports and surviving files match.
 Run `python3 tools/bench.py --describe` to inspect the fixtures.
 
+For a larger, realistic tree, `S=DIR tools/make_corpus.sh` clones 71 open-source
+projects at pinned commits and builds them (macOS, about 20 GB with caches; the
+script lists the toolchains it needs).
+
 ## Further reading
 
 | Topic | Document |
