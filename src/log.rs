@@ -11,8 +11,8 @@
 //!
 //! The plan is recorded before its first change, so no crash leaves a change
 //! unrecorded. A record may therefore describe a change that never happened, or
-//! was undone since; `restore` lets the disk decide. It records each file it
-//! unpacks, so that a later archive of that name is left to its maker.
+//! was undone since; `restore` lets the disk decide. It records each archive
+//! it replaced by its file, so that a later one of that name is left to its maker.
 //!
 //! `clean` also records the linked worktrees that stay: once the tree has moved,
 //! only the log knows which repository each belongs to.
@@ -584,21 +584,22 @@ impl Restore {
                 }
             }
             let synced = compression::sync_dirs(unpacked.iter().map(|(_, archive, _)| &**archive));
+            let mut restored = Vec::new();
             for (path, archive, unpacked) in &unpacked {
                 let removed = match &synced {
                     Ok(()) => remove(archive, unpacked),
                     Err(error) => Err(error.to_string().into()),
                 };
-                if let Err(error) = removed {
-                    let problem = format!("{path:?} is unpacked, but its archive stays: {error}");
-                    self.problems.push(problem);
+                match removed {
+                    Ok(()) => restored.push(Record::Restored {
+                        path: path.as_path().into(),
+                    }),
+                    Err(error) => self.problems.push(format!(
+                        "{path:?} is unpacked, but its archive stays: {error}"
+                    )),
                 }
             }
-            // Even if an archive stays: what lies there from now on is the user's.
-            let records = unpacked.iter().map(|(path, ..)| Record::Restored {
-                path: path.as_path().into(),
-            });
-            if let Err(error) = append(&self.root, records) {
+            if let Err(error) = append(&self.root, restored.into_iter()) {
                 let problem = format!("unpacked files are not recorded: {error}");
                 self.problems.push(problem);
             }
@@ -670,9 +671,9 @@ impl Restore {
     }
 }
 
-/// The stamp of an archive before it was unpacked, and whether its file has all of
-/// its metadata.
-type Unpacked = (Option<Stamp>, bool);
+/// The stamp of an archive before it was unpacked, its file, and whether that has all
+/// of its metadata.
+type Unpacked = (Option<Stamp>, PathBuf, bool);
 
 fn archive_stamp(archive: &Path) -> Result<Option<Stamp>> {
     if !is_canonical(archive)? {
@@ -683,19 +684,22 @@ fn archive_stamp(archive: &Path) -> Result<Option<Stamp>> {
 
 fn extract(archive: &Path, bytes: Option<u64>) -> Result<Unpacked> {
     let before = archive_stamp(archive)?;
-    let (_, complete) = decode(archive, bytes)?;
-    Ok((before, complete))
+    let (file, complete) = decode(archive, bytes)?;
+    Ok((before, file, complete))
 }
 
-/// Remove an archive whose file is durable, unless another replaced it meanwhile
-/// or it is more than its contents.
-fn remove(archive: &Path, (before, complete): &Unpacked) -> Result<()> {
+/// Remove an archive whose file is durable, unless that has gone, another replaced
+/// the archive meanwhile, or it is more than its contents.
+fn remove(archive: &Path, (before, file, complete): &Unpacked) -> Result<()> {
     let now = archive_stamp(archive)?;
     if now != *before {
         return Err("it changed meanwhile".into());
     }
     if now.is_none() || !complete {
         return Err("it has links, permissions or attributes that would be lost".into());
+    }
+    if !file.symlink_metadata().is_ok_and(|file| file.is_file()) {
+        return Err("the file went meanwhile".into());
     }
     Ok(fs::remove_file(archive)?)
 }
@@ -784,6 +788,20 @@ mod tests {
         let system = Path::new("/");
         let other = system.metadata().unwrap().uid() != root.metadata().unwrap().uid();
         assert_eq!(same_owner(root, system), !other);
+    }
+
+    #[test]
+    fn an_archive_stays_if_its_file_goes_while_others_are_unpacked() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().canonicalize().unwrap();
+        let archive = root.join("a.zst");
+        fs::write(&archive, zstd::encode_all(&b"data"[..], 1).unwrap()).unwrap();
+        let unpacked = extract(&archive, None).unwrap();
+        fs::remove_file(root.join("a")).unwrap();
+        assert!(remove(&archive, &unpacked).is_err() && archive.exists());
+        let unpacked = extract(&archive, None).unwrap();
+        remove(&archive, &unpacked).unwrap();
+        assert!(!archive.exists() && root.join("a").exists());
     }
 
     #[test]

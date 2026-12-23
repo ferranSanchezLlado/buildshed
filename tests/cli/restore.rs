@@ -354,6 +354,32 @@ fn an_archive_replaced_while_it_is_unpacked_stays() {
 
 #[cfg(unix)]
 #[test]
+fn an_archive_stays_on_record_until_its_file_is_durable() {
+    use std::os::unix::fs::PermissionsExt;
+    let tmp = tempdir().unwrap();
+    let (root, dir) = (tmp.path(), tmp.path().join("dir"));
+    write(&dir.join("a.csv"), data());
+    run_ok("clean", root, COMPRESS);
+    // A directory that cannot be opened cannot be synced.
+    let mode = |mode| fs::set_permissions(&dir, fs::Permissions::from_mode(mode)).unwrap();
+    mode(0o300);
+    let readable = fs::read_dir(&dir).is_ok();
+    let output = restore(root);
+    mode(0o700);
+    if readable {
+        return; // The tests run as root.
+    }
+    assert!(!output.status.success());
+    assert!(text(&output.stderr).contains("its archive stays"));
+    assert!(!fs::read_to_string(log(root)).unwrap().contains("restored"));
+    // As after a crash that lost the name.
+    fs::remove_file(dir.join("a.csv")).unwrap();
+    assert!(restore(root).status.success());
+    assert_eq!(fs::read(dir.join("a.csv")).unwrap(), data());
+}
+
+#[cfg(unix)]
+#[test]
 fn an_archive_that_is_more_than_its_contents_stays() {
     let tmp = tempdir().unwrap();
     let root = tmp.path();
