@@ -323,7 +323,7 @@ fn branch_matches_head(checkout: &Path, branch: &str, head: &[u8]) -> Result<boo
 
 /// Query Git for canonical absolute metadata paths. rev-parse has no NUL
 /// delimiter, so a path containing a newline yields `None` and is retained.
-fn physical_git_paths<const N: usize>(
+pub(in crate::vcs) fn physical_git_paths<const N: usize>(
     checkout: &Path,
     options: [&str; N],
 ) -> Result<Option<[PathBuf; N]>> {

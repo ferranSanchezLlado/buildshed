@@ -90,6 +90,7 @@ pub(crate) enum Inspection {
     Retained,
 }
 
+pub(super) use registration::physical_git_paths;
 pub(crate) use registration::{
     Registration, belongs, can_repair, checkout_root, checkouts, disconnected, linked_worktree,
     never_linked,

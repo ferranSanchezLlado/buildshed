@@ -132,18 +132,42 @@ fn repositories_in_use_or_kept_are_not_packed() {
 }
 
 #[test]
-#[cfg(unix)]
-fn objects_behind_a_link_stay() {
+fn packing_changes_no_other_repository() {
     let tmp = tempdir().unwrap();
-    let root = tmp.path().join("repo");
+    let (victim, root) = (tmp.path().join("victim"), tmp.path().join("victim/root"));
+    repo(&victim);
     repo(&root);
-    let name = loosen(&root);
-    let dir = root.join(".git/objects").join(&name[..2]);
-    let outside = tmp.path().join("outside");
-    fs::rename(&dir, &outside).unwrap();
-    std::os::unix::fs::symlink(&outside, &dir).unwrap();
-    assert!(run_ok("clean", &root, &["--compress"]).contains("PACKED "));
-    assert!(outside.join(&name[2..]).exists() && dir.is_symlink());
+    loosen(&victim);
+    loosen(&root);
+    let kept = || {
+        let report = run_ok("clean", &root, &["--compress"]);
+        assert!(!report.contains("PACK"), "{report}");
+        assert!(loose(&victim));
+        let packs = fs::read_dir(victim.join(".git/objects/pack")).unwrap();
+        assert_eq!(packs.count(), 0);
+    };
+    git(&root, &["config", "core.worktree", "../.."]);
+    kept();
+    git(&root, &["config", "--unset", "core.worktree"]);
+    #[cfg(unix)]
+    {
+        // The same object in both.
+        let name = loosen(&root);
+        let [objects, theirs] =
+            [&root, &victim].map(|dir| dir.join(".git/objects").join(&name[..2]));
+        fs::remove_dir_all(&objects).unwrap();
+        std::os::unix::fs::symlink(&theirs, &objects).unwrap();
+        kept();
+        fs::remove_file(objects).unwrap();
+    }
+    // Git falls back to the directory itself if that looks like a repository.
+    let head = root.join(".git/HEAD");
+    fs::copy(&head, root.join("HEAD")).unwrap();
+    fs::write(head, "").unwrap();
+    fs::write(root.join("commondir"), "other").unwrap();
+    git(&root, &["init", "--bare", "other"]);
+    loosen(&root);
+    kept();
 }
 
 #[test]

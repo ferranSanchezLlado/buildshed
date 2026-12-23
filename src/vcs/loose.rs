@@ -6,6 +6,7 @@
 //! `git maintenance` could do the same, but names its packs so that go-git ignores them.
 
 use super::git::{git, git_command, spawn};
+use super::worktrees::physical_git_paths;
 use crate::{Result, fs::present, protection::Cutoff};
 use std::{
     collections::HashSet,
@@ -34,6 +35,11 @@ pub(crate) struct Loose {
 pub(crate) fn loose(root: &Path, cutoff: Cutoff) -> Option<Loose> {
     let git_dir = root.join(".git");
     let found = idle(&git_dir, cutoff).ok()?.then(|| count(root))??;
+    // Git may work in a directory or repository above, or in one that `root` itself is.
+    let used = physical_git_paths(root, ["--show-toplevel", "--absolute-git-dir"]).ok()??;
+    if used != [root, &git_dir] {
+        return None;
+    }
     #[cfg(unix)]
     if rustix::fs::statvfs(&git_dir).is_ok_and(|fs| fs.f_bavail * fs.f_frsize < found.bytes) {
         return None;
@@ -57,7 +63,9 @@ fn idle(git_dir: &Path, cutoff: Cutoff) -> io::Result<bool> {
             let metadata = entry.metadata()?;
             // Removing a worktree changes a directory in `.git`, but none of its files.
             let trace = dir == objects || metadata.is_file();
-            if locked || trace && cutoff.is_recent(metadata.modified()?) {
+            // Another repository could own what a link leads to.
+            let linked = dir == objects && metadata.is_symlink();
+            if locked || linked || trace && cutoff.is_recent(metadata.modified()?) {
                 return Ok(false);
             }
         }
