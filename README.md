@@ -153,7 +153,7 @@ During `clean`, `DELETED` and `COMPRESSED` lines report each change.
 | Review files of 1 GiB or more | `buildshed ~/projects --large 1GiB` |
 | Compress files of 1 MiB or more with zstd (level 1–10, default 3) | `buildshed clean ~/projects --compress=7` |
 | Unpack what `clean` compressed and list what to rebuild | `buildshed restore ~/projects` |
-| Unpack one archive beside itself | `buildshed unpack logs/server.log.zst` |
+| Unpack single archives beside themselves | `buildshed unpack logs/*.zst` |
 | Print a shell completion script (bash, zsh, fish, …) | `buildshed completions zsh` |
 
 `--reclaim SIZE` works for both preview and `clean`. It takes the largest
@@ -163,7 +163,8 @@ goal selects 8 and 2. If the goal is out of reach, the command fails before
 cleanup. The goal counts logical bytes; actual free space can differ, for
 example with hard links. Worktrees are excluded unless named in `--only`.
 This mode skips file review and conflicts with `--large`, `--compress` and
-`--candidate`. `--candidate` and `--compress` cannot be combined either.
+`--candidate`. `--candidate` and `--compress` cannot be combined either. `--only` limits
+what is deleted, not which files are listed or compressed.
 
 `--json` prints one object per line with `"v":1`, ending with a summary:
 
@@ -180,6 +181,9 @@ a `clean_summary`. After an error, which goes to stderr, there is no summary:
 {"v":1,"type":"deleted","path":{"text":"target"},"bytes":5000003}
 {"v":1,"type":"clean_summary","deleted":1,"bytes":5000003}
 ```
+
+The exit status is 0 on success, also if there is nothing to do or you answer no, 1 on
+an error and 2 for wrong arguments.
 
 With `--compress`, a file is reported as `compressed` with the bytes `saved`, or as
 `not_compressed` if it stays.
@@ -231,23 +235,26 @@ once no buildshed is running.
 `clean DIR` first records what it is about to change in `DIR/.buildshed/log.jsonl`,
 which Git ignores, and changes nothing if it cannot. `restore DIR` reads that log,
 also after the tree has moved, so clean the directory you will archive and restore
-that same directory.
+that same directory: it does not read the logs of directories above or below it.
 
 - **Archives.** An archive is removed once its file is unpacked and on disk. A file
   that exists is never replaced: if its archive exists too, both stay and are listed
   as `KEPT`. An archive that has gained links, permissions or attributes the file
   would not keep stays too. After a problem, such as a damaged archive, the rest go
   on, and `restore` ends with the errors and a non-zero status.
-- **Commands.** `restore` prints commands and never runs them, also if you answer no. They come from the
-  log, so read them first if the tree came from someone else. A worktree whose path
-  or branch a terminal would not show as it is gets no command.
+- **Commands.** `restore` prints commands and never runs them, also if you answer no. They
+  come from the log, so read them first if the tree came from someone else. A worktree
+  whose path or branch a terminal would not show as it is gets no command.
 - **Worktrees.** Outputs of a removed worktree are listed once it exists again, so
   run `restore` again after adding it. Those cleaned by scanning the worktree itself
   are not: that log went with it.
+- **Moved worktrees.** A linked worktree that stayed, such as one with uncommitted changes,
+  loses its repository when the tree moves. `git -C REPO worktree repair WORKTREE`, with
+  the new paths, connects them again.
 - `.buildshedkeep` stops `clean`, not `restore`.
 
-`unpack FILE.zst` unpacks one archive without the log. It never overwrites a file and
-leaves the archive in place.
+`unpack FILE.zst...` unpacks single archives without the log, such as those of one project
+copied out of the tree. It never overwrites a file and leaves the archives in place.
 
 ## Development
 
