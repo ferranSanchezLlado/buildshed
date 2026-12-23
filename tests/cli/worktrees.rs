@@ -58,8 +58,9 @@ fn default_cutoff_keeps_recent_checkout_and_clean_keeps_branch() {
     assert!(report.contains("WORKTREE"), "{report}");
     assert!(checkout.join(".git").exists());
 
-    run_ok("clean", &root, DEFAULT_AGE);
-    assert!(checkout.exists());
+    let report = run_ok("clean", &root, &["--verbose", "--older-than=7d"]);
+    let row = r#"PROTECTED  "linked checkout with spaces"  [modified within --older-than]"#;
+    assert!(checkout.exists() && report.contains(row), "{report}");
 
     run_ok("clean", &root, ANY_AGE);
     assert!(!checkout.exists());
@@ -502,8 +503,13 @@ fn outputs_of_registered_worktrees_are_offered_by_their_own_rules() {
     let dirty = Path::new("a-dirty");
     let expected = [
         // Worktrees reported as a whole come first, then paths in walking order.
+        (external.canonicalize().unwrap(), "changed_worktree"),
+        (dirty.to_owned(), "changed_worktree"),
+        (dirty.join(".worktrees/nested"), "locked_or_detached"),
+        (Path::new("c-locked").to_owned(), "locked_or_detached"),
+        (Path::new("d-tracked").to_owned(), "changed_worktree"),
+        (Path::new("e-visible").to_owned(), "changed_worktree"),
         (Path::new("f-kept").to_owned(), "keep_marker"),
-        (Path::new("c-locked").to_owned(), "separate_checkout"),
         (Path::new("d-tracked").join("target"), "tracked_files"),
         (Path::new("e-visible").join("target"), "not_ignored"),
         (Path::new("g-moved").to_owned(), "separate_checkout"),

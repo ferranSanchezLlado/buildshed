@@ -59,7 +59,9 @@ fn findings(
     for finding in walker::discover(&scope, &tools, &metadata, true, None).unwrap() {
         match finding {
             Finding::Candidate(item) => found.push((item.path(&root).to_owned(), None)),
-            Finding::Protected { path, reason } => found.push((path, Some(reason))),
+            Finding::Protected { path, reason } | Finding::Kept { path, reason, .. } => {
+                found.push((path, Some(reason)));
+            }
             Finding::Compression(_)
             | Finding::Review { .. }
             | Finding::Link(_)

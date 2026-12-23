@@ -140,6 +140,7 @@ pub(crate) fn scan(root: &Path, options: &Options, selection: Selection<'_>) -> 
     });
     let mut candidates = Vec::new();
     let mut compressions = Vec::new();
+    let mut kept = Vec::new();
     let mut link_targets = HashSet::new();
     let mut preview = Preview::default();
     preview
@@ -150,6 +151,14 @@ pub(crate) fn scan(root: &Path, options: &Options, selection: Selection<'_>) -> 
             Finding::Candidate(item) => candidates.push(item),
             Finding::Compression(item) => compressions.push(item),
             Finding::Protected { path, reason } => preview.protected.push((path, reason)),
+            Finding::Kept {
+                path,
+                owner,
+                reason,
+            } => {
+                preview.protected.push((path.clone(), reason));
+                kept.push((path, owner));
+            }
             Finding::Review {
                 path,
                 bytes,
@@ -175,6 +184,7 @@ pub(crate) fn scan(root: &Path, options: &Options, selection: Selection<'_>) -> 
         scope,
         candidates,
         compressions,
+        kept,
         compression_enabled: compress_level.is_some(),
         json: options.json,
     };

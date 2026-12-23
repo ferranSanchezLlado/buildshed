@@ -14,6 +14,9 @@
 //! was undone since; `restore` lets the disk decide. It records each file it
 //! unpacks, so that a later archive of that name is left to its maker.
 //!
+//! `clean` also records the linked worktrees that stay: once the tree has moved,
+//! only the log knows which repository each belongs to.
+//!
 //! The log travels with its tree, so it is untrusted: a changed path must lie
 //! beneath the root without passing through a link, and commands are printed for
 //! the user, never run.
@@ -28,7 +31,7 @@ use crate::{
     fs::{RelativePath, is_canonical, open_append, present, read_regular},
     rules::versions::{is_made_with, plain},
     scan::{PathRecord, plural},
-    vcs::git,
+    vcs::{git, worktrees::disconnected},
 };
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
@@ -92,6 +95,11 @@ pub(crate) enum Record<'a> {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         commit: Option<Cow<'a, str>>,
     },
+    /// One that stayed, and loses its owner when the tree moves.
+    LinkedWorktree {
+        path: PathRecord<'a>,
+        owner: PathRecord<'a>,
+    },
 }
 
 #[cfg(windows)]
@@ -103,7 +111,9 @@ impl Record<'_> {
             | Self::Compressed { path }
             | Self::Archived { path, .. }
             | Self::Restored { path } => (path, None),
-            Self::Worktree { path, owner, .. } => (path, Some(owner)),
+            Self::Worktree { path, owner, .. } | Self::LinkedWorktree { path, owner } => {
+                (path, Some(owner))
+            }
         };
         for path in std::iter::once(path).chain(owner) {
             // A verbatim path, of a worktree outside the root, allows only `\`.
@@ -212,6 +222,8 @@ struct Changes {
     deleted: BTreeMap<PathBuf, (String, Option<String>, Option<String>)>,
     /// The owner, branch and commit of each worktree.
     worktrees: BTreeMap<PathBuf, (PathBuf, String, Option<String>)>,
+    /// The owner of each worktree that stayed.
+    linked: BTreeMap<PathBuf, PathBuf>,
 }
 
 impl Changes {
@@ -220,6 +232,13 @@ impl Changes {
     fn add(&mut self, line: &[u8]) -> Option<()> {
         let inside = |path: &Path| RelativePath::try_from(path.to_owned()).is_ok();
         let checked = |path| Some(PathBuf::from(path)).filter(|path| inside(path));
+        // A worktree is only looked up and printed, so it may lie elsewhere.
+        let worktree = |path, owner| {
+            let (path, owner) = (PathBuf::from(path), PathBuf::from(owner));
+            let valid =
+                (path.is_absolute() || inside(&path)) && (owner == Path::new("") || inside(&owner));
+            valid.then_some((path, owner))
+        };
         match serde_json::from_slice(line).ok()? {
             // The file was there, so what became of an earlier archive no longer matters.
             Record::Compressed { path } => _ = self.compressed.insert(checked(path)?, None),
@@ -248,13 +267,11 @@ impl Changes {
                 branch,
                 commit,
             } => {
-                let (path, owner) = (PathBuf::from(path), PathBuf::from(owner));
-                // It is only looked up and printed, so it may lie elsewhere.
-                let valid = (path.is_absolute() || inside(&path))
-                    && (owner == Path::new("") || inside(&owner));
+                let (path, owner) = worktree(path, owner)?;
                 let commit = commit.filter(|id| plain(id, "")).map(Into::into);
-                valid.then(|| self.worktrees.insert(path, (owner, branch.into(), commit)))?;
+                self.worktrees.insert(path, (owner, branch.into(), commit));
             }
+            Record::LinkedWorktree { path, owner } => self.linked.extend([worktree(path, owner)?]),
         }
         Some(())
     }
@@ -333,6 +350,8 @@ impl Restore {
         }
         // Commands spell the root as the user did: Git rejects `\\?\` paths.
         let shown = std::path::absolute(given)?;
+        // Joining an empty owner would leave a trailing separator.
+        let shown_owner = |owner| shown.join(owner).components().collect::<PathBuf>();
         for (path, (owner, branch, commit)) in changes.worktrees {
             if exists(&path) != Some(false) {
                 continue;
@@ -344,9 +363,7 @@ impl Restore {
                 let now = git(&root.join(&owner), &args, Some(reference.as_ref()));
                 now.map_or(true, |now| now.stdout.trim_ascii() != commit.as_bytes())
             });
-            // Joining an empty owner would leave a trailing separator.
-            let owner = shown.join(owner).components().collect::<PathBuf>();
-            let path = shown.join(path);
+            let (owner, path) = (shown_owner(owner), shown.join(path));
             let quoted = [owner.as_os_str(), path.as_os_str(), branch.as_ref()].map(quoted);
             let line = match quoted {
                 [Some(owner), Some(path), Some(branch)] => {
@@ -357,6 +374,18 @@ impl Restore {
             writeln!(left, "WORKTREE  {line}")?;
             if let Some(commit) = moved {
                 writeln!(left, "          the branch was at {commit}")?;
+            }
+        }
+        for (path, owner) in changes.linked {
+            if !disconnected(&root.join(&owner), &root.join(&path)) {
+                continue;
+            }
+            let (owner, path) = (shown_owner(owner), shown.join(path));
+            match [&owner, &path].map(|path| quoted(path.as_os_str())) {
+                [Some(owner), Some(path)] => {
+                    writeln!(left, "WORKTREE  git -C {owner} worktree repair {path}")?;
+                }
+                _ => writeln!(left, "WORKTREE  repair {path:?} of {owner:?} by hand")?,
             }
         }
         let mut rebuild = BTreeMap::<_, Vec<_>>::new();

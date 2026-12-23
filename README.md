@@ -122,8 +122,8 @@ Linked worktrees count only when `DIR` contains the repository that owns them, s
 scanning one worktree never touches its siblings.
 
 - A stale worktree is offered as `WORKTREE`, even outside `DIR`. Dirty, locked,
-  detached and current ones stay, and an ignored file counts as dirty. Removing a
-  worktree keeps its branch.
+  detached and current ones stay, as `-v` lists them, and an ignored file counts as
+  dirty. Removing a worktree keeps its branch.
 - A worktree inside `DIR` that stays is scanned like any other project, by its own
   index and ignore rules, unless it is locked.
 - Submodules, locked worktrees and worktrees of a repository outside `DIR` are not
@@ -264,8 +264,10 @@ that same directory: it does not read the logs of directories above or below it.
   run `restore` again after adding it. Those cleaned by scanning the worktree itself
   are not: that log went with it.
 - **Moved worktrees.** A linked worktree that stayed, such as one with uncommitted changes,
-  loses its repository when the tree moves. `git -C REPO worktree repair WORKTREE`, with
-  the new paths, connects them again.
+  loses its repository when the tree moves. `restore` then prints the `git worktree repair`
+  that connects them again, unless `clean` left worktrees out because of `--only` or
+  `--reclaim`. In a copy it prints none until the original is gone, because the command
+  could take worktrees away from that.
 - `.buildshedkeep` stops `clean`, not `restore`.
 
 `unpack FILE.zst...` unpacks single archives without the log, such as those of one project

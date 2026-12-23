@@ -62,6 +62,12 @@ pub(super) enum Finding {
         path: PathBuf,
         reason: Protection,
     },
+    /// A registered worktree that stays, and the repository that owns it.
+    Kept {
+        path: PathBuf,
+        owner: PathBuf,
+        reason: Protection,
+    },
     Review {
         path: PathBuf,
         bytes: u64,
@@ -79,7 +85,10 @@ impl Finding {
         match self {
             Self::Candidate(item) => item.path(root),
             Self::Compression(item) => item.path.as_path(),
-            Self::Protected { path, .. } | Self::Review { path, .. } | Self::Link(path) => path,
+            Self::Protected { path, .. }
+            | Self::Kept { path, .. }
+            | Self::Review { path, .. }
+            | Self::Link(path) => path,
             Self::Worktree(path, _) => display_path(root, path),
         }
     }
@@ -464,15 +473,24 @@ impl Walker<'_> {
         }
         let inspected: Vec<Result<Option<Found>>> = checkouts
             .par_iter()
-            .map(|registration| {
-                let path = &registration.path;
-                if !self.scope.checkout_route(path) {
-                    return Ok(None);
-                }
+            .map(|(path, registration)| {
                 let Scope { root, cutoff, .. } = self.scope;
-                let finding = match inspect_registered(root, owner, registration, *cutoff)? {
+                let inspection = match registration {
+                    Some(registration) if self.scope.checkout_route(path) => {
+                        inspect_registered(root, owner, registration, *cutoff)?
+                    }
+                    _ if !worktrees::belongs(owner, path) => Inspection::Retained,
+                    // Such as one inside another worktree.
+                    Some(_) => Inspection::Protected(Protection::VersionControlMetadata),
+                    None => Inspection::Protected(Protection::LockedOrDetached),
+                };
+                let finding = match inspection {
                     Inspection::Eligible(item) => Finding::Candidate(Candidate::Worktree(item)),
-                    Inspection::Protected(reason) => self.protection(path, reason),
+                    Inspection::Protected(reason) => Finding::Kept {
+                        path: display_path(root, path).to_owned(),
+                        owner: display_path(root, owner).to_owned(),
+                        reason,
+                    },
                     Inspection::Retained => return Ok(None),
                 };
                 Ok(Some(Found::Registered(finding)))

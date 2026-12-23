@@ -19,6 +19,8 @@ pub(crate) struct Plan {
     pub(super) scope: Scope,
     pub(super) candidates: Vec<Candidate>,
     pub(super) compressions: Vec<CompressionCandidate>,
+    /// Linked worktrees that stay, each with its owner, as recorded in the log.
+    pub(super) kept: Vec<(PathBuf, PathBuf)>,
     /// `--compress` was given, so summaries report compression counts.
     pub(super) compression_enabled: bool,
     /// Report changes as JSON Lines, like the preview.

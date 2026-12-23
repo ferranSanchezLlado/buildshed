@@ -3,7 +3,7 @@
 use super::{Candidate, CheckoutRoot, LinkedWorktree};
 use crate::{
     Result,
-    fs::present,
+    fs::{present, read_regular},
     protection::administrative_dir,
     vcs::{canonical_absolute_path, git, git_marker, git_outputs, git_path},
 };
@@ -68,7 +68,7 @@ fn parse_checkout<'a>(
 }
 
 /// A linked checkout listed by Git, with its registration when it is ordinary.
-type Listed = (PathBuf, Option<Registration>);
+pub(crate) type Listed = (PathBuf, Option<Registration>);
 
 /// Run `git worktree list` in `dir`; return the non-bare main worktree and linked records.
 fn worktree_list(dir: &Path) -> Result<Option<(PathBuf, Vec<Listed>)>> {
@@ -108,10 +108,38 @@ pub(crate) fn never_linked(owner: &Path) -> io::Result<bool> {
 }
 
 /// List existing linked checkouts of a verified main repository.
-pub(crate) fn checkouts(owner: &Path) -> Result<Option<Vec<Registration>>> {
+pub(crate) fn checkouts(owner: &Path) -> Result<Option<Vec<Listed>>> {
     Ok(worktree_list(owner)?
         .filter(|(main, _)| main == owner)
-        .map(|(_, linked)| linked.into_iter().filter_map(|(_, r)| r).collect()))
+        .map(|(_, linked)| linked))
+}
+
+/// The path in `file`, one of the two links between a repository and its worktree.
+fn link(file: &Path, prefix: &[u8]) -> Option<PathBuf> {
+    let text = read_regular(file, 64 << 10)?;
+    let path = text.strip_prefix(prefix)?;
+    let path = git_path(path.strip_suffix(b"\n").unwrap_or(path))?;
+    Some(file.parent()?.join(path))
+}
+
+/// Whether the `.git` file of `checkout` names a registration of `owner`. Without
+/// asking Git, so this is no permission to change anything.
+pub(crate) fn belongs(owner: &Path, checkout: &Path) -> bool {
+    let git_dir = link(&checkout.join(".git"), b"gitdir: ").and_then(|dir| dir.canonicalize().ok());
+    git_dir.is_some_and(|dir| dir.parent() == Some(&owner.join(".git/worktrees")))
+}
+
+/// Whether a link between `owner` and its worktree leads nowhere, as after a move, and
+/// `git worktree repair` can mend it. Not in a copy whose links still lead to the
+/// original: there it would take over worktrees of the original.
+pub(crate) fn disconnected(owner: &Path, checkout: &Path) -> bool {
+    let broken = || {
+        let git_dir = link(&checkout.join(".git"), b"gitdir: ")?;
+        let registration = owner.join(".git/worktrees").join(git_dir.file_name()?);
+        let back = link(&registration.join("gitdir"), b"")?;
+        Some(!git_dir.exists() || !back.exists())
+    };
+    broken().unwrap_or(false)
 }
 
 /// Verify a scan root whose `.git` is a file: a linked worktree of a main

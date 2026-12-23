@@ -110,6 +110,47 @@ fn restore_undoes_several_runs_in_a_moved_tree() {
 }
 
 #[test]
+fn a_worktree_that_stayed_is_connected_again_after_a_move() {
+    let tmp = tempdir().unwrap();
+    let base = tmp.path().canonicalize().unwrap();
+    let (old, root) = (base.join("old"), base.join("it's new"));
+    let repairs = |dir: &Path| {
+        let report = ok(bin().args(["restore", "--yes"]).arg(dir));
+        let rows = report.lines().filter_map(|l| l.strip_prefix("WORKTREE  "));
+        rows.map(str::to_owned).collect::<Vec<_>>()
+    };
+    repo(&old.join("lib"));
+    for (path, branch) in [("old/wt", "wt"), ("old/locked", "locked"), ("out", "out")] {
+        linked(&old.join("lib"), &base.join(path), branch);
+        write(&base.join(path).join("note"), "unsaved");
+    }
+    git(&old.join("lib"), &["worktree", "lock", "../locked"]);
+    write(&old.join("a.csv"), data());
+    run_ok("clean", &old, COMPRESS);
+    assert_eq!(repairs(&old), [""; 0]);
+    #[cfg(unix)]
+    {
+        // Repairing a copy would take the worktree outside from the original.
+        let (copy, sh) = (base.join("copy"), std::process::Command::new);
+        ok(sh("cp").arg("-R").arg(&old).arg(&copy));
+        assert_eq!(repairs(&copy), [""; 0]);
+        fs::rename(&old, &root).unwrap();
+        for command in repairs(&root) {
+            ok(sh("sh").arg("-c").arg(command));
+        }
+        for checkout in [root.join("wt"), root.join("locked"), base.join("out")] {
+            assert_eq!(git(&checkout, &["status", "--porcelain"]), "?? note\n");
+        }
+        assert_eq!(repairs(&root), [""; 0]);
+    }
+    #[cfg(not(unix))]
+    {
+        fs::rename(&old, &root).unwrap();
+        assert_eq!(repairs(&root).len(), 3);
+    }
+}
+
+#[test]
 fn a_record_lasts_until_a_restore_not_until_another_kind_of_change() {
     let tmp = tempdir().unwrap();
     let root = tmp.path();

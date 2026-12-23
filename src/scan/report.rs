@@ -537,6 +537,7 @@ mod tests {
                 })
                 .collect(),
             compressions: Vec::new(),
+            kept: Vec::new(),
             compression_enabled: false,
             json: false,
         }

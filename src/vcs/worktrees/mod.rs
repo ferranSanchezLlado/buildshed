@@ -8,14 +8,14 @@
 //!  2. on the same filesystem as its parent                    else FilesystemBoundary
 //!  3. does not contain the working directory                    else WorkingDirectory
 //!  4. no keep marker above the checkout or the owner                  else KeepMarker
-//!  5. checkout mtime older than the cutoff                              else Retained
+//!  5. checkout mtime older than the cutoff                      else RecentlyModified
 //!  6. no opaque `.git` file (worktree, submodule) above it  else VersionControlMetadata
 //!  7. Git's metadata agrees with the registration                      else Retained
 //!  8. its git dir: no keep marker above, no boundary up to the owner     else …
-//!  9. no recent activity in the index, HEAD, reflogs or branch ref      else Retained
+//!  9. no recent activity in the index, HEAD, reflogs or branch   else RecentlyModified
 //! 10. no enclosing repository tracks it                 else VersionControlMetadata
 //! 11. its git dir sizes without a protection                         else the reason
-//! 12. clean: no operation state, private config, filters or changes   else Retained
+//! 12. clean: no operation, private config, filters or changes  else ChangedWorktree
 //! 13. the checkout sizes without a protection                              Eligible
 //! ```
 //!
@@ -86,12 +86,12 @@ pub(crate) enum Inspection {
     Eligible(Measured),
     /// Reported as protected, with the reason.
     Protected(Protection),
-    /// Silently kept: not stale, not ordinary, or not ours to judge.
+    /// Silently kept: not ordinary, or not ours to judge.
     Retained,
 }
 
 pub(crate) use registration::{
-    Registration, checkout_root, checkouts, linked_worktree, never_linked,
+    Registration, belongs, checkout_root, checkouts, disconnected, linked_worktree, never_linked,
 };
 pub(crate) use safety::untouched_clone;
 
@@ -120,7 +120,7 @@ pub(crate) fn inspect_registered(
         return Ok(Protected(Protection::KeepMarker));
     }
     if cutoff.is_recent(fs::metadata(path)?.modified()?) {
-        return Ok(Retained);
+        return Ok(Protected(Protection::RecentlyModified));
     }
     for ancestor in path.ancestors().skip(1) {
         if opaque_checkout(ancestor)? {
@@ -144,7 +144,7 @@ pub(crate) fn inspect_registered(
         }
     }
     if cutoff.is_recent(activity_time(&candidate)?) {
-        return Ok(Retained);
+        return Ok(Protected(Protection::RecentlyModified));
     }
     // A broken enclosing repository is not permission to remove the worktree.
     if !crate::vcs::untracked_in_ancestors(path).unwrap_or(false) {
@@ -156,11 +156,13 @@ pub(crate) fn inspect_registered(
     }
     // Most checkouts in use are dirty; reject them before measuring the tree.
     if !safety::is_safe(&candidate)? {
-        return Ok(Retained);
+        return Ok(Protected(Protection::ChangedWorktree));
     }
     let bytes = match tree::tree_size(path, TreeKind::LinkedCheckoutRoot)? {
         Measurement::Protected(reason) => return Ok(Protected(reason)),
-        Measurement::Bytes(size) if cutoff.is_recent(size.newest) => return Ok(Retained),
+        Measurement::Bytes(size) if cutoff.is_recent(size.newest) => {
+            return Ok(Protected(Protection::RecentlyModified));
+        }
         Measurement::Bytes(size) => size.bytes,
     };
     Ok(Eligible(Measured { candidate, bytes }))
@@ -211,7 +213,7 @@ fn fresh_registration(owner: &Path, path: &Path) -> Result<Option<Registration>>
     Ok(checkouts(owner)?.and_then(|checkouts| {
         checkouts
             .into_iter()
-            .find(|registration| registration.path == path)
+            .find_map(|(listed, registration)| registration.filter(|_| listed == path))
     }))
 }
 

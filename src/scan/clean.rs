@@ -105,7 +105,8 @@ impl Plan {
         self.candidates.iter().map(save).collect()
     }
 
-    /// Everything this plan is about to change, for the log.
+    /// Everything this plan is about to change, for the log, and the worktrees that a
+    /// move of the tree would disconnect.
     fn records<'a>(&'a self, origins: &'a [Origin]) -> impl Iterator<Item = Record<'a>> {
         let root = &self.scope.root;
         let deleted = move |(item, (made_with, saved)): (&'a Candidate, &'a Origin)| {
@@ -133,7 +134,15 @@ impl Plan {
             path: item.path.as_path().into(),
         };
         let deleted = self.candidates.iter().zip(origins).map(deleted);
-        deleted.chain(self.compressions.iter().map(compressed))
+        let kept = self
+            .kept
+            .iter()
+            .map(|(path, owner)| Record::LinkedWorktree {
+                path: path.as_path().into(),
+                owner: owner.as_path().into(),
+            });
+        let compressed = self.compressions.iter().map(compressed);
+        deleted.chain(compressed).chain(kept)
     }
 
     /// Save the installed versions and record the plan, then revalidate and

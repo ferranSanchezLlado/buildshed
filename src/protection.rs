@@ -186,6 +186,8 @@ pub(crate) enum Protection {
     ApplicationBundle,
     Unreadable,
     SeparateCheckout,
+    ChangedWorktree,
+    LockedOrDetached,
     Virtualenv,
     ReleaseBuild,
     SavedSettings,
@@ -227,6 +229,10 @@ impl fmt::Display for Protection {
             Self::ApplicationBundle => "application bundle",
             Self::Unreadable => "unreadable",
             Self::SeparateCheckout => "separate Git checkout; scan it directly",
+            Self::ChangedWorktree => {
+                "linked worktree with uncommitted changes or other local state"
+            }
+            Self::LockedOrDetached => "locked or detached linked worktree",
             Self::Virtualenv => {
                 "virtualenv or Conda environment without a known way to recreate it"
             }
