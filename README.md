@@ -213,16 +213,16 @@ UNPACK    "logs/server.log"
 Unpack 1 file and remove the archives? [y/N] y
 UNPACKED  "logs/server.log"
 WORKTREE  git -C '/home/me/projects' worktree add -- '/home/me/projects/.worktrees/old-experiment' 'old-experiment'
+REBUILD   "api/target"  "cargo build [--release]"  [last made with rustc 1.97.1]
 REINSTALL "ml/.venv"  [the versions it had]
           python3.11 -m venv '/home/me/projects/ml/.venv'
           '/home/me/projects/ml/.venv/bin/python' -m pip install --no-deps -r '/home/me/projects/.buildshed/saved/1-ml-.venv.txt'
-REBUILD   "cargo build [--release]"  [last made with rustc 1.97.1]
-          "api/target"
-REBUILD   "npm ci"
-          "web/node_modules"
-REBUILD   "rebuild this directory from its Python source files"
-          "ml/__pycache__"
+REBUILD   "web/node_modules"  "npm ci"
+1 cache comes back when next used
 ```
+
+The list is ordered by project. Caches that their tool makes again by itself, such as
+`__pycache__/`, are only counted.
 
 A file is replaced only if its archive is at least 5% smaller, decodes byte for byte
 and keeps its permissions, modification time and extended attributes, such as the
@@ -261,7 +261,8 @@ also after the tree has moved.
   that exists is never replaced: if its archive exists too, both stay and are listed
   as `KEPT`. An archive that has gained links, permissions or attributes the file
   would not keep stays too. After a problem, such as a damaged archive, the rest go
-  on, and `restore` ends with the errors and a non-zero status.
+  on, and `restore` ends with the errors and a non-zero status. An archive or a saved list
+  of versions that is gone is listed as `MISSING`.
 - **Commands.** `restore` prints commands and never runs them, also if you answer no. They
   come from the log, so read them first if the tree came from someone else. A worktree
   whose path or branch a terminal would not show as it is gets no command. If the

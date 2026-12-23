@@ -64,8 +64,16 @@ const DEPTH: usize = 3;
 /// Archives unpacked at once. Each may need 128 MiB of memory.
 const BATCH: usize = 16;
 
-/// Paths of one rebuild command listed before the rest are only counted.
-const LISTED: usize = 10;
+/// Caches that their tool makes again when it next runs, so that nobody has to.
+const AUTOMATIC: &[&str] = &[
+    "__pycache__",
+    ".mypy_cache",
+    ".parcel-cache",
+    ".pytest_cache",
+    ".ruff_cache",
+    ".vite",
+    "bootsnap",
+];
 
 /// One change. Paths are relative to the root, except a worktree outside it.
 #[derive(Serialize, Deserialize)]
@@ -352,6 +360,8 @@ pub(crate) struct Restore {
     pub(crate) others: Vec<u8>,
     /// Paths that cannot be checked, and why.
     problems: Vec<String>,
+    /// How many outputs of [`AUTOMATIC`] names are gone.
+    automatic: usize,
 }
 
 impl Restore {
@@ -391,6 +401,11 @@ impl Restore {
                 restore.others,
                 "OTHER LOG buildshed restore {shown}  [{why}]"
             )?;
+        }
+        // Only now, as this leaves nothing to do in another log.
+        if restore.automatic > 0 {
+            let caches = plural(restore.automatic, "cache comes", "caches come");
+            writeln!(restore.left, "{caches} back when next used")?;
         }
         Ok(restore)
     }
@@ -495,9 +510,11 @@ impl Restore {
                 _ => writeln!(left, "WORKTREE  repair {path:?} of {owner:?} by hand")?,
             }
         }
-        let mut rebuild = BTreeMap::<_, Vec<_>>::new();
-        let mut lists = Vec::new();
-        for (path, (hint, made_with, saved)) in changes.deleted {
+        let (mut lists, mut automatic) = (Vec::new(), 0);
+        // By project: the outputs of one that lies in another do not come between.
+        let mut deleted = changes.deleted.into_iter().collect::<Vec<_>>();
+        deleted.sort_by(|(a, _), (b, _)| a.parent().cmp(&b.parent()));
+        for (path, (hint, made_with, saved)) in deleted {
             let within = |name: String| Path::new(DIR).join(SAVED).join(name);
             let saved = saved.map(within);
             if exists(&path) == Some(false) {
@@ -509,6 +526,11 @@ impl Restore {
             if exists(&path) != Some(false) || project(&root.join(&path)) != Some(true) {
                 continue;
             }
+            let name = path.file_name().and_then(OsStr::to_str);
+            if name.is_some_and(|name| AUTOMATIC.contains(&name)) {
+                automatic += 1;
+                continue;
+            }
             let list = saved.filter(|list| exists(list) == Some(true));
             let commands = list.as_deref().and_then(|list| {
                 reinstall(&shown.join(&path), &shown.join(list), made_with.as_deref())
@@ -518,27 +540,16 @@ impl Restore {
                 for command in commands {
                     writeln!(left, "          {command}")?;
                 }
-            } else {
-                let outputs = rebuild.entry((hint, made_with)).or_default();
-                outputs.push((path, list));
+                continue;
             }
-        }
-        for ((hint, made_with), paths) in rebuild {
-            write!(left, "REBUILD   {hint:?}")?;
+            write!(left, "REBUILD   {path:?}  {hint:?}")?;
             if let Some(made_with) = made_with {
                 write!(left, "  [last made with {made_with}]")?;
             }
+            if let Some(list) = list {
+                write!(left, "  [had the versions in {list:?}]")?;
+            }
             writeln!(left)?;
-            for (path, list) in paths.iter().take(LISTED) {
-                write!(left, "          {path:?}")?;
-                if let Some(list) = list {
-                    write!(left, "  [had the versions in {list:?}]")?;
-                }
-                writeln!(left)?;
-            }
-            if paths.len() > LISTED {
-                writeln!(left, "          and {} more", paths.len() - LISTED)?;
-            }
         }
         Ok(Self {
             root: root.to_owned(),
@@ -549,6 +560,7 @@ impl Restore {
             left,
             others: Vec::new(),
             problems,
+            automatic,
         })
     }
 
@@ -630,13 +642,6 @@ impl Restore {
             }
         }
         self.report_missing(&mut out)?;
-        for list in &self.lists {
-            if read_regular(&self.root.join(list), LIMIT).is_none() {
-                writeln!(out, "MISSING   {list:?}")?;
-                let problem = format!("{list:?}: cannot read this list of versions");
-                self.problems.push(problem);
-            }
-        }
         if self.problems.is_empty() {
             let archives = plural(self.archived.len(), "archive", "archives");
             let lists = plural(self.lists.len(), "list of versions", "lists of versions");
@@ -650,6 +655,13 @@ impl Restore {
             writeln!(out, "MISSING   {path:?}")?;
             let problem = format!("{path:?}: neither the file nor its archive is there");
             self.problems.push(problem);
+        }
+        for list in &self.lists {
+            if read_regular(&self.root.join(list), LIMIT).is_none() {
+                writeln!(out, "MISSING   {list:?}")?;
+                let problem = format!("{list:?}: cannot read this list of versions");
+                self.problems.push(problem);
+            }
         }
         Ok(())
     }

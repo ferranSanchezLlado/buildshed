@@ -41,6 +41,9 @@ fn restore_undoes_several_runs_in_a_moved_tree() {
     let answer = r#"{"outputs":{"1":{"stdout":"rustc 1.97.1 (a 2026-01-01)\nbinary: rustc"}}}"#;
     write(&old.join("api/target/.rustc_info.json"), answer);
     node_output(&old.join("web"), 100);
+    cargo_project(&old.join("web/app"));
+    write(&old.join("web/a.py"), "");
+    write(&old.join("web/__pycache__/a.cpython-312.pyc"), "");
     let lib = old.join("lib");
     repo(&lib);
     write(&lib.join(".gitignore"), "target\n");
@@ -75,12 +78,22 @@ fn restore_undoes_several_runs_in_a_moved_tree() {
     }
     let left = &report[report.find("WORKTREE").unwrap()..];
     let (command, rebuild) = left.split_once('\n').unwrap();
-    let line = |parts: [&str; 2]| format!("          {:?}\n", parts.iter().collect::<PathBuf>());
+    let row = |project: &str, output, rest| {
+        format!("REBUILD   {:?}  {rest}\n", Path::new(project).join(output))
+    };
     let expected = [
-        "REBUILD   \"cargo build [--release]\"  [last made with rustc 1.97.1]\n",
-        &line(["api", "target"]),
-        "REBUILD   \"npm ci\"\n",
-        &line(["web", "node_modules"]),
+        &row(
+            "api",
+            "target",
+            r#""cargo build [--release]"  [last made with rustc 1.97.1]"#,
+        ),
+        &row("web", "node_modules", r#""npm ci""#),
+        &row(
+            &Path::new("web").join("app").to_string_lossy(),
+            "target",
+            r#""cargo build [--release]""#,
+        ),
+        "1 cache comes back when next used\n",
     ];
     assert_eq!(rebuild, expected.concat());
     // A second run finds nothing to unpack, so it needs no answer.
@@ -296,6 +309,7 @@ fn a_lost_or_damaged_archive_is_noticed_and_a_check_changes_nothing() {
     let output = restore(root);
     assert!(!output.status.success());
     assert!(text(&output.stdout).contains("MISSING   \"lost\"\n"));
+    assert!(text(&output.stdout).contains(&list));
     assert!(text(&output.stderr).contains("\"lost\": neither the file nor its archive"));
     assert_eq!(fs::read(root.join("good")).unwrap(), data());
 }
@@ -425,7 +439,7 @@ fn a_hostile_or_damaged_log_cannot_reach_outside_or_stop_the_rest() {
     );
     let by_hand = r#"w\u{202e}" by hand, from branch "b" of "#;
     assert!(stdout.contains(by_hand), "{stdout}");
-    assert!(stdout.ends_with("REBUILD   \"\\u{1b}[2J\\nmake\"\n          \"t\"\n"));
+    assert!(stdout.ends_with("REBUILD   \"t\"  \"\\u{1b}[2J\\nmake\"\n"));
     assert_eq!(fs::read(root.join("good")).unwrap(), b"data");
     assert_eq!(fs::read(root.join("both")).unwrap(), b"newer");
     for kept in ["bad.zst", "cut.zst", "empty.zst", "both.zst"] {
