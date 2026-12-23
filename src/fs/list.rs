@@ -160,8 +160,10 @@ mod bulk {
         };
         // Entries are 4-byte aligned; 32 KiB holds a few hundred of them.
         let mut buffer = [0_u8; 32 * 1024];
-        // APFS counts every entry as a link, besides the two of the directory itself.
-        let expected = file.metadata()?.nlink().checked_sub(2);
+        // APFS counts every entry as a link, besides the two of the directory itself,
+        // but no further than 65,535.
+        let links = file.metadata()?.nlink();
+        let expected = links.checked_sub(2).filter(|_| links < u16::MAX.into());
         let mut names = Names::new();
         loop {
             // SAFETY: the kernel reads `request` and writes at most
