@@ -189,6 +189,48 @@ fn only_applicable_external_filters_block_removal() {
 }
 
 #[test]
+fn no_filter_runs_whatever_its_name_and_in_no_submodule() {
+    let (root, owner, checkout) = setup(OsStr::new("checkout"));
+    let invoked = root.path().join("invoked");
+    let command = format!(
+        "echo > '{}'; cat",
+        invoked.display().to_string().replace('\\', "/")
+    );
+    // Git asks a filter about a file only if its size or time changed.
+    let touch = |file: &Path| {
+        let file = fs::File::options().append(true).open(file).unwrap();
+        file.set_modified(SystemTime::UNIX_EPOCH).unwrap();
+    };
+    let config = owner.join(".git/config");
+    let ordinary = fs::read(&config).unwrap();
+    let odd = format!("[filter \"\u{e9}\"]\n\tclean = \"{command}\"\n").into_bytes();
+    // As Latin-1, which is not valid UTF-8.
+    let latin = |text: Vec<u8>| [&text[..9], b"\xe9", &text[11..]].concat();
+    fs::write(&config, [ordinary.clone(), latin(odd)].concat()).unwrap();
+    fs::create_dir_all(owner.join(".git/info")).unwrap();
+    let attributes = owner.join(".git/info/attributes");
+    fs::write(&attributes, b"* filter=\xe9\n").unwrap();
+    touch(&checkout.join("tracked"));
+    assert!(inspect(root.path(), &checkout).unwrap().is_none());
+    fs::remove_file(attributes).unwrap();
+    fs::write(&config, ordinary).unwrap();
+
+    let inner = checkout.join("inner");
+    fs::create_dir(&inner).unwrap();
+    run(&inner, &["init", "-q"], None);
+    fs::write(inner.join("file"), "x").unwrap();
+    fs::write(inner.join(".gitattributes"), "file filter=inner\n").unwrap();
+    run(&inner, &["add", "."], None);
+    commit(&inner, "inner");
+    run(&inner, &["config", "filter.inner.clean", &command], None);
+    run(&checkout, &["add", "inner"], None);
+    commit(&checkout, "submodule");
+    touch(&inner.join("file"));
+    assert!(inspect(root.path(), &checkout).unwrap().is_none());
+    assert!(!invoked.exists());
+}
+
+#[test]
 fn rejects_external_common_directory() {
     let outside = tempfile::tempdir().unwrap();
     let root = outside.path().join("scan");

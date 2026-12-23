@@ -150,21 +150,22 @@ fn no_external_filters(checkout: &Path) -> Result<bool> {
             "--includes",
             "--null",
             "--name-only",
-            "--get-regexp",
-            r"^filter\..*\.(clean|process)$",
+            // `--get-regexp` misses names that are not valid UTF-8.
+            "--list",
         ],
         None,
     )?;
-    match config.status.code() {
-        Some(1) if config.stdout.is_empty() && config.stderr.is_empty() => return Ok(true),
-        Some(0) => {}
-        _ => return Ok(false),
+    if !config.status.success() {
+        return Ok(false);
     }
+    let runs = |key: &&[u8]| {
+        key.starts_with(b"filter.") && (key.ends_with(b".clean") || key.ends_with(b".process"))
+    };
 
     // Status (including worktree remove's own status check) can run a clean
     // filter. An attribute pathspec checks which indexed paths use a driver
     // without running it, so a global LFS setup alone doesn't block cleanup.
-    for key in nul_fields(&config.stdout) {
+    for key in nul_fields(&config.stdout).filter(runs) {
         let Some(driver) = filter_driver(key) else {
             return Ok(false);
         };
@@ -220,7 +221,8 @@ fn clean_status(checkout: &Path) -> Result<bool> {
             "--untracked-files=all",
             // An ignored directory is reported without looking inside.
             "--ignored=matching",
-            "--ignore-submodules=none",
+            // Looking into one would run its own filters; `ordinary_index` rejects them all.
+            "--ignore-submodules=dirty",
         ],
         None,
         LOG.len(),
