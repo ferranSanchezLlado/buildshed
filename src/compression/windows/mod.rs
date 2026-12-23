@@ -28,7 +28,7 @@ use windows_sys::Win32::{
 mod publish;
 mod security;
 
-pub(super) use publish::publish;
+pub(super) use publish::{publish, rename};
 pub(super) use security::security_matches;
 
 /// File identity: `(volume serial number, 128-bit file ID)`.

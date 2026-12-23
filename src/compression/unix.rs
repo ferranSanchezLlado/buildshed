@@ -122,6 +122,11 @@ pub(super) fn publish(temp: NamedTempFile, dest: &Path) -> io::Result<File> {
     temp.persist_noclobber(dest).map_err(|error| error.error)
 }
 
+/// Rename a file. Durable only after [`sync_parent_dir`].
+pub(super) fn rename(from: &Path, to: &Path) -> io::Result<()> {
+    fs::rename(from, to)
+}
+
 /// Write the bytes of `file` to the device, before anything that is written later.
 /// They are durable once [`sync_parent_dir`] returns, like the name of the file.
 #[cfg(target_vendor = "apple")]

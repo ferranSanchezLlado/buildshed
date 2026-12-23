@@ -8,8 +8,8 @@
 use std::{fs::File, io, os::windows::ffi::OsStrExt, path::Path};
 use tempfile::NamedTempFile;
 use windows_sys::Win32::Storage::FileSystem::{
-    FILE_ATTRIBUTE_NORMAL, FILE_ATTRIBUTE_TEMPORARY, MOVEFILE_WRITE_THROUGH, MoveFileExW,
-    SetFileAttributesW,
+    FILE_ATTRIBUTE_NORMAL, FILE_ATTRIBUTE_TEMPORARY, MOVEFILE_REPLACE_EXISTING,
+    MOVEFILE_WRITE_THROUGH, MoveFileExW, SetFileAttributesW,
 };
 
 /// Encodes `path` as a NUL-terminated UTF-16 string for Win32 calls.
@@ -23,6 +23,17 @@ fn wide(path: &Path) -> io::Result<Vec<u16>> {
     }
     value.push(0);
     Ok(value)
+}
+
+/// Rename `from` to `to` on the same volume, durably.
+pub(in crate::compression) fn rename(from: &Path, to: &Path) -> io::Result<()> {
+    let (from, to) = (wide(from)?, wide(to)?);
+    let flags = MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH;
+    // SAFETY: both paths are NUL-terminated UTF-16.
+    if unsafe { MoveFileExW(from.as_ptr(), to.as_ptr(), flags) } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
 }
 
 /// Publish `temp` at `dest` without replacement and return the still-open

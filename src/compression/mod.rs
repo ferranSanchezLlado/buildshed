@@ -233,6 +233,11 @@ fn unchanged(path: &Path, archive: &File, packed: &fs::Metadata) -> io::Result<b
             == crate::fs::Identity::from_metadata(&archive.metadata()?))
 }
 
+/// Rename a file, whose new name is durable after [`sync_dirs`].
+pub(crate) fn rename(from: &Path, to: &Path) -> io::Result<()> {
+    sys::rename(from, to)
+}
+
 /// Make the names of `files` durable, by syncing each of their directories once.
 pub(crate) fn sync_dirs<'a>(files: impl Iterator<Item = &'a Path>) -> io::Result<()> {
     let dirs: BTreeSet<_> = files.map(parent_dir).collect();

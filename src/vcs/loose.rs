@@ -7,7 +7,7 @@
 
 use super::git::{git, git_command, spawn};
 use super::worktrees::physical_git_paths;
-use crate::{Result, fs::present, protection::Cutoff};
+use crate::{Result, compression, fs::present, protection::Cutoff};
 use std::{
     collections::HashSet,
     ffi::OsStr,
@@ -127,11 +127,11 @@ pub(crate) fn pack(root: &Path, before: Loose) -> Result<u64> {
                 File::open(&from)?.sync_all()?;
             }
             let to = objects.join("pack").join(file);
-            fs::rename(from, &to)?;
+            compression::rename(&from, &to)?;
             published.push(to);
         }
     }
-    crate::compression::sync_dirs(published.iter().map(|path| &**path))?;
+    compression::sync_dirs(published.iter().map(|path| &**path))?;
     for id in ids.iter().filter(|id| packed.contains(id.as_str())) {
         let (dir, name) = id.split_at(2);
         let dir = objects.join(dir);
