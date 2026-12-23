@@ -78,6 +78,18 @@ const WORKSPACES: &[(&str, &str, &str)] = &[
     ),
 ];
 
+/// What npm, Yarn and common tools keep in the `node_modules` of a member beside
+/// packages. No package starts with a dot.
+const HIDDEN: &[&str] = &[
+    ".astro",
+    ".bin",
+    ".cache",
+    ".prisma",
+    ".vite",
+    ".vite-temp",
+    ".vitest",
+];
+
 const DOCUSAURUS: &[&str] = &[
     "docusaurus.config.ts",
     "docusaurus.config.js",
@@ -189,7 +201,7 @@ pub(crate) fn recognize(ctx: &Context<'_>) -> crate::Result<Option<Match>> {
         }
     }
     if let Some(hint) = member_install(ctx) {
-        return Ok(Some(Match::cache(hint).first()));
+        return Ok(Some(install(hint, output).first()));
     }
     let bun = file(parent, "bun.lock") && directory(output, ".bun/node_modules");
     Ok((bun && bun_install(output)?).then(|| Match::cache("bun install --frozen-lockfile")))
@@ -229,8 +241,7 @@ fn member_install(ctx: &Context<'_>) -> Option<&'static str> {
         })
     };
     let known = |name: &str| {
-        // No package starts with a dot, only what tools keep here.
-        name.starts_with('.')
+        HIDDEN.contains(&name)
             || packages.contains(name)
             || name.starts_with('@')
                 && each(name, &|inner| {

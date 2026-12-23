@@ -122,7 +122,7 @@ fn members_of_a_workspace_go_before_the_state_file_that_names_them() {
         );
         assert_eq!(candidates(root), [member, outer], "{state}");
         if state != ".yarn-integrity" {
-            for by_hand in ["mine", "@types/mine"] {
+            for by_hand in ["mine", "@types/mine", ".notes", ".pnpm_patches"] {
                 fs::create_dir(root.join(member).join(by_hand)).unwrap();
                 assert_eq!(candidates(root), [outer], "{by_hand}");
                 fs::remove_dir(root.join(member).join(by_hand)).unwrap();
