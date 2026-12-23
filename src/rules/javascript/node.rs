@@ -1,8 +1,8 @@
 //! Node.js dependency installs and selected bundler caches.
 use crate::protection::Protection;
 use crate::rules::{
-    Context, Match, all, any, directory, file, holds, layout, lower_hex, owner, read_json,
-    read_text,
+    Context, Match, all, any, directory, file, holds, holds_only, layout, lower_hex, owner,
+    read_json, read_text,
 };
 use std::{
     collections::{HashMap, HashSet},
@@ -314,7 +314,7 @@ fn hidden_lock_is_current(project: &Path, output: &Path) -> Option<()> {
     named.is_empty().then_some(())
 }
 
-/// `path` as npm's lockfiles spell it, or `None` outside `project`.
+/// `path` as lockfiles spell it, or `None` outside `project`.
 fn relative(project: &Path, path: &Path) -> Option<String> {
     let path = path.strip_prefix(project).ok()?.to_str()?;
     Some(path.replace(MAIN_SEPARATOR, "/"))
@@ -336,8 +336,7 @@ fn member_install(ctx: &Context<'_>) -> Option<&'static str> {
         .iter()
         .find(|(lock, state, _)| file(root, lock) && file(root, state))?;
     let state = read_text(&root.join(state), STATE_LIMIT)?;
-    let path = ctx.output.strip_prefix(root).ok()?.to_str()?;
-    let path = format!("\"{}", path.replace(MAIN_SEPARATOR, "/"));
+    let path = format!("\"{}", relative(root, ctx.output)?);
     // Yarn Classic lists the directories, the others each package.
     let listed = state.contains(&format!("{path}\""));
     let packages: HashSet<_> = state
@@ -345,22 +344,16 @@ fn member_install(ctx: &Context<'_>) -> Option<&'static str> {
         .skip(1)
         .filter_map(|rest| rest.split('"').next())
         .collect();
-    let each = |scope: &str, known: &dyn Fn(&str) -> bool| {
-        fs::read_dir(ctx.output.join(scope)).is_ok_and(|mut entries| {
-            entries
-                .all(|entry| entry.is_ok_and(|entry| entry.file_name().to_str().is_some_and(known)))
-        })
-    };
     let known = |name: &str| {
         HIDDEN.contains(&name)
             || listed && !name.starts_with('.')
             || packages.contains(name)
             || name.starts_with('@')
-                && each(name, &|inner| {
+                && holds_only(&ctx.output.join(name), |inner| {
                     packages.contains(format!("{name}/{inner}").as_str())
                 })
     };
-    ((listed || !packages.is_empty()) && each("", &known)).then_some(hint)
+    ((listed || !packages.is_empty()) && holds_only(ctx.output, known)).then_some(hint)
 }
 
 /// Tests for the `common/temp` that `rush install` filled for this very `project`,
