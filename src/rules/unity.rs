@@ -4,27 +4,28 @@ use crate::{fs::open_regular, protection::Protection};
 use std::{io::Read, path::Path};
 
 /// Matches a project's `Library`, by the asset databases of Unity 2019.3 and
-/// later, unless the editor has the project open.
+/// later. Kept while the editor has the project open; on Windows, the databases
+/// may not be readable then.
 ///
 /// Android builds run Gradle inside it, and may leave a release there.
 pub(super) fn recognize(ctx: &Context<'_>) -> Option<Match> {
-    if ctx.name != "Library"
-        || !all(ctx.parent, &["Assets/", "Packages/manifest.json"])
-        || file(ctx.parent, "Temp/UnityLockfile")
-    {
+    if ctx.name != "Library" || !all(ctx.parent, &["Assets/", "Packages/manifest.json"]) {
         return None;
     }
     let version = "ProjectSettings/ProjectVersion.txt";
     let version = directory(ctx.parent, "ProjectSettings")
         .then(|| read_text(&ctx.parent.join(version), 4096))??;
+    let open = file(ctx.parent, "Temp/UnityLockfile");
     (version.starts_with("m_EditorVersion:")
-        && ["ArtifactDB", "SourceAssetDB"]
-            .iter()
-            .all(|name| lmdb(&ctx.output.join(name))))
+        && (open
+            || ["ArtifactDB", "SourceAssetDB"]
+                .iter()
+                .all(|name| lmdb(&ctx.output.join(name)))))
     .then(|| {
         let released = holds(&ctx.output.join("Bee"), is_android_release, u8::MAX);
         Match::cache("open the project in Unity, which imports every asset again (can take hours)")
             .protected_if(released, Protection::ReleaseBuild)
+            .protected_if(open, Protection::OpenInEditor)
     })
 }
 
@@ -70,7 +71,7 @@ mod tests {
         write("Library/SourceAssetDB", database);
         assert_eq!(found(root.path()), Some(None));
         write("Temp/UnityLockfile", b"");
-        assert_eq!(found(root.path()), None);
+        assert_eq!(found(root.path()), Some(Some(Protection::OpenInEditor)));
         fs::remove_dir_all(root.path().join("Temp")).unwrap();
         let gradle = "Library/Bee/Android/Prj/IL2CPP/Gradle/launcher/build/outputs";
         write(&format!("{gradle}/mapping/release/mapping.txt"), b"");
