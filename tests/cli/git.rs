@@ -4,7 +4,11 @@
 use crate::common::{
     buildshed, cargo_project, git, linked, ok, repo, run, run_ok, scan_json, write,
 };
-use std::fs;
+use std::{
+    env::{join_paths, split_paths},
+    fs,
+    path::PathBuf,
+};
 use tempfile::tempdir;
 
 #[test]
@@ -131,5 +135,31 @@ fn a_partial_clone_runs_no_command_to_fetch_what_it_lacks() {
     assert!(run_ok("scan", tmp.path(), &[]).contains("0 candidates"));
     for dir in ["main", "worktree"] {
         assert!(!tmp.path().join(dir).join("fetched").exists(), "{dir}");
+    }
+}
+
+#[test]
+fn no_git_in_the_scanned_tree_is_run() {
+    let tmp = tempdir().unwrap();
+    let root = tmp.path();
+    cargo_project(root);
+    git(root, &["init"]);
+    fs::write(root.join(".gitignore"), "/target/\n").unwrap();
+    let planted = root.join(format!("git{}", std::env::consts::EXE_SUFFIX));
+    // Not a program on Windows, where running it would fail.
+    fs::write(&planted, "#!/bin/sh\ntouch invoked\n").unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&planted, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let path = std::env::var_os("PATH").unwrap();
+    let path = [PathBuf::from(".")].into_iter().chain(split_paths(&path));
+    for (path, found) in [(join_paths(path).unwrap(), true), (".".into(), false)] {
+        let mut scan = buildshed("scan", root, &[]);
+        let output = scan.current_dir(root).env("PATH", path).output().unwrap();
+        let report = String::from_utf8(output.stdout).unwrap();
+        assert_eq!(report.contains("1 candidate,"), found, "{report}");
+        assert!(!root.join("invoked").exists());
     }
 }

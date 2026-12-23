@@ -27,9 +27,10 @@ pub(crate) fn git(root: &Path, args: &[&str], path: Option<&OsStr>) -> io::Resul
 pub(super) fn spawn(cmd: &mut Command) -> io::Result<Child> {
     static SPAWN: Mutex<()> = Mutex::new(());
     let _guard = super::lock(&SPAWN);
+    let missing = cmd.get_program().is_empty();
     cmd.spawn().map_err(|error| match error.kind() {
         // Buildshed cannot verify Git state without Git; say so instead of a bare ENOENT.
-        io::ErrorKind::NotFound => io::Error::new(
+        kind if missing || kind == io::ErrorKind::NotFound => io::Error::new(
             io::ErrorKind::NotFound,
             "git was not found on PATH; buildshed needs it to check Git repositories",
         ),
@@ -112,10 +113,23 @@ fn bare_command(program: &OsStr) -> Command {
     cmd
 }
 
-/// The Git executable for every query, resolved once per process.
+/// The Git executable for every query, resolved once per process; empty if there is none.
 fn git_program() -> &'static OsStr {
     static PROGRAM: OnceLock<OsString> = OnceLock::new();
-    PROGRAM.get_or_init(|| resolve_git().unwrap_or_else(|| "git".into()))
+    PROGRAM.get_or_init(|| {
+        let git = git_on_path().unwrap_or_default();
+        resolve_git(&git).unwrap_or(git)
+    })
+}
+
+/// The first Git in `PATH`. Relative directories are left out: Git starts in the scanned
+/// tree, where `node_modules/.bin` or `.` could hold any program of that name.
+fn git_on_path() -> Option<OsString> {
+    let name = format!("git{}", std::env::consts::EXE_SUFFIX);
+    std::env::split_paths(&std::env::var_os("PATH")?)
+        .map(|dir| dir.join(&name))
+        .find(|git| git.is_absolute() && git.is_file())
+        .map(PathBuf::into_os_string)
 }
 
 /// On macOS `/usr/bin/git` is an `xcrun` shim that starts another process on
@@ -123,12 +137,12 @@ fn git_program() -> &'static OsStr {
 /// path; running that binary directly roughly halves the cost of each query.
 /// Asking takes as long as several queries, so the usual answer comes first.
 #[cfg(target_os = "macos")]
-fn resolve_git() -> Option<OsString> {
-    if let Some(program) = developer_git() {
+fn resolve_git(first: &OsStr) -> Option<OsString> {
+    if let Some(program) = developer_git(first) {
         return Some(program);
     }
     let output = spawn(
-        bare_command(OsStr::new("git"))
+        bare_command(first)
             .arg("--exec-path")
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
@@ -149,13 +163,9 @@ fn resolve_git() -> Option<OsString> {
 /// `xcrun` takes the developer directory from the environment, the
 /// `xcode-select` link, Xcode, or the Command Line Tools, in that order.
 #[cfg(target_os = "macos")]
-fn developer_git() -> Option<OsString> {
+fn developer_git(first: &OsStr) -> Option<OsString> {
     let set = |name| std::env::var_os(name).is_some();
-    let path = std::env::var_os("PATH")?;
-    let first = std::env::split_paths(&path)
-        .map(|dir| dir.join("git"))
-        .find(|git| git.exists())?;
-    if first != Path::new("/usr/bin/git") || set("DEVELOPER_DIR") || set("TOOLCHAINS") {
+    if first != "/usr/bin/git" || set("DEVELOPER_DIR") || set("TOOLCHAINS") {
         return None;
     }
     let dir = match fs::read_link("/var/db/xcode_select_link") {
@@ -170,7 +180,7 @@ fn developer_git() -> Option<OsString> {
 }
 
 #[cfg(not(target_os = "macos"))]
-fn resolve_git() -> Option<OsString> {
+fn resolve_git(_: &OsStr) -> Option<OsString> {
     None
 }
 
