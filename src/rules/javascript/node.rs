@@ -94,8 +94,8 @@ const WORKSPACES: &[(&str, &str, &str)] = &[
     ),
 ];
 
-/// What Finder, npm, Yarn and common tools keep in the `node_modules` of a member beside
-/// packages. No package starts with a dot.
+/// What Finder, npm, Yarn and common tools keep in `node_modules` beside packages. No
+/// package starts with a dot.
 const HIDDEN: &[&str] = &[
     ".DS_Store",
     ".astro",
@@ -232,7 +232,7 @@ pub(crate) fn recognize(ctx: &Context<'_>) -> crate::Result<Option<Match>> {
 
 /// Requires what npm itself does before it trusts [`HIDDEN_LOCK`] (`assertNoNewer`
 /// in `@npmcli/arborist`): no package is missing, unlisted, or newer than that file.
-/// Local packages must also lie in the project, where they stay, and something must
+/// Nothing unknown may lie beside the packages, local ones must lie in the project, where they stay, and something must
 /// ask for each package: npm would not install those added with `--no-save` again.
 fn hidden_lock_is_current(project: &Path, output: &Path) -> Option<()> {
     let path = output.join(HIDDEN_LOCK);
@@ -271,6 +271,11 @@ fn hidden_lock_is_current(project: &Path, output: &Path) -> Option<()> {
                 }
             } else if kind.is_dir() && !entry.file_name().as_encoded_bytes().starts_with(b".") {
                 rest.push(path);
+            } else if container
+                && entry.file_name() != HIDDEN_LOCK
+                && !HIDDEN.iter().any(|name| entry.file_name() == *name)
+            {
+                return None;
             }
         }
     }

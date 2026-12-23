@@ -114,6 +114,13 @@ fn an_npm_install_without_a_lockfile_goes_only_if_its_record_is_current() {
         install(&root.join("web"), packages);
         assert!(candidates(&root).is_empty(), "{packages}");
     }
+    for unlisted in ["other/index.js", ".pnpm_patches/ms/index.js", "notes.txt"] {
+        write(&modules.join(unlisted), "");
+        install(&root.join("web"), PACKAGES);
+        assert!(candidates(&root).is_empty(), "{unlisted}");
+        fs::remove_dir_all(&modules).unwrap();
+    }
+    write(&modules.join(".cache/tool/x"), "");
     install(&root.join("web"), PACKAGES);
     write(&root.join("web/yarn.lock"), "");
     assert!(candidates(&root).is_empty());

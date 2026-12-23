@@ -40,6 +40,8 @@ which is a candidate only if:
 - npm itself would still trust the record: every package directory is in it, none is
   missing, and none is newer than it. A tool that has created `node_modules/.cache` since
   the install made it out of date, so that install stays;
+- beside the packages lie only hidden entries that npm and common tools make, such as
+  `.bin/` and `.cache/`: no `.pnpm_patches/`, no `notes.txt`;
 - local packages, linked or from an archive, lie inside the project;
 - `package.json` or another package asks for each one. npm would not install those added
   with `--no-save` again.
