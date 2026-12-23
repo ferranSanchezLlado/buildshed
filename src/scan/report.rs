@@ -164,6 +164,13 @@ pub(super) enum Event<'a> {
         bytes: u64,
         level: u8,
     },
+    /// Loose Git objects.
+    Pack {
+        #[serde(serialize_with = "path_record")]
+        path: &'a Path,
+        bytes: u64,
+        objects: u64,
+    },
     Summary {
         candidates: usize,
         bytes: u128,
@@ -189,6 +196,11 @@ pub(super) enum Event<'a> {
     NotCompressed {
         #[serde(serialize_with = "path_record")]
         path: &'a Path,
+    },
+    Packed {
+        #[serde(serialize_with = "path_record")]
+        path: &'a Path,
+        saved: u64,
     },
     CleanSummary {
         deleted: usize,
@@ -261,6 +273,14 @@ impl fmt::Display for Event<'_> {
                 sized(f, "COMPRESS", *bytes, path)?;
                 write!(f, "  [level {level}]")
             }
+            Self::Pack {
+                path,
+                bytes,
+                objects,
+            } => {
+                sized(f, "PACK", *bytes, path)?;
+                write!(f, "  [{objects} loose objects]")
+            }
             Self::Summary {
                 candidates,
                 bytes,
@@ -289,6 +309,10 @@ impl fmt::Display for Event<'_> {
                 write!(f, "  [saved]")
             }
             Self::NotCompressed { path } => write!(f, "NOT COMPRESSED  {path:?}"),
+            Self::Packed { path, saved } => {
+                sized(f, "PACKED", *saved, path)?;
+                write!(f, "  [saved]")
+            }
             Self::CleanSummary {
                 deleted,
                 bytes,
@@ -433,6 +457,14 @@ impl<W: Write> Reporter<W> {
                 let level = item.level;
                 (bytes, path, Event::Compress { path, bytes, level })
             }))
+            .chain(plan.packs.iter().map(|(path, loose)| {
+                let event = Event::Pack {
+                    path,
+                    bytes: loose.bytes,
+                    objects: loose.objects,
+                };
+                (loose.bytes, path.as_path(), event)
+            }))
             .chain(preview.reviews.iter().map(|(path, bytes, reason)| {
                 let event = Event::Review {
                     path,
@@ -537,6 +569,7 @@ mod tests {
                 })
                 .collect(),
             compressions: Vec::new(),
+            packs: Vec::new(),
             kept: Vec::new(),
             compression_enabled: false,
             json: false,

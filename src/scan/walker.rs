@@ -29,6 +29,7 @@ use crate::{
     rules::{self, ToolFilter, WORKTREE},
     vcs::{
         VerifiedWorktrees,
+        loose::{Loose, loose},
         worktrees::{self, Inspection, LinkedWorktree, inspect_registered},
     },
 };
@@ -58,6 +59,8 @@ enum FileDecision {
 pub(super) enum Finding {
     Candidate(Candidate),
     Compression(CompressionCandidate),
+    /// The Git directory of a main repository, and its loose objects.
+    Pack(PathBuf, Loose),
     Protected {
         path: PathBuf,
         reason: Protection,
@@ -85,7 +88,8 @@ impl Finding {
         match self {
             Self::Candidate(item) => item.path(root),
             Self::Compression(item) => item.path.as_path(),
-            Self::Protected { path, .. }
+            Self::Pack(path, _)
+            | Self::Protected { path, .. }
             | Self::Kept { path, .. }
             | Self::Review { path, .. }
             | Self::Link(path) => path,
@@ -251,6 +255,9 @@ impl Walker<'_> {
             return Ok(self.protected(dir, Protection::VersionControlMetadata));
         };
         findings.extend(worktrees);
+        if is_main_project && allow_cleanup {
+            findings.extend(self.pack(dir));
+        }
         for found in visited {
             findings.extend(found?);
         }
@@ -455,6 +462,14 @@ impl Walker<'_> {
             }
             Some(_) => Err(Protection::ArchiveNotIgnored),
         }
+    }
+
+    /// The loose objects of the main repository `owner`, if `clean` packs them.
+    fn pack(&self, owner: &Path) -> Option<Found> {
+        self.review?.compress_level?;
+        let loose = loose(owner, self.scope.cutoff)?;
+        let path = display_path(&self.scope.root, owner).join(".git");
+        Some(Found::Finding(Finding::Pack(path, loose)))
     }
 
     /// Inspect the linked worktrees registered in the main repository `owner`,

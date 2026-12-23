@@ -1,0 +1,163 @@
+//! Packing loose Git objects with `--compress`.
+#![cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+
+use crate::common::{ANY_AGE, DEFAULT_AGE, buildshed, git, jsonl, linked, repo, run_ok, write};
+use std::{fs, path::Path};
+use tempfile::tempdir;
+
+/// Give the repository at `root` over 1 MiB of loose blobs that differ only in one byte,
+/// and nothing refers to. Returns the name of the last.
+fn loosen(root: &Path) -> String {
+    let mut state = 1_u32;
+    let mut bytes: Vec<u8> = (0..300 << 10)
+        .map(|_| {
+            state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (state >> 24) as u8
+        })
+        .collect();
+    let blob = root.join(".git/blob");
+    let mut name = String::new();
+    for i in 0..5 {
+        bytes[1000] = i;
+        fs::write(&blob, &bytes).unwrap();
+        name = git(root, &["hash-object", "-w", "--no-filters", ".git/blob"]);
+    }
+    fs::remove_file(blob).unwrap();
+    name.trim().to_owned()
+}
+
+/// Every object that Git finds from `root`, and all that refers to one.
+fn state(root: &Path) -> String {
+    let objects = ["cat-file", "--batch-all-objects", "--batch-check"];
+    [
+        &objects[..],
+        &["for-each-ref"],
+        &["reflog", "--all"],
+        &["status", "--porcelain"],
+    ]
+    .map(|args| git(root, args))
+    .concat()
+}
+
+fn loose(root: &Path) -> bool {
+    !git(root, &["count-objects"]).starts_with("0 objects")
+}
+
+#[test]
+fn packing_keeps_every_object_and_touches_no_pack() {
+    let tmp = tempdir().unwrap();
+    let main = tmp.path().join("main");
+    repo(&main);
+    // A pack that must stay, and one object that is in it and loose, too.
+    git(&main, &["repack", "-d", "-q"]);
+    let packs = main.join(".git/objects/pack");
+    let pack = fs::read_dir(&packs).unwrap().next().unwrap().unwrap();
+    let keep = pack.path().with_extension("keep");
+    fs::write(&keep, "").unwrap();
+    let change = |dir: &Path, text: &str| {
+        fs::write(dir.join("tracked"), text).unwrap();
+        git(dir, &["add", "tracked"]);
+    };
+    for text in ["dropped", "stashed"] {
+        change(&main, text);
+        git(&main, &["stash"]);
+    }
+    git(&main, &["stash", "drop", "stash@{1}"]);
+    change(&main, "reset");
+    git(&main, &["commit", "-m", "reset"]);
+    git(&main, &["reset", "--hard", "HEAD~"]);
+    let worktree = tmp.path().join("worktree");
+    linked(&main, &worktree, "topic");
+    change(&worktree, "staged in the worktree");
+    loosen(&main);
+    // It has none of the objects above, and `main` none of its own.
+    let clone = tmp.path().join("clone");
+    git(
+        tmp.path(),
+        &["clone", "--shared", "--no-checkout", "main", "clone"],
+    );
+    write(&clone.join("new"), "only in the clone");
+    git(&clone, &["add", "new"]);
+
+    let all = || [&main, &worktree, &clone].map(|dir| state(dir));
+    let before = all();
+    let preview = run_ok("scan", tmp.path(), &["--compress"]);
+    assert_eq!(preview.matches("PACK  ").count(), 1);
+    assert!(!run_ok("scan", tmp.path(), &[]).contains("PACK"));
+
+    let rows = jsonl(&run_ok("clean", tmp.path(), &["--compress", "--json"]));
+    let path = Path::new("main").join(".git");
+    let row = |kind| rows.iter().find(|row| row["type"] == kind).unwrap();
+    assert_eq!(row("pack")["path"]["text"], path.to_str().unwrap());
+    assert!(row("packed")["saved"].as_u64().unwrap() > 1 << 20);
+    assert_eq!(all(), before);
+    assert!(!loose(&main) && loose(&clone));
+    assert!(keep.with_extension("pack").exists() && keep.exists());
+    git(&main, &["fsck", "--full", "--strict"]);
+    // There is nothing to undo.
+    assert!(!tmp.path().join(".buildshed").exists());
+    let again = run_ok("clean", tmp.path(), &["--compress"]);
+    assert!(again.ends_with("Nothing to clean.\n"), "{again}");
+}
+
+#[test]
+fn repositories_in_use_or_kept_are_not_packed() {
+    let tmp = tempdir().unwrap();
+    let root = tmp.path();
+    repo(root);
+    loosen(root);
+    let offered = |age: &[&str]| {
+        let flags = [age, &["--compress"]].concat();
+        run_ok("scan", root, &flags).contains("PACK ")
+    };
+    assert!(offered(ANY_AGE) && !offered(DEFAULT_AGE));
+    for marker in [".git/index.lock", ".git/gc.pid", ".buildshedkeep"] {
+        fs::write(root.join(marker), "").unwrap();
+        assert!(!offered(ANY_AGE), "{marker}");
+        fs::remove_file(root.join(marker)).unwrap();
+    }
+    #[cfg(unix)]
+    {
+        let objects = root.join(".git/objects");
+        fs::rename(&objects, root.join(".git/shared")).unwrap();
+        std::os::unix::fs::symlink("shared", &objects).unwrap();
+        assert!(!offered(ANY_AGE));
+    }
+}
+
+#[test]
+fn a_damaged_repository_stays_and_runs_nothing_of_its_own() {
+    let tmp = tempdir().unwrap();
+    let root = tmp.path();
+    repo(root);
+    let name = loosen(root);
+    let object = |name: &str| root.join(".git/objects").join(&name[..2]).join(&name[2..]);
+    // As in a partial clone, where Git fetches what it cannot read.
+    for (key, value) in [
+        ("core.repositoryFormatVersion", "1"),
+        ("extensions.partialClone", "origin"),
+        ("remote.origin.promisor", "true"),
+        ("remote.origin.url", "ext::git init fetched"),
+        ("protocol.ext.allow", "always"),
+    ] {
+        git(root, &["config", key, value]);
+    }
+    let other = git(root, &["rev-parse", "HEAD:tracked"]);
+    let intact = fs::read(object(&name)).unwrap();
+    // Git reports neither before it packs them; only the first it cannot read.
+    for damage in [Vec::new(), fs::read(object(other.trim())).unwrap()] {
+        fs::remove_file(object(&name)).unwrap();
+        fs::write(object(&name), &damage).unwrap();
+        let output = buildshed("clean", root, &["--compress"]).output().unwrap();
+        let warning = String::from_utf8(output.stderr).unwrap();
+        assert!(output.status.success() && warning.contains("stays as it is: git "));
+        assert!(!root.join("fetched").exists());
+        assert_eq!(fs::read(object(&name)).unwrap(), damage);
+        let packs = fs::read_dir(root.join(".git/objects/pack")).unwrap();
+        let packs = packs.map(|entry| entry.unwrap().path());
+        assert_eq!(packs.filter(|p| p.extension().is_some()).count(), 0);
+    }
+    fs::remove_file(object(&name)).unwrap();
+    fs::write(object(&name), intact).unwrap();
+    assert!(run_ok("clean", root, &["--compress"]).contains("PACKED "));
+}

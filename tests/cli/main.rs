@@ -10,6 +10,7 @@ mod compression;
 mod git;
 mod json;
 mod output_dirs;
+mod packing;
 mod preview;
 mod protection;
 mod restore;

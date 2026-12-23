@@ -138,8 +138,9 @@ scanning one worktree never touches its siblings.
 | `PROTECTED` | Kept, with the first reason, such as `[keep marker]`, `[application bundle]`, `[unreadable]` or `[separate Git checkout; scan it directly]`. Listed with `-v`; otherwise only counted. |
 | `REVIEW` | Informational only: a file at or above `--large` (default 50 MiB), or one that looks generated, such as `.DS_Store`. With `--compress`, the reason says why a large file stays, such as `[its .zst would not be ignored by Git]`; smaller files stay without a row. |
 | `COMPRESS` | With `--compress`: `clean` archives this file. More than three files under 50 MiB share one row. |
+| `PACK` | With `--compress`: `clean` packs the loose objects of this Git repository. |
 
-During `clean`, `DELETED` and `COMPRESSED` lines report each change.
+During `clean`, `DELETED`, `COMPRESSED` and `PACKED` lines report each change.
 
 ## Common tasks
 
@@ -170,7 +171,7 @@ cleanup. The goal counts logical bytes; actual free space can differ, for
 example with hard links. Worktrees are excluded unless named in `--only`.
 This mode skips file review and conflicts with `--large`, `--compress` and
 `--candidate`. `--candidate` and `--compress` cannot be combined either. `--only` limits
-what is deleted, not which files are listed or compressed.
+what is deleted, not which files are listed or compressed, or which repositories are packed.
 
 `--json` prints one object per line with `"v":1`, ending with a summary:
 
@@ -192,7 +193,9 @@ The exit status is 0 on success, also if there is nothing to do or you answer no
 an error and 2 for wrong arguments.
 
 With `--compress`, a file is reported as `compressed` with the bytes `saved`, or as
-`not_compressed` if it stays.
+`not_compressed` if it stays. A repository to pack is a `pack` record with its `bytes` and
+`objects`, then `packed` with the bytes `saved`. The summaries do not count it, and one
+that Git cannot pack gives a warning on stderr, not an error.
 
 ## Compressing and restoring
 
@@ -244,6 +247,21 @@ Neither the archive nor the unpacked file may be open to more people: where a ne
 inherits other access rights (ACLs) from its directory, the original stays. A killed run
 can leave `.buildshed-compress-*` files, which previews list as `REVIEW`; delete them
 once no buildshed is running.
+
+`--compress` also packs loose Git objects, the files in which Git keeps each new version until
+it packs them itself: the last 300 commits of Express went from 42.8 to 1.8 MiB.
+
+```console
+PACK         42.8 MiB  ".git"  [6698 loose objects]
+PACKED       41.0 MiB  ".git"  [saved]
+```
+
+These two sizes are disk space. Every object stays, also those that nothing refers to, such as
+a dropped stash, and existing packs are not touched. Git reads the pack as before, so there is
+nothing to restore. A repository is packed only if it has 1 MiB of loose objects or more, whatever
+`--large` says, no lock, no trace of use within `--older-than`, and enough free space. Submodules,
+bare repositories, those that Git refuses because they belong to another user, and those
+whose object directory is a link stay as they are.
 
 `clean DIR` first records what it is about to change in `DIR/.buildshed/log.jsonl`,
 which Git ignores, and changes nothing if it cannot. `restore DIR` reads that log,

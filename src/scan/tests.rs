@@ -63,6 +63,7 @@ fn findings(
                 found.push((path, Some(reason)));
             }
             Finding::Compression(_)
+            | Finding::Pack(..)
             | Finding::Review { .. }
             | Finding::Link(_)
             | Finding::Worktree(..) => (),

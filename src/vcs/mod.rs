@@ -23,6 +23,7 @@ mod exclude;
 mod git;
 mod ignore;
 mod index;
+pub(crate) mod loose;
 pub(crate) mod worktrees;
 
 use crate::protection::Protection;

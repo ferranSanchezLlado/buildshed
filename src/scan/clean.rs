@@ -19,7 +19,8 @@
 //! passes before the last of them is deleted. A batch of files is compressed in
 //! parallel first, and only then asks Git, then once more before the sources go.
 //!
-//! The first failure stops cleanup; earlier changes stand.
+//! The first failure stops cleanup; earlier changes stand. Loose Git objects are packed
+//! last, where a failure changes nothing and only gives a warning.
 
 use super::{
     Plan, display_path,
@@ -34,9 +35,10 @@ use crate::{
     log::{self, Record},
     protection::{self, Protection},
     rules::{self, versions},
-    vcs::{self, VerifiedWorktrees, worktrees::Measured},
+    vcs::{self, VerifiedWorktrees, loose::loose, worktrees::Measured},
 };
 use rayon::prelude::*;
+use std::path::Path;
 
 /// Most outputs that share one view of their repositories.
 const BATCH: usize = 16;
@@ -74,19 +76,23 @@ fn batch_len(sizes: impl ExactSizeIterator<Item = u64>, items: usize, limit: u64
 }
 
 impl Plan {
-    /// What to ask before applying this plan: what it deletes and compresses.
+    /// What to ask before applying this plan: what it deletes, compresses and packs.
     pub(crate) fn question(&self) -> String {
         let outputs = plural(self.candidates.len(), "output", "outputs");
-        let delete = format!("Delete {outputs} ({})", Size(self.bytes()));
-        if self.compressions.is_empty() {
-            return format!("{delete}?");
-        }
         let files = plural(self.compressions.len(), "file", "files");
-        let files = format!("{files} ({})", Size(self.compression_bytes()));
-        if self.candidates.is_empty() {
-            return format!("Compress {files}?");
+        let repositories = plural(self.packs.len(), "repository", "repositories");
+        let parts = [
+            ("delete", outputs, self.bytes()),
+            ("compress", files, self.compression_bytes()),
+            ("pack", repositories, self.pack_bytes()),
+        ];
+        let parts = parts.iter().filter(|(_, what, _)| !what.starts_with("0 "));
+        let parts = parts.map(|(verb, what, bytes)| format!("{verb} {what} ({})", Size(*bytes)));
+        let mut question = parts.collect::<Vec<_>>().join(" and ");
+        if let Some(first) = question.get_mut(..1) {
+            first.make_ascii_uppercase();
         }
-        format!("{delete} and compress {files}?")
+        question + "?"
     }
 
     /// Save the versions installed in each environment that this plan deletes.
@@ -154,7 +160,7 @@ impl Plan {
     /// a failed directory removal may itself be partial.
     pub(crate) fn delete(mut self) -> Result<()> {
         self.order_candidates();
-        if !self.is_empty() {
+        if !self.leaves_files() {
             self.save_versions()
                 .and_then(|origins| log::append(&self.scope.root, self.records(&origins)))
                 .map_err(|error| format!("nothing changed: {error}"))?;
@@ -233,6 +239,16 @@ impl Plan {
                 })?;
             }
             result?;
+        }
+        for (git_dir, _) in &self.packs {
+            match self.pack(git_dir) {
+                Ok(saved) => {
+                    let path = git_dir;
+                    report.emit(Event::Packed { path, saved })?;
+                }
+                // Nothing is lost, and the next repository may be fine.
+                Err(error) => eprintln!("warning: {git_dir:?} stays as it is: {error}"),
+            }
         }
         report.emit(Event::CleanSummary {
             deleted,
@@ -390,6 +406,18 @@ impl Plan {
             }
         }
         (done, result.and_then(|()| Ok(sync()?)))
+    }
+
+    /// Pack the loose objects in `git_dir`, unless the repository came into use.
+    fn pack(&self, git_dir: &Path) -> Result<u64> {
+        let git_dir = self.scope.root.join(git_dir);
+        let owner = git_dir.parent().ok_or("missing repository")?;
+        self.scope.revalidate()?;
+        let loose = match self.scope.reaches(owner)? {
+            true => loose(owner, self.scope.cutoff),
+            false => None,
+        };
+        vcs::loose::pack(owner, loose.ok_or("it changed or is in use")?)
     }
 
     fn check_compression(

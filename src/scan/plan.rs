@@ -7,7 +7,7 @@ use crate::{
     fs::{Identity, RelativePath},
     protection::Protection,
     rules,
-    vcs::worktrees::Measured,
+    vcs::{loose::Loose, worktrees::Measured},
 };
 use std::{
     collections::HashSet,
@@ -19,6 +19,8 @@ pub(crate) struct Plan {
     pub(super) scope: Scope,
     pub(super) candidates: Vec<Candidate>,
     pub(super) compressions: Vec<CompressionCandidate>,
+    /// The Git directories, relative to the root, whose loose objects `clean` packs.
+    pub(super) packs: Vec<(PathBuf, Loose)>,
     /// Linked worktrees that stay, each with its owner, as recorded in the log.
     pub(super) kept: Vec<(PathBuf, PathBuf)>,
     /// `--compress` was given, so summaries report compression counts.
@@ -87,8 +89,14 @@ impl Candidate {
 }
 
 impl Plan {
-    /// Whether the plan neither deletes nor compresses anything.
+    /// Whether the plan changes nothing.
     pub(crate) fn is_empty(&self) -> bool {
+        self.leaves_files() && self.packs.is_empty()
+    }
+
+    /// Whether the plan neither deletes nor compresses a file, so that there is
+    /// nothing to restore.
+    pub(super) fn leaves_files(&self) -> bool {
         self.candidates.is_empty() && self.compressions.is_empty()
     }
 
@@ -103,6 +111,12 @@ impl Plan {
     /// Total logical bytes of the files to compress.
     pub(super) fn compression_bytes(&self) -> u128 {
         let sizes = self.compressions.iter().map(|item| item.stamp.bytes);
+        sizes.map(u128::from).sum()
+    }
+
+    /// Total disk space of the loose objects to pack.
+    pub(super) fn pack_bytes(&self) -> u128 {
+        let sizes = self.packs.iter().map(|(_, loose)| loose.bytes);
         sizes.map(u128::from).sum()
     }
 
