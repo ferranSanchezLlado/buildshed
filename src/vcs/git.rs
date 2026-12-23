@@ -126,10 +126,11 @@ fn git_program() -> &'static OsStr {
 /// tree, where `node_modules/.bin` or `.` could hold any program of that name.
 fn git_on_path() -> Option<OsString> {
     let name = format!("git{}", std::env::consts::EXE_SUFFIX);
-    std::env::split_paths(&std::env::var_os("PATH")?)
-        .map(|dir| dir.join(&name))
-        .find(|git| git.is_absolute() && git.is_file())
-        .map(PathBuf::into_os_string)
+    std::env::split_paths(&std::env::var_os("PATH")?).find_map(|dir| executable(dir.join(&name)))
+}
+
+fn executable(git: PathBuf) -> Option<OsString> {
+    (git.is_absolute() && git.is_file()).then(|| git.into_os_string())
 }
 
 /// On macOS `/usr/bin/git` is an `xcrun` shim that starts another process on
@@ -154,9 +155,7 @@ fn resolve_git(first: &OsStr) -> Option<OsString> {
     if !output.status.success() {
         return None;
     }
-    let program = git_path(output.stdout.strip_suffix(b"\n")?)?.join("git");
-    (program.is_absolute() && fs::metadata(&program).ok()?.is_file())
-        .then(|| program.into_os_string())
+    executable(git_path(output.stdout.strip_suffix(b"\n")?)?.join("git"))
 }
 
 /// The Git that the shim `/usr/bin/git` runs, where that is plain to see:
@@ -174,9 +173,7 @@ fn developer_git(first: &OsStr) -> Option<OsString> {
         Err(_) if Path::new("/Applications/Xcode.app").exists() => return None,
         Err(_) => "/Library/Developer/CommandLineTools".into(),
     };
-    let program = dir.join("usr/bin/git");
-    (program.is_absolute() && fs::metadata(&program).ok()?.is_file())
-        .then(|| program.into_os_string())
+    executable(dir.join("usr/bin/git"))
 }
 
 #[cfg(not(target_os = "macos"))]
