@@ -212,6 +212,7 @@ fn what_lies_beside_an_output_stays() {
         "fpm.toml",
         "build/cache.toml",
         "build/dependencies/toml-f/src/tomlf.f90",
+        "build/dependencies/toml-f/tomlf.f90.o.digest",
         "rescript.json",
         "lib/helpers/index.js",
         "stack.yaml",

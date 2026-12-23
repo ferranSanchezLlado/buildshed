@@ -680,11 +680,7 @@ const RULES: &[(&str, Rule)] = &[
             "shadow-cljs compile <build>",
         ),
     ),
-    // Beside it, `build/dependencies` holds Git checkouts.
-    (
-        "fpm",
-        Rule::build("build/*", &["fpm.toml"], &["*/*.o.digest"], "fpm build"),
-    ),
+    ("fpm", Rule::Check(table::fpm)),
     (
         "leiningen",
         Rule::build(

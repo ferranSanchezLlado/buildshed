@@ -1,5 +1,5 @@
 //! Fixed on-disk signatures: an output name, a manifest beside it, and markers inside it.
-use super::{Context, Match, all, any};
+use super::{Context, Match, all, any, hex};
 
 /// A fixed signature: the output name, any one manifest beside it, and every
 /// [`marker`](super::marker) inside it. A leading `*` in `output` matches a
@@ -26,6 +26,20 @@ impl Entry {
         (named && any(project, self.manifests) && all(ctx.output, self.markers))
             .then(|| (self.kind)(self.hint))
     }
+}
+
+/// Matches fpm's `build/<compiler>_<hash>`, never the Git checkouts in
+/// `build/dependencies`.
+pub(super) fn fpm(ctx: &Context<'_>) -> Option<Match> {
+    let (_, hash) = ctx.name.rsplit_once('_')?;
+    let entry = Entry {
+        output: "build/*",
+        manifests: &["fpm.toml"],
+        markers: &["*/*.o.digest"],
+        hint: "fpm build",
+        kind: Match::build,
+    };
+    hex(hash.as_bytes(), 16).then(|| entry.recognize(ctx))?
 }
 
 #[cfg(test)]
