@@ -277,9 +277,10 @@ also after the tree has moved.
   are not: that log went with it.
 - **Moved worktrees.** A linked worktree that stayed, such as one with uncommitted changes,
   loses its repository when the tree moves. `restore` then prints the `git worktree repair`
-  that connects them again, unless `clean` left worktrees out because of `--only` or
-  `--reclaim`. In a copy it prints none until the original is gone, because the command
-  could take worktrees away from that.
+  that connects them again. In a copy it prints none while any part of the original is
+  still linked, because the command could take worktrees away from that. `clean` records
+  no worktrees if it changes nothing, or leaves them out because of `--only` or `--reclaim`:
+  then run `git -C REPOSITORY worktree repair WORKTREE...` yourself.
 - `.buildshedkeep` stops `clean`, not `restore`.
 
 `unpack FILE.zst...` unpacks single archives without the log, such as those of one project

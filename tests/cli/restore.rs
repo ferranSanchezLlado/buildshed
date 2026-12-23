@@ -231,6 +231,10 @@ fn a_worktree_that_stayed_is_connected_again_after_a_move() {
         let (copy, sh) = (base.join("copy"), std::process::Command::new);
         ok(sh("cp").arg("-R").arg(&old).arg(&copy));
         assert_eq!(repairs(&copy), [""; 0]);
+        // Nor while only a part of the original is where it was.
+        fs::rename(old.join("lib"), old.join("moved")).unwrap();
+        assert_eq!(repairs(&copy), [""; 0]);
+        fs::rename(old.join("moved"), old.join("lib")).unwrap();
         fs::rename(&old, &root).unwrap();
         for command in repairs(&root) {
             ok(sh("sh").arg("-c").arg(command));

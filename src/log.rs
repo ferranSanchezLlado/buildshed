@@ -330,16 +330,19 @@ impl Changes {
         Some(())
     }
 
-    /// Keep only what lies in `scope`. A worktree also belongs to its repository, as in
-    /// `clean`, so it stays if either lies there.
+    /// Keep only what lies in `scope`, but every linked worktree: what can be done for
+    /// one depends on the others.
     fn restrict(&mut self, scope: &Path) {
         self.compressed.retain(|path, _| path.starts_with(scope));
         self.deleted.retain(|path, _| path.starts_with(scope));
-        let within = |path: &Path, owner: &Path| [path, owner].iter().any(|p| p.starts_with(scope));
         self.worktrees
-            .retain(|path, (owner, ..)| within(path, owner));
-        self.linked.retain(|path, owner| within(path, owner));
+            .retain(|path, (owner, ..)| within(scope, path, owner));
     }
+}
+
+/// Whether a worktree lies in `scope`, or its repository does, to which it belongs too.
+fn within(scope: &Path, path: &Path, owner: &Path) -> bool {
+    path.starts_with(scope) || owner.starts_with(scope)
 }
 
 /// What the log of a tree leaves to do, compared with the disk.
@@ -430,7 +433,8 @@ impl Restore {
             let lines = plural(ignored, "invalid line", "invalid lines");
             eprintln!("warning: ignored {lines} in {path:?}");
         }
-        changes.restrict(dir.strip_prefix(root)?);
+        let scope = dir.strip_prefix(root)?;
+        changes.restrict(scope);
 
         let mut problems = Vec::new();
         let mut exists = |relative: &Path| match present(&root.join(relative)) {
@@ -472,7 +476,7 @@ impl Restore {
         // Not above `given` if that is a link into the tree.
         let shown = shown.ancestors().find(is_root).unwrap_or(root);
         // Joining an empty owner would leave a trailing separator.
-        let shown_owner = |owner| shown.join(owner).components().collect::<PathBuf>();
+        let shown_owner = |owner: &Path| shown.join(owner).components().collect::<PathBuf>();
         for (path, (owner, branch, commit)) in changes.worktrees {
             if exists(&path) != Some(false) {
                 continue;
@@ -484,7 +488,7 @@ impl Restore {
                 let now = git(&root.join(&owner), &args, Some(reference.as_ref()));
                 now.map_or(true, |now| now.stdout.trim_ascii() != commit.as_bytes())
             });
-            let (owner, path) = (shown_owner(owner), shown.join(path));
+            let (owner, path) = (shown_owner(&owner), shown.join(path));
             let quoted = [owner.as_os_str(), path.as_os_str(), branch.as_ref()].map(quoted);
             let line = match quoted {
                 [Some(owner), Some(path), Some(branch)] => {
@@ -497,8 +501,20 @@ impl Restore {
                 writeln!(left, "          the branch was at {commit}")?;
             }
         }
-        for (path, owner) in changes.linked {
-            if !disconnected(&root.join(&owner), &root.join(&path)) {
+        let linked = changes.linked.into_iter().map(|(path, owner)| {
+            let broken = disconnected(&root.join(&owner), &root.join(&path));
+            (path, owner, broken)
+        });
+        let linked = Vec::from_iter(linked);
+        for (path, owner, broken) in &linked {
+            // A repair takes every worktree that the links of the owner lead to, so while
+            // one leads to another tree, none is repaired.
+            let shared = || {
+                linked
+                    .iter()
+                    .any(|(_, o, broken)| o == owner && broken.is_none())
+            };
+            if *broken != Some(true) || !within(scope, path, owner) || shared() {
                 continue;
             }
             let (owner, path) = (shown_owner(owner), shown.join(path));

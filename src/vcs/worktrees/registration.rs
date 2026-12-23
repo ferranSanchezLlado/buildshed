@@ -130,16 +130,25 @@ pub(crate) fn belongs(owner: &Path, checkout: &Path) -> bool {
 }
 
 /// Whether a link between `owner` and its worktree leads nowhere, as after a move, and
-/// `git worktree repair` can mend it. Not in a copy whose links still lead to the
-/// original: there it would take over worktrees of the original.
-pub(crate) fn disconnected(owner: &Path, checkout: &Path) -> bool {
-    let broken = || {
-        let git_dir = link(&checkout.join(".git"), b"gitdir: ")?;
+/// `git worktree repair` can mend it. `None` if one leads elsewhere, as in a copy to the
+/// original, or cannot be followed.
+pub(crate) fn disconnected(owner: &Path, checkout: &Path) -> Option<bool> {
+    let marker = checkout.join(".git");
+    let links = || {
+        let git_dir = link(&marker, b"gitdir: ")?;
         let registration = owner.join(".git/worktrees").join(git_dir.file_name()?);
         let back = link(&registration.join("gitdir"), b"")?;
-        Some(!git_dir.exists() || !back.exists())
+        Some([(git_dir, registration), (back, marker.clone())])
     };
-    broken().unwrap_or(false)
+    let mut broken = false;
+    for (link, expected) in links().into_iter().flatten() {
+        match link.canonicalize() {
+            Ok(found) if found == expected.canonicalize().ok()? => {}
+            Err(error) if error.kind() == io::ErrorKind::NotFound => broken = true,
+            _ => return None,
+        }
+    }
+    Some(broken)
 }
 
 /// Verify a scan root whose `.git` is a file: a linked worktree of a main
