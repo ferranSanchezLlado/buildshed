@@ -49,6 +49,7 @@ fn restore(root: &Path, yes: bool) -> Result<()> {
     let files = scan::plural(restore.archived.len(), "file", "files");
     let question = format!("Unpack {files} and remove the archives?");
     if !restore.archived.is_empty() && !agreed(yes, &question)? {
+        stdout.write_all(&restore.left)?;
         return Ok(());
     }
     restore

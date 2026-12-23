@@ -173,7 +173,7 @@ pub(crate) struct Restore {
     /// Files, relative to the root, that exist only as their archive.
     pub(crate) archived: Vec<PathBuf>,
     /// What is left to the user, as printed.
-    left: Vec<u8>,
+    pub(crate) left: Vec<u8>,
     /// Paths that cannot be checked, and why.
     problems: Vec<String>,
 }

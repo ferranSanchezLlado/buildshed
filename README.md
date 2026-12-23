@@ -238,7 +238,7 @@ that same directory.
   as `KEPT`. An archive that has gained links, permissions or attributes the file
   would not keep stays too. After a problem, such as a damaged archive, the rest go
   on, and `restore` ends with the errors and a non-zero status.
-- **Commands.** `restore` prints commands and never runs them. They come from the
+- **Commands.** `restore` prints commands and never runs them, also if you answer no. They come from the
   log, so read them first if the tree came from someone else. A worktree whose path
   or branch a terminal would not show as it is gets no command.
 - **Worktrees.** Outputs of a removed worktree are listed once it exists again, so
