@@ -106,7 +106,10 @@ mod bulk {
         mem::MaybeUninit,
         os::{
             fd::AsRawFd,
-            unix::{ffi::OsStrExt, fs::OpenOptionsExt},
+            unix::{
+                ffi::OsStrExt,
+                fs::{MetadataExt, OpenOptionsExt},
+            },
         },
         path::Path,
     };
@@ -157,6 +160,8 @@ mod bulk {
         };
         // Entries are 4-byte aligned; 32 KiB holds a few hundred of them.
         let mut buffer = vec![0_u8; 32 * 1024];
+        // APFS counts every entry as a link, besides the two of the directory itself.
+        let expected = file.metadata()?.nlink().checked_sub(2);
         let mut names = Names::new();
         loop {
             // SAFETY: the kernel reads `request` and writes at most
@@ -186,6 +191,10 @@ mod bulk {
                     .ok_or(io::ErrorKind::InvalidData)?;
                 names.push(parse(entry).ok_or(io::ErrorKind::InvalidData)?);
                 rest = tail;
+            }
+            // One more call would only confirm the end.
+            if expected == Some(names.len() as u64) {
+                return Ok(Some(names));
             }
         }
     }

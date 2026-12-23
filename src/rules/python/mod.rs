@@ -12,7 +12,7 @@ use std::{fs, io::Read, path::Path};
 
 const CACHEDIR_SIGNATURE: &[u8; 43] = b"Signature: 8a477f597d28d172789f06886806bc55";
 
-/// Matches virtual environments and source-backed Python/tool cache directories.
+/// Matches source-backed Python/tool cache directories.
 pub(super) fn recognize(ctx: &Context<'_>) -> crate::Result<Option<Match>> {
     Ok(match ctx.name {
         ".pytest_cache" if has_valid_tag(ctx.output)? && file(ctx.output, "README.md") => {
@@ -37,7 +37,6 @@ pub(super) fn recognize(ctx: &Context<'_>) -> crate::Result<Option<Match>> {
         {
             Some(Match::build("rerun Ruff to recreate its cache"))
         }
-        _ if file(ctx.output, "pyvenv.cfg") => Some(virtualenv(ctx)?),
         _ => None,
     })
 }
@@ -55,7 +54,10 @@ const VENV_MANIFESTS: &[&str] = &[
 /// Claims every virtualenv, so that nothing installed in it is mistaken for a
 /// project's output, but offers only one that the project beside it describes,
 /// or one in `.nox`: nox itself recreates those on every run, unless told not to.
-fn virtualenv(ctx: &Context<'_>) -> std::io::Result<Match> {
+pub(super) fn virtualenv(ctx: &Context<'_>) -> Option<Match> {
+    if !file(ctx.output, "pyvenv.cfg") {
+        return None;
+    }
     let nox = ctx.project(&[".nox"]);
     let nox = nox.is_some_and(|project| file(project, "noxfile.py"));
     let venv = Match::cache(if nox {
@@ -66,10 +68,11 @@ fn virtualenv(ctx: &Context<'_>) -> std::io::Result<Match> {
     let described = nox
         || matches!(ctx.name, ".venv" | "venv")
             && (any(ctx.parent, VENV_MANIFESTS) || declares_dependencies(ctx.parent));
-    Ok(if !described {
+    Some(if !described {
         venv.protected(Protection::Virtualenv)
     } else {
-        venv.protected_if(!only_venv_entries(ctx.output)?, Protection::UnexpectedEntry)
+        let expected = only_venv_entries(ctx.output).unwrap_or(false);
+        venv.protected_if(!expected, Protection::UnexpectedEntry)
     })
 }
 

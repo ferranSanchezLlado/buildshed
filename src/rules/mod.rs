@@ -628,6 +628,7 @@ const RULES: &[(&str, Rule)] = &[
     // tox, before the rule that claims every virtualenv.
     ("python", Rule::Check(python::tools::recognize)),
     ("python", Rule::Fallible(python::recognize)),
+    ("python", Rule::Holding(&["pyvenv.cfg"], python::virtualenv)),
     ("go", Rule::Check(go::vendor)),
     ("go", Rule::Holding(&["cache"], go::module_cache)),
     (
