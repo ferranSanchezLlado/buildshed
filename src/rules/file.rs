@@ -17,6 +17,7 @@ pub(crate) enum Hint {
     JavaClass,
     TypeScriptBuildInfo,
     GoProgram,
+    GoTest,
 }
 
 /// A Go program is larger than this; other large files are rarely named like one.
@@ -24,7 +25,7 @@ const GO_PROGRAM: u64 = 1 << 20;
 
 impl Hint {
     #[cfg(test)]
-    pub(crate) const ALL: [Self; 7] = [
+    pub(crate) const ALL: [Self; 8] = [
         Self::CompilerObject,
         Self::NinjaLog,
         Self::NinjaDeps,
@@ -32,6 +33,7 @@ impl Hint {
         Self::JavaClass,
         Self::TypeScriptBuildInfo,
         Self::GoProgram,
+        Self::GoTest,
     ];
 
     /// The `--only` name selecting this kind of file.
@@ -42,7 +44,7 @@ impl Hint {
             Self::SConsign => "scons",
             Self::JavaClass => "java",
             Self::TypeScriptBuildInfo => "typescript",
-            Self::GoProgram => "go",
+            Self::GoProgram | Self::GoTest => "go",
         }
     }
 
@@ -56,6 +58,7 @@ impl Hint {
             Self::JavaClass => "Java class output",
             Self::TypeScriptBuildInfo => "TypeScript incremental build info",
             Self::GoProgram => "go build, with the project's own flags",
+            Self::GoTest => "go test -c, with the project's own flags",
         }
     }
 }
@@ -103,7 +106,7 @@ pub(crate) fn recognize(path: &Path, scope: &Path) -> Option<Hint> {
         _ if name.ends_with(".tsbuildinfo") && typescript::matches(path, scope) => {
             Hint::TypeScriptBuildInfo
         }
-        _ if possible_program(path) && go::program(path, scope) => Hint::GoProgram,
+        _ if possible_program(path) => go::program(path, scope)?,
         _ => return None,
     };
     Some(hint)

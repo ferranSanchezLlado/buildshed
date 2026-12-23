@@ -1,5 +1,5 @@
 //! Go's vendored dependencies, its module cache, and programs it built.
-use super::{Context, Match, all, directory, file, layout, owner, read_text};
+use super::{Context, Match, all, directory, file, file::Hint, holds, layout, owner, read_text};
 use crate::protection::Protection;
 use std::{
     fs::File,
@@ -35,46 +35,67 @@ pub(super) fn module_cache(ctx: &Context<'_>) -> Option<Match> {
 /// Where releases are kept, such as those of GoReleaser.
 const RELEASE_DIRS: &[&str] = &["dist", "release", "releases", "download", "downloads"];
 
-/// Whether `path` is a program that Go built from the module around it, in a Git
-/// repository, whose ignore rules then tell it from one that was put there.
-pub(super) fn program(path: &Path, scope: &Path) -> bool {
-    let Some(module) = path.parent().and_then(|dir| owner(dir, scope, &["go.mod"])) else {
-        return false;
-    };
+/// Recognizes a program that Go built from the module around it, whose source is
+/// still there. It must be in a Git repository, whose ignore rules then tell it
+/// from one that was put there.
+pub(super) fn program(path: &Path, scope: &Path) -> Option<Hint> {
+    let module = owner(path.parent()?, scope, &["go.mod"])?;
     let kept = |name: &std::ffi::OsStr| RELEASE_DIRS.iter().any(|dir| name == *dir);
-    let within = path.strip_prefix(module).unwrap_or(path);
-    let named = || {
-        let text = read_text(&module.join("go.mod"), 1024 * 1024)?;
-        let name = text.lines().find_map(|line| line.strip_prefix("module "))?;
-        let name = name.split("//").next()?.trim().trim_matches('"').to_owned();
-        Some(main_module(path)? == name)
+    if path.strip_prefix(module).ok()?.iter().any(kept)
+        || !module.ancestors().any(|dir| dir.join(".git").exists())
+    {
+        return None;
+    }
+    let (package, built_from) = build_info(path)?;
+    let text = read_text(&module.join("go.mod"), 1024 * 1024)?;
+    let name = text.lines().find_map(|line| line.strip_prefix("module "))?;
+    let name = name.split("//").next()?.trim().trim_matches('"');
+    // `go test -c` links a package that it names after the tested one.
+    let (package, hint, source) = match package.strip_suffix(".test") {
+        Some(tested) => (tested, Hint::GoTest, "_test.go"),
+        None => (&*package, Hint::GoProgram, ".go"),
     };
-    !within.iter().any(kept)
-        && module.ancestors().any(|dir| dir.join(".git").exists())
-        && named() == Some(true)
+    let below = package.strip_prefix(name)?;
+    let source = |path: &Path| path.to_str().is_some_and(|path| path.ends_with(source));
+    let found = match below.strip_prefix('/') {
+        Some(dir) => directory(module, dir) && holds(&module.join(dir), source, 0),
+        None => below.is_empty() && holds(module, source, 0),
+    };
+    (built_from == name && found).then_some(hint)
 }
 
-/// The module whose source tree a Go program was built from, by its build record.
-/// See `debug/buildinfo` in Go's library; before Go 1.18 the format was another.
-fn main_module(path: &Path) -> Option<String> {
+/// The package that a Go program was linked from, and its module if that was a
+/// source tree, by its build record. See `debug/buildinfo` in Go's library; before
+/// Go 1.18 the format was another.
+fn build_info(path: &Path) -> Option<(String, String)> {
     let mut file = crate::fs::open_regular(path).ok()?;
     let at = build_record(&file)?;
     let mut record = Vec::new();
     file.seek(SeekFrom::Start(at)).ok()?;
-    file.take(8 * 1024).read_to_end(&mut record).ok()?;
+    file.take(1024 * 1024).read_to_end(&mut record).ok()?;
     if !record.starts_with(b"\xff Go buildinf:") || record.get(15)? & 2 == 0 {
         return None;
     }
-    // Two strings, each after its length: the Go version, and the modules.
-    let version = usize::from(*record.get(32)?);
-    let modules = String::from_utf8_lossy(record.get(33 + version..)?);
-    let line = modules
-        .lines()
-        .find_map(|line| line.strip_prefix("mod\t"))?;
+    // Two strings, each after its length: the Go version, and the modules, which
+    // have 16 bytes around them.
+    let mut rest = record.get(33 + usize::from(*record.get(32)?)..)?;
+    let mut length = 0;
+    for shift in [0, 7, 14] {
+        let (&byte, after) = rest.split_first()?;
+        rest = after;
+        length |= usize::from(byte & 0x7f) << shift;
+        if byte < 0x80 {
+            break;
+        }
+    }
+    let modules = rest.get(16..length.checked_sub(16)?)?;
+    let mut lines = std::str::from_utf8(modules).ok()?.lines();
+    let package = lines.next()?.strip_prefix("path\t")?;
     // Name, version, and a checksum only if the module was downloaded.
-    let mut fields = line.split('\t');
-    let module = fields.next()?.to_owned();
-    fields.skip(1).all(str::is_empty).then_some(module)
+    let mut fields = lines.next()?.strip_prefix("mod\t")?.split('\t');
+    let module = fields.next()?;
+    let local = fields.skip(1).all(str::is_empty) && modules.ends_with(b"\n");
+    local.then(|| (package.to_owned(), module.to_owned()))
 }
 
 /// Finds the section with that record in a 64-bit little-endian ELF or Mach-O

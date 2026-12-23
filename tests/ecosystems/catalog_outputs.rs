@@ -1,4 +1,4 @@
-use crate::common::{candidates, clean, git, write};
+use crate::common::{candidates, clean, git, run_ok, write};
 use std::{fs, path::Path};
 
 #[test]
@@ -126,14 +126,17 @@ fn sphinx_pages_go_unless_executed_notebooks_lie_beside_them() {
     assert!(root.join("notebooks/_build/doctrees").exists());
 }
 
-/// An ELF file with the build record of a program from `module`.
-fn go_program(module: &str) -> Vec<u8> {
-    let modules = format!("path\t{module}\nmod\t{module}\nbuild\t-compiler=gc\n");
+/// An ELF file with the build record of the program `package` from `module`.
+fn go_program(package: &str, module: &str) -> Vec<u8> {
+    let modules = format!("path\t{package}\nmod\t{module}\nbuild\t-compiler=gc\n");
     let mut record = b"\xff Go buildinf:\x08\x02".to_vec();
     record.resize(32, 0);
-    record.extend(b"\x08go1.27.5\x80\x02");
+    record.extend(b"\x08go1.27.5");
+    let length = modules.len() + 32;
+    record.extend([(length & 0x7f) as u8 | 0x80, (length >> 7) as u8]);
     record.extend([b'0'; 16]);
     record.extend(modules.bytes());
+    record.extend([b'0'; 16]);
     let mut elf = b"\x7fELF\x02\x01".to_vec();
     elf.resize(1 << 20, 0);
     elf[0x28] = 64; // section table
@@ -151,26 +154,34 @@ fn go_program(module: &str) -> Vec<u8> {
 fn go_programs_go_if_built_from_the_module_around_them_and_ignored() {
     let root = tempfile::tempdir().unwrap();
     let root = root.path();
-    let own = go_program("example.org/app\t(devel)\t");
+    let module = "example.org/app\t(devel)\t";
+    let own = go_program("example.org/app/cmd/app", module);
+    let test = go_program("example.org/app.test", module);
     write(&root.join("go.mod"), "module example.org/app // the app\n");
+    write(&root.join("app_test.go"), "package app\n");
+    write(&root.join("cmd/app/main.go"), "package main\n");
     write(&root.join("bin/app"), &own);
-    write(&root.join("cmd/app.test"), &own);
+    write(&root.join("app.test"), &test);
     // Without ignore rules, nothing says that it is not a file of the project.
     assert!(candidates(root).is_empty());
     git(root, &["init"]);
-    write(&root.join(".gitignore"), "/bin/\n/cmd/*.test\n/dist/\n");
+    write(&root.join(".gitignore"), "/bin/\n/*.test\n/dist/\n");
     write(&root.join("tool"), &own);
     write(&root.join("dist/app_linux_arm64/app"), &own);
-    for (name, module) in [
-        ("lint", "example.org/lint\t(devel)\t"),
-        (
-            "old",
-            "example.org/app\tv1.2.0\th1:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU=",
-        ),
+    let mut damaged = own.clone();
+    damaged[512 + 41] -= 1;
+    write(&root.join("bin/damaged"), damaged);
+    let released = "example.org/app\tv1.2.0\th1:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU=";
+    for (name, package, module) in [
+        ("lint", "example.org/lint", "example.org/lint\t(devel)\t"),
+        ("old", "example.org/app/cmd/app", released),
+        ("deleted", "example.org/app/cmd/deleted", module),
     ] {
-        write(&root.join("bin").join(name), go_program(module));
+        write(&root.join("bin").join(name), go_program(package, module));
     }
+    let report = run_ok("scan", root, &[]);
+    assert!(report.contains("[go build, ") && report.contains("[go test -c, "));
     let mut found = candidates(root);
     found.sort();
-    assert_eq!(found, ["bin/app", "cmd/app.test"].map(Path::new));
+    assert_eq!(found, ["app.test", "bin/app"].map(Path::new));
 }
