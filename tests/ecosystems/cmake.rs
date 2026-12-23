@@ -1,5 +1,5 @@
 //! CMake builds with dependencies that FetchContent downloaded.
-use crate::common::{candidates, git, repo, set_modified, write};
+use crate::common::{candidates, git, repo, run_ok, set_modified, write};
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -149,5 +149,9 @@ fn an_unpacked_dependency_goes_with_the_build_until_something_in_it_changes() {
     let record = stamp(root, "urlinfo.txt");
     let text = fs::read_to_string(&record).unwrap();
     write(&record, text.replace(URL, "/home/me/dep.tar.gz"));
-    assert!(!offered());
+    // Headers only: nothing else in it would keep the build.
+    fs::rename(&file, file.with_file_name("dep.h")).unwrap();
+    let report = run_ok("scan", root, &["-v"]);
+    let reason = "[contains a dependency changed since its download]";
+    assert!(!offered() && report.contains(reason), "{report}");
 }

@@ -70,9 +70,11 @@ pub(crate) enum Download {
     Clone,
     /// An archive, unpacked before this stamp was written.
     Archive(PathBuf),
+    /// Changed since, or of an origin that CMake does not record or is local.
+    Unverified,
 }
 
-/// Recognizes `_deps/<name>-src` by the records CMake keeps of its downloads.
+/// Judges `_deps/<name>-src` by the records CMake keeps of its downloads.
 ///
 /// A dependency used from a directory of the user (`SOURCE_DIR`, or
 /// `FETCHCONTENT_SOURCE_DIR_<NAME>`) has no record that names `source`.
@@ -105,6 +107,7 @@ pub(crate) fn download(source: &Path) -> Option<Download> {
         origin(build, &format!("{record}urlinfo.txt"), "url(s)=", source)?;
         file(build, unpacked).then(|| Download::Archive(build.join(unpacked)))
     })
+    .or(Some(Download::Unverified))
 }
 
 /// Where CMake's `record` in `build` says that `source` came from, unless that

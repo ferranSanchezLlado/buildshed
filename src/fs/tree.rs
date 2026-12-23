@@ -264,6 +264,9 @@ fn entry_size(
                 TreeKind::BuildOutput => match rules::native::cmake::download(&path) {
                     Some(Download::Clone) => TreeKind::Download,
                     Some(Download::Archive(stamp)) => return download_size(&path, &stamp),
+                    Some(Download::Unverified) => {
+                        return Ok(Protected(Protection::ModifiedDependency));
+                    }
                     None => kind,
                 },
                 _ => TreeKind::Contents,
@@ -370,7 +373,7 @@ mod tests {
         for (dir, text) in [
             ("meson-private/local", handwritten),
             ("subprojects/zlib", dependency),
-            ("_deps/zlib-src", dependency),
+            ("_deps/zlib", dependency),
             ("CMakeTmp/local", handwritten),
         ] {
             let project = write(dir, text);

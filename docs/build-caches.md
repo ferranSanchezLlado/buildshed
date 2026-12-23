@@ -107,7 +107,8 @@ record names a remote source and nothing has changed since:
   by an older one (`cp -p`, `rsync -a`) counts as newer too, unless the whole tree was copied,
   or had its owner or permissions changed, since the download; on Windows it goes unnoticed.
 
-Any other project inside a build keeps it.
+Any other `_deps/<name>-src/` keeps the build, as does one in a tree that has moved: the record
+says where it was. So does any other project inside a build.
 
 ### Gradle
 
