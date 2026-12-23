@@ -7,7 +7,14 @@
 
 use super::git::{git, git_command, spawn};
 use crate::{Result, fs::present, protection::Cutoff};
-use std::{fs, io, io::Write, path::Path, process::Stdio};
+use std::{
+    collections::HashSet,
+    ffi::OsStr,
+    fs::{self, File},
+    io::{self, Write},
+    path::Path,
+    process::Stdio,
+};
 
 /// Fewer bytes than this are not worth a pack.
 const WORTHWHILE: u64 = 1 << 20;
@@ -75,44 +82,78 @@ fn count(root: &Path) -> Option<Loose> {
 
 /// Pack the loose objects of `root`, then remove their files. Returns the bytes saved.
 ///
-/// Killed at any point, this leaves every object in a file, a pack or both.
+/// Killed at any point, this leaves every object in a file, a pack or both. Only what was
+/// packed here is removed: `git prune-packed` would also take what an alternate holds.
 pub(crate) fn pack(root: &Path, before: Loose) -> Result<u64> {
-    let ids = ids(&root.join(".git/objects"))?;
-    let base = ".git/objects/pack/pack";
-    let names = run(root, &["pack-objects", "-q", base], &ids)?;
-    let packs: Vec<_> = names.lines().map(|name| format!("{base}-{name}")).collect();
+    let objects = root.join(".git/objects");
+    let ids = ids(&objects)?;
+    // Git must not see the pack, and drop objects for it, before it is known to be good.
+    // Should this be killed, `git gc` removes what has such a name after two weeks.
+    let temp = tempfile::Builder::new()
+        .prefix("tmp_buildshed-")
+        .tempdir_in(&objects)?;
+    let name = temp.path().file_name().and_then(OsStr::to_str);
+    let base = format!(".git/objects/{}/pack", name.ok_or("invalid name")?);
+    let names = run(root, &["pack-objects", "-q", &base], &ids.join("\n"))?;
     // Git does not compare what it reads from an object file with the file's name.
-    let indexes: Vec<_> = packs.iter().map(|pack| format!("{pack}.idx")).collect();
-    let mut verify = vec!["verify-pack"];
+    let indexes: Vec<_> = names.lines().map(|n| format!("{base}-{n}.idx")).collect();
+    let mut verify = vec!["verify-pack", "-v"];
     verify.extend(indexes.iter().map(String::as_str));
-    if let Err(error) = run(root, &verify, "") {
-        for pack in packs {
-            for extension in ["idx", "rev", "pack"] {
-                let _ = fs::remove_file(root.join(format!("{pack}.{extension}")));
+    let listing = run(root, &verify, "")?;
+    let packed: HashSet<_> = listing
+        .lines()
+        .filter_map(|l| l.split(' ').next())
+        .collect();
+
+    let mut published = Vec::new();
+    for name in names.lines() {
+        // Git looks for the index, so that comes last.
+        for extension in ["pack", "rev", "idx"] {
+            let file = format!("pack-{name}.{extension}");
+            let from = temp.path().join(&file);
+            if extension == "rev" && !present(&from)? {
+                continue;
             }
+            // On Windows this needs write access; there Git has done it.
+            if cfg!(unix) {
+                File::open(&from)?.sync_all()?;
+            }
+            let to = objects.join("pack").join(file);
+            fs::rename(from, &to)?;
+            published.push(to);
         }
-        return Err(error);
     }
-    run(root, &["prune-packed", "-q"], "")?;
+    crate::compression::sync_dirs(published.iter().map(|path| &**path))?;
+    for id in ids.iter().filter(|id| packed.contains(id.as_str())) {
+        let (dir, name) = id.split_at(2);
+        let dir = objects.join(dir);
+        match fs::remove_file(dir.join(name)) {
+            Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error.into()),
+            // Fails until the last of them is gone.
+            _ => _ = fs::remove_dir(dir),
+        }
+    }
     let after = count(root).ok_or("cannot count the objects")?;
     Ok((before.bytes + before.packed).saturating_sub(after.bytes + after.packed))
 }
 
-/// The names of all loose objects below `objects`, one per line.
-fn ids(objects: &Path) -> io::Result<String> {
+/// The names of all loose objects below `objects`, but not of those behind a link.
+fn ids(objects: &Path) -> io::Result<Vec<String>> {
     let hex = |name: &str| name.bytes().all(|byte| byte.is_ascii_hexdigit());
-    let mut ids = String::new();
+    let mut ids = Vec::new();
     for dir in fs::read_dir(objects)? {
-        let name = dir?.file_name();
-        let Some(start) = name.to_str().filter(|name| name.len() == 2 && hex(name)) else {
+        let dir = dir?;
+        let name = dir.file_name();
+        let start = name.to_str().filter(|name| name.len() == 2 && hex(name));
+        let Some(start) = start.filter(|_| dir.file_type().is_ok_and(|kind| kind.is_dir())) else {
             continue;
         };
-        for object in fs::read_dir(objects.join(start))? {
+        for object in fs::read_dir(dir.path())? {
             let name = object?.file_name();
             // SHA-1 or SHA-256; anything else is a temporary file.
             let object = |name: &&str| matches!(name.len(), 38 | 62) && hex(name);
             if let Some(rest) = name.to_str().filter(object) {
-                ids.extend([start, rest, "\n"]);
+                ids.push(format!("{start}{rest}"));
             }
         }
     }

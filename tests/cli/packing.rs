@@ -2,7 +2,7 @@
 #![cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 
 use crate::common::{ANY_AGE, DEFAULT_AGE, buildshed, git, jsonl, linked, repo, run_ok, write};
-use std::{fs, path::Path};
+use std::{collections::BTreeSet, fs, path::Path};
 use tempfile::tempdir;
 
 /// Give the repository at `root` over 1 MiB of loose blobs that differ only in one byte,
@@ -93,6 +93,12 @@ fn packing_keeps_every_object_and_touches_no_pack() {
     assert_eq!(all(), before);
     assert!(!loose(&main) && loose(&clone));
     assert!(keep.with_extension("pack").exists() && keep.exists());
+    let left = fs::read_dir(main.join(".git/objects")).unwrap();
+    let left = left.map(|entry| entry.unwrap().file_name());
+    assert_eq!(
+        left.collect::<BTreeSet<_>>(),
+        ["info", "pack"].map(Into::into).into()
+    );
     git(&main, &["fsck", "--full", "--strict"]);
     // There is nothing to undo.
     assert!(!tmp.path().join(".buildshed").exists());
@@ -123,6 +129,21 @@ fn repositories_in_use_or_kept_are_not_packed() {
         std::os::unix::fs::symlink("shared", &objects).unwrap();
         assert!(!offered(ANY_AGE));
     }
+}
+
+#[test]
+#[cfg(unix)]
+fn objects_behind_a_link_stay() {
+    let tmp = tempdir().unwrap();
+    let root = tmp.path().join("repo");
+    repo(&root);
+    let name = loosen(&root);
+    let dir = root.join(".git/objects").join(&name[..2]);
+    let outside = tmp.path().join("outside");
+    fs::rename(&dir, &outside).unwrap();
+    std::os::unix::fs::symlink(&outside, &dir).unwrap();
+    assert!(run_ok("clean", &root, &["--compress"]).contains("PACKED "));
+    assert!(outside.join(&name[2..]).exists() && dir.is_symlink());
 }
 
 #[test]
