@@ -36,13 +36,14 @@ use crate::{
     protection::metadata_name,
     rules::versions::{is_made_with, plain},
     scan::{PathRecord, plural},
+    shell,
     vcs::{git, worktrees::disconnected},
 };
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize, de::IgnoredAny};
 use std::{
     borrow::Cow,
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     ffi::OsStr,
     fs,
     io::{self, Write},
@@ -267,15 +268,19 @@ fn logs_below(dir: &Path, depth: usize) -> Vec<PathBuf> {
     found
 }
 
+/// The hint, `made_with` and `saved` of an output.
+type Deleted = (String, Option<String>, Option<String>);
+
+/// The owner, branch and commit of a removed worktree.
+type Removed = (PathBuf, String, Option<String>);
+
 /// The last change of each kind to each path.
 #[derive(Default)]
 struct Changes {
     /// The size of each file that has an archive, not only a plan for one.
     compressed: BTreeMap<PathBuf, Option<u64>>,
-    /// The hint, `made_with` and `saved` of each output.
-    deleted: BTreeMap<PathBuf, (String, Option<String>, Option<String>)>,
-    /// The owner, branch and commit of each worktree.
-    worktrees: BTreeMap<PathBuf, (PathBuf, String, Option<String>)>,
+    deleted: BTreeMap<PathBuf, Deleted>,
+    worktrees: BTreeMap<PathBuf, Removed>,
     /// The owner of each worktree that stayed.
     linked: BTreeMap<PathBuf, PathBuf>,
 }
@@ -340,12 +345,18 @@ impl Changes {
     }
 }
 
+/// `owner` in `root`, without a trailing separator if it is empty.
+fn join(root: &Path, owner: &Path) -> PathBuf {
+    root.join(owner).components().collect()
+}
+
 /// Whether a worktree lies in `scope`, or its repository does, to which it belongs too.
 fn within(scope: &Path, path: &Path, owner: &Path) -> bool {
     path.starts_with(scope) || owner.starts_with(scope)
 }
 
 /// What the log of a tree leaves to do, compared with the disk.
+#[derive(Default)]
 pub(crate) struct Restore {
     /// Where the log lies.
     root: PathBuf,
@@ -399,11 +410,8 @@ impl Restore {
             if Self::load(root, dir, dir).is_ok_and(|other| other.is_done()) {
                 continue;
             }
-            let line = match quoted(root.as_os_str()) {
-                Some(root) => format!("buildshed restore {root}"),
-                None => format!("restore {root:?} by hand"),
-            };
-            writeln!(restore.others, "OTHER LOG {line}  [{why}]")?;
+            let command = shell::restore(root);
+            writeln!(restore.others, "OTHER LOG {command}  [{why}]")?;
         }
         // Only now, as this leaves nothing to do in another log.
         if restore.automatic > 0 {
@@ -436,123 +444,139 @@ impl Restore {
         let scope = dir.strip_prefix(root)?;
         changes.restrict(scope);
 
-        let mut problems = Vec::new();
-        let mut exists = |relative: &Path| match present(&root.join(relative)) {
-            Ok(present) => Some(present),
-            // Nothing lies beneath a file.
-            Err(error) if error.kind() == io::ErrorKind::NotADirectory => Some(false),
-            Err(error) => {
-                problems.push(format!("cannot check {relative:?}: {error}"));
-                None
-            }
+        let mut restore = Self {
+            root: root.to_owned(),
+            ..Self::default()
         };
-        let (mut archived, mut lost, mut left) = (Vec::new(), Vec::new(), Vec::new());
-        let mut archives = BTreeMap::new();
-        for (path, bytes) in changes.compressed {
-            if exists(&path).is_none() {
-                continue;
-            }
-            // Not a directory of that name, or a link that leads nowhere.
-            let unpacked = root.join(&path).is_file();
-            match exists(&compression::destination(&path)) {
-                Some(true) => {}
-                Some(false) if !unpacked && bytes.is_some() => {
-                    lost.push(("MISSING", path, "neither the file nor its archive is there"));
-                    continue;
-                }
-                _ => continue,
-            }
-            if unpacked {
-                let advice = "and its archive both exist; delete the one you do not need";
-                writeln!(left, "KEPT      {path:?} {advice}")?;
-            } else {
-                archived.push(path.clone());
-            }
-            archives.insert(path, bytes);
-        }
+        restore.read_archives(changes.compressed)?;
         // Commands spell the root as the user did: Git rejects `\\?\` paths.
         let shown = std::path::absolute(given)?;
         let is_root = |dir: &&Path| dir.canonicalize().is_ok_and(|dir| dir == root);
         // Not above `given` if that is a link into the tree.
         let shown = shown.ancestors().find(is_root).unwrap_or(root);
-        // Joining an empty owner would leave a trailing separator.
-        let shown_owner = |owner: &Path| shown.join(owner).components().collect::<PathBuf>();
-        for (path, (owner, branch, commit)) in changes.worktrees {
-            if exists(&path) != Some(false) {
+        restore.read_worktrees(changes.worktrees, shown)?;
+        restore.read_linked(&changes.linked, scope, shown)?;
+        restore.read_outputs(changes.deleted, shown)?;
+        Ok(restore)
+    }
+
+    /// Whether `relative` exists, or `None` if that cannot be checked.
+    fn exists(&mut self, relative: &Path) -> Option<bool> {
+        match present(&self.root.join(relative)) {
+            Ok(present) => Some(present),
+            // Nothing lies beneath a file.
+            Err(error) if error.kind() == io::ErrorKind::NotADirectory => Some(false),
+            Err(error) => {
+                let problem = format!("cannot check {relative:?}: {error}");
+                self.problems.push(problem);
+                None
+            }
+        }
+    }
+
+    fn read_archives(&mut self, compressed: BTreeMap<PathBuf, Option<u64>>) -> Result<()> {
+        for (path, bytes) in compressed {
+            if self.exists(&path).is_none() {
                 continue;
             }
+            // Not a directory of that name, or a link that leads nowhere.
+            let unpacked = self.root.join(&path).is_file();
+            match self.exists(&compression::destination(&path)) {
+                Some(true) if unpacked => {
+                    let advice = "and its archive both exist; delete the one you do not need";
+                    writeln!(self.left, "KEPT      {path:?} {advice}")?;
+                    self.archives.insert(path, bytes);
+                }
+                Some(true) => {
+                    self.archived.push(path.clone());
+                    self.archives.insert(path, bytes);
+                }
+                Some(false) if !unpacked && bytes.is_some() => {
+                    let why = "neither the file nor its archive is there";
+                    self.lost.push(("MISSING", path, why));
+                }
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+
+    fn read_worktrees(&mut self, removed: BTreeMap<PathBuf, Removed>, shown: &Path) -> Result<()> {
+        for (path, (owner, branch, commit)) in removed {
+            if self.exists(&path) != Some(false) {
+                continue;
+            }
+            let command = shell::add_worktree(&join(shown, &owner), &shown.join(path), &branch);
+            writeln!(self.left, "WORKTREE  {command}")?;
             // Only of use if the branch has moved since, or is gone.
             let moved = commit.filter(|commit| {
                 let reference = format!("refs/heads/{branch}");
                 let args = ["rev-parse", "--verify", "--quiet"];
-                let now = git(&root.join(&owner), &args, Some(reference.as_ref()));
+                let now = git(&self.root.join(&owner), &args, Some(reference.as_ref()));
                 now.map_or(true, |now| now.stdout.trim_ascii() != commit.as_bytes())
             });
-            let (owner, path) = (shown_owner(&owner), shown.join(path));
-            let quoted = [owner.as_os_str(), path.as_os_str(), branch.as_ref()].map(quoted);
-            let line = match quoted {
-                [Some(owner), Some(path), Some(branch)] => {
-                    format!("git -C {owner} worktree add -- {path} {branch}")
-                }
-                _ => format!("add {path:?} by hand, from branch {branch:?} of {owner:?}"),
-            };
-            writeln!(left, "WORKTREE  {line}")?;
             if let Some(commit) = moved {
-                writeln!(left, "          the branch was at {commit}")?;
+                writeln!(self.left, "          the branch was at {commit}")?;
             }
         }
-        let linked = changes.linked.into_iter().map(|(path, owner)| {
-            let broken = disconnected(&root.join(&owner), &root.join(&path));
-            (path, owner, broken)
-        });
-        let linked = Vec::from_iter(linked);
-        for (path, owner, broken) in &linked {
-            // A repair takes every worktree that the links of the owner lead to, so while
-            // one leads to another tree, none is repaired.
-            let shared = || {
-                linked
-                    .iter()
-                    .any(|(_, o, broken)| o == owner && broken.is_none())
-            };
-            if *broken != Some(true) || !within(scope, path, owner) || shared() {
-                continue;
-            }
-            let (owner, path) = (shown_owner(owner), shown.join(path));
-            match [&owner, &path].map(|path| quoted(path.as_os_str())) {
-                [Some(owner), Some(path)] => {
-                    writeln!(left, "WORKTREE  git -C {owner} worktree repair {path}")?;
-                }
-                _ => writeln!(left, "WORKTREE  repair {path:?} of {owner:?} by hand")?,
+        Ok(())
+    }
+
+    /// A repair takes every worktree that the links of its owner lead to, so while one
+    /// leads to another tree, none is repaired.
+    fn read_linked(
+        &mut self,
+        linked: &BTreeMap<PathBuf, PathBuf>,
+        scope: &Path,
+        shown: &Path,
+    ) -> Result<()> {
+        let (mut broken, mut shared) = (Vec::new(), BTreeSet::new());
+        for (path, owner) in linked {
+            match disconnected(&self.root.join(owner), &self.root.join(path)) {
+                Some(true) if within(scope, path, owner) => broken.push((path, owner)),
+                Some(_) => {}
+                None => _ = shared.insert(owner),
             }
         }
-        let (mut lists, mut automatic) = (0, 0);
+        for (path, owner) in broken {
+            if !shared.contains(owner) {
+                let command = shell::repair_worktree(&join(shown, owner), &shown.join(path));
+                writeln!(self.left, "WORKTREE  {command}")?;
+            }
+        }
+        Ok(())
+    }
+
+    fn read_outputs(&mut self, deleted: BTreeMap<PathBuf, Deleted>, shown: &Path) -> Result<()> {
         // By project: the outputs of one that lies in another do not come between.
-        let mut deleted = changes.deleted.into_iter().collect::<Vec<_>>();
+        let mut deleted = Vec::from_iter(deleted);
         deleted.sort_by(|(a, _), (b, _)| a.parent().cmp(&b.parent()));
         for (path, (hint, made_with, saved)) in deleted {
-            if exists(&path) != Some(false) {
+            if self.exists(&path) != Some(false) {
                 continue;
             }
             let mut list = saved.map(|name| Path::new(DIR).join(SAVED).join(name));
-            lists += usize::from(list.is_some());
-            if let Some(damaged) = list.take_if(|list| !is_whole(&root.join(list))) {
-                let there = exists(&damaged) == Some(true);
+            self.lists += usize::from(list.is_some());
+            if let Some(damaged) = list.take_if(|list| !is_whole(&self.root.join(list))) {
+                let there = self.exists(&damaged) == Some(true);
                 let label = if there { "DAMAGED" } else { "MISSING" };
-                lost.push((label, damaged, "cannot use this list of versions"));
+                let why = "cannot use this list of versions";
+                self.lost.push((label, damaged, why));
             }
             // Without its project there is nothing to rebuild, or not until the
             // worktree that held it is added again.
             let project = |path: &Path| is_canonical(path.parent()?).ok();
-            if project(&root.join(&path)) != Some(true) {
+            if project(&self.root.join(&path)) != Some(true) {
                 continue;
             }
             let name = path.file_name().and_then(OsStr::to_str);
             if name.is_some_and(|name| AUTOMATIC.contains(&name)) {
-                automatic += 1;
+                self.automatic += 1;
                 continue;
             }
+            let left = &mut self.left;
             let commands = list.as_deref().and_then(|list| {
-                reinstall(&shown.join(&path), &shown.join(list), made_with.as_deref())
+                shell::reinstall(&shown.join(&path), &shown.join(list), made_with.as_deref())
             });
             if let Some(commands) = commands {
                 writeln!(left, "REINSTALL {path:?}  [the versions it had]")?;
@@ -570,17 +594,7 @@ impl Restore {
             }
             writeln!(left)?;
         }
-        Ok(Self {
-            root: root.to_owned(),
-            archives,
-            archived,
-            lost,
-            lists,
-            left,
-            others: Vec::new(),
-            problems,
-            automatic,
-        })
+        Ok(())
     }
 
     /// Unpack the archives batch by batch, removing each once its file is durable, then print
@@ -731,62 +745,6 @@ fn remove(archive: &Path, (before, file, complete): &Unpacked) -> Result<()> {
     Ok(fs::remove_file(archive)?)
 }
 
-/// The commands that install the versions in `list` as `output` again. `None` if a
-/// path cannot be quoted, a lockfile would be overwritten, or for tox and nox, which
-/// use only an environment that they made.
-fn reinstall(output: &Path, list: &Path, made_with: Option<&str>) -> Option<[String; 2]> {
-    let project = output.parent()?;
-    let quoted = |path: &Path| quoted(path.as_os_str());
-    let (list_path, list) = (list, quoted(list)?);
-    if list_path.extension()? == "json" {
-        let lock = project.join("package-lock.json");
-        // Not `npm ci`: npm's record lacks the optional packages of other platforms.
-        return (!present(&lock).ok()?).then_some([
-            format!("cp {list} {}", quoted(&lock)?),
-            format!(
-                "npm --prefix {} install --package-lock=true",
-                quoted(project)?
-            ),
-        ]);
-    }
-    if matches!(project.file_name()?.to_str()?, ".tox" | ".nox") {
-        return None;
-    }
-    let version = made_with?.strip_prefix("Python ")?;
-    let minor = version.split('.').take(2).collect::<Vec<_>>().join(".");
-    let (python, installed) = if cfg!(windows) {
-        (format!("py -{minor}"), r"Scripts\python.exe")
-    } else {
-        (format!("python{minor}"), "bin/python")
-    };
-    // PowerShell runs a quoted program only after `&`.
-    let call = if cfg!(windows) { "& " } else { "" };
-    let (output, installed) = (quoted(output)?, quoted(&output.join(installed))?);
-    Some([
-        format!("{python} -m venv {output}"),
-        // The list is complete, and may hold what a resolver would refuse.
-        format!("{call}{installed} -m pip install --no-deps -r {list}"),
-    ])
-}
-
-/// `text` as one literal argument for the shell of this system: PowerShell on Windows.
-fn quoted(text: &OsStr) -> Option<String> {
-    quote(text.to_str()?, cfg!(windows))
-}
-
-/// [`quoted`], unless `text` holds characters that change how a terminal shows the
-/// rest. For PowerShell also none that it takes for an apostrophe, or a `"`, which old
-/// versions pass on such that the program sees several arguments.
-fn quote(text: &str, powershell: bool) -> Option<String> {
-    let hostile = |c: char| {
-        c.is_control()
-            || matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
-            || powershell && matches!(c, '\u{2018}'..='\u{201b}' | '"')
-    };
-    let apostrophe = if powershell { "''" } else { r"'\''" };
-    (!text.contains(hostile)).then(|| format!("'{}'", text.replace('\'', apostrophe)))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -850,23 +808,5 @@ mod tests {
         let restore = Restore::read(temp.path()).unwrap();
         assert!(restore.finish(&mut out).is_err());
         assert_eq!(out, b"MISSING   \"a\"\n");
-    }
-
-    #[test]
-    fn a_quoted_argument_is_literal_or_refused() {
-        // Combining marks and emoji selectors belong to the name.
-        let marks = Some("'cafe\u{301} हि ❤\u{fe0f}'");
-        for (text, sh, powershell) in [
-            ("$(x)`y`\\", Some("'$(x)`y`\\'"), Some("'$(x)`y`\\'")),
-            ("it's; rm", Some(r"'it'\''s; rm'"), Some("'it''s; rm'")),
-            ("it’s; rm", Some("'it’s; rm'"), None),
-            ("a\" \"b", Some("'a\" \"b'"), None),
-            ("cafe\u{301} हि ❤\u{fe0f}", marks, marks),
-            ("\u{1b}[2J", None, None),
-            ("a\u{202e}b", None, None),
-        ] {
-            assert_eq!(quote(text, false).as_deref(), sh);
-            assert_eq!(quote(text, true).as_deref(), powershell);
-        }
     }
 }

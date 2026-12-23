@@ -25,6 +25,7 @@
 //! | [`fs::tree`]          | Tree sizing that refuses protected entries            |
 //! | [`compression`]       | Optional zstd archiving of large files                |
 //! | [`log`]               | Record of what `clean` changed, and its restoration   |
+//! | [`shell`]             | Commands that `restore` prints for the user           |
 //!
 //! To support a new tool, register a recognizer in [`rules`] (or
 //! [`rules::file`](mod@rules::file) for single files); review-only hints go in
@@ -37,6 +38,7 @@ mod log;
 mod protection;
 mod rules;
 mod scan;
+mod shell;
 mod vcs;
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
