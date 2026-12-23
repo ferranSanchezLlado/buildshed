@@ -1,5 +1,5 @@
 //! Project-local Xcode build data and native MSBuild tracking logs.
-use crate::rules::{Context, Match, any, file, owner};
+use crate::rules::{Context, Match, ancestors_in_scope, any, file};
 
 /// Matches `XCBuildData` under a project-local `Build/Intermediates.noindex`.
 ///
@@ -35,6 +35,6 @@ pub(crate) fn msbuild(ctx: &Context<'_>) -> Option<Match> {
     let manifest = format!("{stem}.vcxproj");
     (file(ctx.output, "CL.read.1.tlog")
         && file(ctx.output, "CL.write.1.tlog")
-        && owner(ctx.parent, ctx.scope, &[&manifest]).is_some())
+        && ancestors_in_scope(ctx.parent, ctx.scope).any(|dir| file(dir, &manifest)))
     .then(|| Match::build("rebuild the Visual C++ project"))
 }

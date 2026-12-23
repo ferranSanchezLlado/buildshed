@@ -21,8 +21,9 @@ fn xcode_requires_generated_markers_and_project_inside_scope() {
 fn msbuild_tlog_requires_both_cl_logs_and_project_inside_scope() {
     let temp = tempdir().unwrap();
     let root = temp.path();
-    let project = root.join("App.vcxproj");
-    let output = root.join("obj/Debug/App.tlog");
+    // A name is no pattern.
+    let project = root.join("a=b.vcxproj");
+    let output = root.join("obj/Debug/a=b.tlog");
     write(&project, "");
     write(&output.join("CL.read.1.tlog"), "");
     write(&output.join("CL.write.1.tlog"), "");
