@@ -417,7 +417,17 @@ fn a_linked_exclude_file_is_not_changed_and_keeps_the_source() {
         fs::remove_file(&info).unwrap();
         fs::create_dir(&info).unwrap();
     }
-    // An absent one is created.
+    // The repository is another's, which knows nothing of this directory.
+    let theirs = tmp.path().join("theirs");
+    fs::copy(&outside, &exclude).unwrap();
+    fs::rename(root.join(".git"), &theirs).unwrap();
+    fs::write(root.join(".git"), "gitdir: ../theirs").unwrap();
+    kept(&theirs.join("info/exclude"));
+    // It does once it names it, as that of a submodule.
+    git(&root, &["config", "core.worktree", "../root"]);
+    // An absent file is created.
+    let exclude = theirs.join("info/exclude");
+    fs::remove_file(&exclude).unwrap();
     run_ok("clean", &root, COMPRESS);
     assert!(root.join("a.log.zst").exists() && exclude.exists());
 }
