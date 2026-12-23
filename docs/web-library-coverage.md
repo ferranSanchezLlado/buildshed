@@ -110,13 +110,13 @@ First page of [pub.dev popularity search](https://pub.dev/api/search?sort=popula
 
 ## Additional artifact recognizers
 
-The following tools provide concrete cache layouts beyond the ranked cohorts. Each new match uses `Match::build`, preserving the scanner's checks for nested project manifests. Marker files must be regular files; directory and intermediate path markers must not be symlinks. Git tracked/ignore checks and filesystem boundaries still apply. The signatures intentionally skip alternate layouts, manual output locations and versions without the relevant fingerprints.
+The following tools provide concrete cache layouts beyond the ranked cohorts. A nested project manifest keeps each of them. Marker files must be regular files; directory and intermediate path markers must not be symlinks. Git tracked/ignore checks and filesystem boundaries still apply. The signatures intentionally skip alternate layouts, manual output locations and versions without the relevant fingerprints.
 
 | Candidate | Required project and output markers | Scope and upstream evidence |
 |---|---|---|
 | `.parcel-cache` | Adjacent `package.json`, and `.parcelrc` or a dependency on `parcel`; cache contains `data.mdb` and `lock.mdb`. | Shared JS and CSS cache. Keep `dist`, CSS and source maps. [Parcel default options](https://github.com/parcel-bundler/parcel/blob/v2/packages/core/core/src/resolveOptions.js), [LMDB cache implementation](https://github.com/parcel-bundler/parcel/blob/v2/packages/core/cache/src/LMDBCache.js), [LMDB directory filenames](https://github.com/LMDB/lmdb/blob/mdb.master/libraries/liblmdb/mdb.c). |
 | `.next/cache/webpack` | Project `package.json`, one of `next.config.js`, `.mjs`, or `.ts`, `.next/BUILD_ID`, and cache `client-production/index.pack`. Used when the [whole `.next/`](web-caches.md) does not match. |
-| `.phpunit.cache` | Adjacent `composer.json` and `phpunit.xml` or `phpunit.xml.dist`; cache contains `test-results`. |
+| `.phpunit.cache` | Adjacent `composer.json` and `phpunit.xml`, `phpunit.dist.xml` or `phpunit.xml.dist`; cache contains `test-results`. |
 | `.jekyll-cache` | Adjacent `_config.yml`, and a `Gemfile` there or above; cache contains `.gitignore` and the `Jekyll/Cache/Jekyll--Cache` directory. |
 | `tmp/cache/bootsnap/compile-cache-iseq` | Project `Gemfile.lock` and `config/boot.rb`; sibling `load-path-cache` file; at least one two-digit lowercase hexadecimal shard directory containing a regular 14-digit lowercase hexadecimal file. |
 | `.dart_tool/build` | Project `pubspec.yaml`; cache contains `asset_graph.json` and `entrypoint/build.dart`. | Fallback when the existing `.dart_tool` rule does not already match. Keep generated source alongside application code and declared output trees. [build_runner path constants](https://github.com/dart-lang/build/blob/master/build_runner/lib/src/constants.dart), [build_runner internal files](https://pub.dev/packages/build_runner#internal-files). |

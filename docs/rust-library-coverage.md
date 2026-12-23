@@ -45,9 +45,7 @@ still applies. Do not remove arbitrary data or snapshots based on a crate name.
 
 `*.profraw` files are LLVM source-based coverage profile data and can contain
 valuable test/run data. They are review-only, never an automatic deletion
-signal. The rule exposes `cargo::review_file(&OsStr)`, which identifies this
-extension; callers must scope it to a directory with `Cargo.toml`. This is an
-advisory file filter, not Cargo build-directory evidence.
+signal, and only beside a `Cargo.toml`.
 
 ## Cargo layout reference
 
@@ -62,8 +60,8 @@ or `target/release` profile, rather than assuming they are directly under
 
 ## Rule behavior
 
-The Cargo recognizer requires an exact `target` directory name, a sibling
-`Cargo.toml`, and either `.rustc_info.json` (Cargo's rustc metadata marker) or
+The Cargo recognizer requires a `target` directory beside `Cargo.toml`, or one that the
+project's [own configuration](build-caches.md#when-projects-move-their-outputs) names, and either `.rustc_info.json` (Cargo's rustc metadata marker) or
 the complete three-marker profile layout described above.
 Evidence traversal rejects symlink components. `Cargo.lock`, `*.profdata`,
 snapshots, coverage files other than review-filtered `.profraw`, and files

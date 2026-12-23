@@ -1,13 +1,18 @@
 # Build outputs at a glance
 
+One row per output. The evidence for `node_modules/`, npm and TypeScript caches is in
+[web caches](web-caches.md) and [package stores](package-stores.md), for virtualenvs and
+pip in [Python caches](python-caches.md), and for Jekyll, Bootsnap, PHPUnit, Parcel, build_runner
+and `flutter test` in [web tools](web-library-coverage.md#additional-artifact-recognizers).
+
 | Tool | `--only` | Candidate | Evidence beyond its name |
 |---|---|---|---|
-| Make, Ninja, SCons, Meson, CMake | `object` | `.o`, `.obj` | Build description, same-directory C-family source and a relocatable ELF, Mach-O or COFF header |
+| Make, Ninja, SCons, Meson, CMake | `object` | `.o`, `.obj` | A relocatable ELF, Mach-O or COFF header, and a build description with a C-family source of the same name beside it, or with a literal target such as `obj/foo.o: src/foo.c` for an existing source |
 | Ninja / SCons | `ninja`, `scons` | `.ninja_log`, `.ninja_deps`, `.sconsign.dblite` | Project build file and recognized log, dependency or signature database contents |
-| Make (separate object directory) | `object` | `.o`, `.obj` | A literal target such as `obj/foo.o: src/foo.c`, existing same-stem source, and a relocatable object header |
 | Xcode / Visual C++ MSBuild | `xcode`, `msbuild` | `XCBuildData/`, `<project>.tlog/` | Project-local DerivedData build database and manifest, or matching `.vcxproj` and both compiler tracking logs |
 | Ant / Maven / Gradle | `java` | Individual `.class` | Java class header plus corresponding source in the project or a matching standard compiler layout |
-| CMake / Meson | `cmake`, `meson` | Build directory | Project descriptor and generated CMake metadata, or Meson `coredata.dat` and `build.ninja`. A Meson build directory under any name (such as `builddir/`) qualifies when its `meson-info/meson-info.json` records it and an in-scope ancestor holding `meson.build`, and it holds `meson-private/coredata.dat`. A dependency that CMake's FetchContent (or CPM) downloaded into `_deps/` goes with the build only if CMake's own record names a remote source and nothing has changed since: a Git clone without local changes, commits, stashes, submodules, linked worktrees, hooks or exclude rules, or an unpacked archive with nothing newer than its download stamp. On Unix, a file replaced by an older one (`cp -p`, `rsync -a`) counts as newer too, unless the whole tree was copied, or had its owner or permissions changed, since the download; on Windows it goes unnoticed. Any other project inside a build keeps it. A build that may hold settings saved by `menuconfig` stays: Zephyr (`zephyr/.config`), NuttX (`.config`) and ESP-IDF with a preset (`sdkconfig`) |
+| CMake | `cmake` | `build/`, `out/`, or [any directory](#when-projects-move-their-outputs) that its cache records | `CMakeLists.txt`, plus `CMakeCache.txt`, or `cmake_install.cmake` with CMake's own records in `CMakeFiles/`. [Downloaded dependencies](#dependencies-in-a-cmake-build) go with it only unchanged. A build that may hold settings saved by `menuconfig` stays: Zephyr (`zephyr/.config`), NuttX (`.config`) and ESP-IDF with a preset (`sdkconfig`) |
+| Meson | `meson` | `build/`, or [any directory](#when-projects-move-their-outputs) that its introspection data records | `meson.build`, plus `meson-private/coredata.dat` and, in `build/`, `build.ninja` |
 | Meson wraps | `meson` | One `subprojects/<name>/` | The hash Meson leaves in it equals that of a `[wrap-file]` with a download URL beside it, and nothing in it is newer, as for an archive of FetchContent. Clones of `[wrap-git]`, and a directory that a `[wrap-redirect]` points into, stay |
 | Bazel | `bazel` | `execroot/<workspace>/bazel-out/` under a project-local output base | Workspace path recorded by Bazel, generated status files and no server PID file; convenience symlinks are skipped |
 | Waf / xmake | `waf`, `xmake` | `build/` | `wscript` and the configuration in `c4che/`, or `xmake.lua` with `.objs/` and `.deps/`. Other output directories are not recognized |
@@ -35,9 +40,12 @@
 | Gleam | `gleam` | `build/` | `gleam.toml`, plus `packages/packages.toml`. Edits made to downloaded packages are lost, as with `node_modules/`, and so is what `gleam export` wrote |
 | Elm | `elm` | `elm-stuff/` | `elm.json`, plus the `d.dat` that the compiler writes last in a version directory |
 | Lean (Lake) | `lean` | `.lake/build/` | `lakefile.lean` or `lakefile.toml` above `.lake/`, plus the compiled `lib/` and `ir/`. Dependency checkouts in `.lake/packages/` stay; each one's own `.lake/build/` can match. A custom `buildDir` is not recognized. When `lake-manifest.json` names Mathlib, the hint starts with `lake exe cache get`, which downloads what would take hours to build |
-| Maven / sbt / Gradle | `maven`, `sbt`, `gradle` | `target/`, `build/` | Project manifest and tool-specific compiler or build metadata. Maven needs `maven-status/`, or the `maven-archiver/pom.properties` of a jar with the project's `artifactId`. A Gradle build file of another name, such as `api/api.gradle.kts`, counts below a settings file. An sbt subproject has no build file of its own: its `target/` needs `streams/` and the `zinc/*.zip` of a Scala version, and `build.sbt` with `project/build.properties` above. Kotlin-only Gradle builds qualify with `classes/kotlin/main/` and `tmp/compileKotlin/previous-compilation-data.bin`, or with `classes/kotlin/` and `kotlin/compileKotlin/cacheable/last-build.bin` with `shrunk-classpath-snapshot.bin` in `classpath-snapshot/` (Kotlin 2.4) or `cacheable/` (Kotlin 2.5). In multiplatform projects the task is `compileKotlinJvm` or the like. An APK, app bundle, `mapping.txt` or `native-debug-symbols.zip` of any variant but debug under `outputs/` keeps the directory: a new build does not reproduce what was shipped, and its crash reports need those files. So does the `.dSYM` of a Kotlin/Native release under `bin/` |
+| Maven | `maven` | `target/`, or a [configured directory](#when-projects-move-their-outputs) | `pom.xml`, plus `maven-status/`, or the `maven-archiver/pom.properties` of a jar with the project's `artifactId` |
+| sbt | `sbt` | `target/` | `build.sbt` and `streams/`. A subproject has no build file of its own: its `target/` also needs the `zinc/*.zip` of a Scala version, and `build.sbt` with `project/build.properties` above |
+| Gradle | `gradle` | `build/` | `build.gradle` or `build.gradle.kts`, or below a settings file one of another name, such as `api/api.gradle.kts`, plus the [state of a compiler](#gradle). A release for Android, or the `.dSYM` of one for Apple systems, keeps the directory |
 | sbt meta-build | `sbt` | `project/target/` | `project/build.properties`, `build.sbt` in the project above, and the meta-build's `config-classes/` and `streams/` |
-| Gradle | `gradle` | `.gradle/buildOutputCleanup/`, `.gradle/<version>/` | Settings file plus `cache.properties`, or `fileHashes/fileHashes.lock`; the rest of `.gradle` stays |
+| Gradle state | `gradle` | `.gradle/buildOutputCleanup/`, `.gradle/<version>/` | Settings file plus `cache.properties`, or `fileHashes/fileHashes.lock`; the rest of `.gradle` stays |
+| Dart | `dart` | `.dart_tool/` | `pubspec.yaml`, plus `package_config.json`, or the `pub/workspace_ref.json` of a workspace member. Databases of sqflite and the browser profile of `flutter run` keep it |
 | Flutter | `dart` | `build/` | `pubspec.yaml`, and the `.last_build_id` that Flutter writes where it assembles an app. A release for Android, Apple or desktop systems, a store archive (`.ipa`, `.xcarchive`) or debug symbols (`.dSYM`, `.symbols`) keeps the directory, as with Gradle; a web build goes |
 | Godot 4 | `godot` | `.godot/imported/` | `project.godot`, and only files that Godot named after an asset and its hash, each with the `.md5` record of its source. The import of an asset you deleted goes too. The rest of `.godot/` stays: it may hold export passwords |
 | Unity 2019.3+ | `unity` | `Library/` | `Assets/`, `Packages/manifest.json` and `ProjectSettings/ProjectVersion.txt` beside it, and LMDB headers in both `ArtifactDB` and `SourceAssetDB`. A project open in the editor (`Temp/UnityLockfile`) stays, and so does an Android release under `Library/Bee/`. What Unity does not derive from the project is lost: the window layout of older versions, the last open scene, the selected platform and its build options, edits made inside `PackageCache/`, and the import of an asset you deleted |
@@ -64,6 +72,8 @@
 | Pixi | `pixi` | One `.pixi/envs/<name>/` | `pixi.lock`, and a `conda-meta/pixi` recording this name and the manifest beside `.pixi`. Global tools in `~/.pixi/envs`, moved projects, `.pixi/config.toml` and environments with variables from `conda env config vars set` stay. Packages added by hand with `pip` are lost, as with a virtualenv |
 | PlatformIO | `platformio` | `.pio/build/` | `platformio.ini` beside `.pio`, plus the `project.checksum` that makes PlatformIO itself wipe the directory. `.pio/libdeps/` and a custom `build_dir` stay |
 | vcpkg (manifest mode) | `vcpkg` | `vcpkg_installed/` | `vcpkg.json`, plus `vcpkg/manifest-info.json` (in vcpkg-tool 2025-01-29 but not 2024-07-10) and the `vcpkg/status` database. A classic `installed/` stays |
+| Autoconf | `autoconf` | `autom4te.cache/` | `configure.ac` or `configure.in`, plus autom4te's `requests` |
+| R | `r` | `<package>.Rcheck/` | `DESCRIPTION`, plus `00check.log` |
 | VS Code tests | `vscode` | One `.vscode-test/vscode-<platform>-<x.y.z>/` | A `package.json` that depends on `@vscode/test-electron`, `@vscode/test-cli` or `vscode-test`, and the `is-complete` written after the download. Settings and extensions beside it stay, and so do Insiders builds and one holding a portable `data/` |
 | rustup | `rustup` | One `toolchains/<x.y.z>-<target>/` | See [toolchains](#toolchains-inside-a-project): the channel manifest in it is of that release |
 | elan (Lean) | `lean` | One `toolchains/leanprover--lean4---v<version>/` | See [toolchains](#toolchains-inside-a-project): its `version.h` says the same release or release candidate |
@@ -75,30 +85,45 @@
 
 | `--only` | Covers |
 |---|---|
-| `autoconf` | `autom4te.cache/` |
-| `bazel`, `buck2`, `cabal`, `cmake`, `dune`, `elm`, `fpm`, `gleam`, `lean`, `leiningen`, `meson`, `mill`, `purescript`, `rescript`, `shadow-cljs`, `stack`, `waf`, `xcode`, `xmake`, `msbuild`, `zig` | The build outputs above, and Lean toolchains |
 | `cargo` | `target/`, a configured target directory, or the intermediate cache of a split build. Without an ordinary build, also a tagged target directory within `target/`, such as `llvm-cov-target/` or that of `cargo fuzz coverage`, which only the same tool brings back |
-| `cdk`, `cocoapods`, `pixi`, `platformio`, `vcpkg` | The outputs above |
 | `dart` | `.dart_tool/`, also of workspace members, Flutter `build/`, build_runner and Flutter test caches |
-| `dotnet` | Restored `obj/`, and `bin/` |
 | `go` | Programs built from the module they are in, and `vendor/`, but not those of Go itself. A module cache (`pkg/mod/`) stays, contents included |
-| `gradle`, `maven`, `sbt` | JVM build outputs and Gradle distributions above |
-| `esp-idf` | Downloaded components |
-| `godot` | `.godot/imported/` |
 | `java`, `ninja`, `object`, `scons`, `typescript` | Individual generated files (`.class`, Ninja logs, objects, `.sconsign.dblite`, `.tsbuildinfo`) |
-| `julia`, `pre-commit`, `terraform` | The caches above |
-| `snakemake` | Conda environments of a workflow |
-| `sphinx` | Built HTML documentation and its doctrees |
-| `rustup`, `vscode` | Rust toolchains and VS Code downloads inside a project |
-| `mix`, `rebar3` | Elixir and Erlang compiled apps, and Hex packages in `deps/` |
 | `node` | `node_modules/` (npm, pnpm, Bun, Deno, and Yarn including `nodeLinker: pnpm` since 4.17), project npm and Yarn caches and pnpm stores, Turborepo, Angular, Parcel, Next.js, Vite and bundler caches, and the outputs of web frameworks and monorepo tools above |
 | `php` | Composer `vendor/`, the PHPUnit cache and Symfony's |
 | `python` | Virtualenvs, `__pycache__/`, pytest, mypy and Ruff caches, pip wheel caches, tox and nox environments |
-| `r` | `*.Rcheck/` |
 | `ruby` | Installed bundles, Jekyll and Bootsnap caches |
-| `swift` | SwiftPM `.build/` |
-| `unity` | `Library/` |
 | `worktree` | Inactive linked Git worktrees |
+| Any other name in the table above | The outputs there |
+
+### Dependencies in a CMake build
+
+What FetchContent (or CPM) downloaded into `_deps/` goes with the build only if CMake's own
+record names a remote source and nothing has changed since:
+
+- a Git clone has no local changes, commits, stashes, submodules, linked worktrees, hooks or
+  exclude rules;
+- in an unpacked archive, nothing is newer than its download stamp. On Unix, a file replaced
+  by an older one (`cp -p`, `rsync -a`) counts as newer too, unless the whole tree was copied,
+  or had its owner or permissions changed, since the download; on Windows it goes unnoticed.
+
+Any other project inside a build keeps it.
+
+### Gradle
+
+Any one of these shows that Gradle compiled into `build/`:
+
+| Compiler | In `build/` |
+|---|---|
+| Android | `intermediates/` |
+| Any that generates sources | `generated/sources/` |
+| Java | `classes/java/main/` and `tmp/compileJava/previous-compilation-data.bin` |
+| Kotlin before 2.4 | `classes/kotlin/main/` and `tmp/compileKotlin/previous-compilation-data.bin` |
+| Kotlin 2.4 and later | `classes/kotlin/`, and in `kotlin/compileKotlin/` (`compileKotlinJvm/` or the like in multiplatform projects) `cacheable/last-build.bin` with a `shrunk-classpath-snapshot.bin` in `classpath-snapshot/` (2.4) or `cacheable/` (2.5) |
+
+An APK, app bundle, `mapping.txt` or `native-debug-symbols.zip` of any variant but debug under
+`outputs/` keeps the directory: a new build does not reproduce what was shipped, and its crash
+reports need those files. So does the `.dSYM` of a Kotlin/Native release under `bin/`.
 
 ### .NET
 
