@@ -263,7 +263,7 @@ also after the tree has moved.
   [npm](docs/web-caches.md#an-npm-install-without-a-lockfile).
 - **Archives.** An archive is removed once its file is unpacked and on disk. A file
   that exists is never replaced: if its archive exists too, both stay and are listed
-  as `KEPT`. An archive that has gained links, permissions or attributes the file
+  as `KEPT`, and `--check` still tests the archive. An archive that has gained links, permissions or attributes the file
   would not keep stays too. After a problem, such as a damaged archive, the rest go
   on, and `restore` ends with the errors and a non-zero status. An archive or a saved list
   of versions that is gone is listed as `MISSING`.

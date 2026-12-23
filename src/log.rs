@@ -346,10 +346,10 @@ impl Changes {
 pub(crate) struct Restore {
     /// Where the log lies.
     root: PathBuf,
-    /// Files, relative to the root, that exist only as their archive.
+    /// The files, relative to the root, that have an archive, and their sizes, if recorded.
+    archives: BTreeMap<PathBuf, Option<u64>>,
+    /// Those of them that exist only as their archive.
     pub(crate) archived: Vec<PathBuf>,
-    /// The original size of each, if recorded.
-    sizes: BTreeMap<PathBuf, u64>,
     /// Files that are gone together with their archive.
     missing: Vec<PathBuf>,
     /// The list of versions of each output that is gone, relative to the root.
@@ -446,11 +446,13 @@ impl Restore {
             }
         };
         let (mut archived, mut missing, mut left) = (Vec::new(), Vec::new(), Vec::new());
-        let mut sizes = BTreeMap::new();
+        let mut archives = BTreeMap::new();
         for (path, bytes) in changes.compressed {
-            let Some(unpacked) = exists(&path) else {
+            if exists(&path).is_none() {
                 continue;
-            };
+            }
+            // Not a directory of that name, or a link that leads nowhere.
+            let unpacked = root.join(&path).is_file();
             match exists(&compression::destination(&path)) {
                 Some(true) => {}
                 Some(false) if !unpacked && bytes.is_some() => {
@@ -463,9 +465,9 @@ impl Restore {
                 let advice = "and its archive both exist; delete the one you do not need";
                 writeln!(left, "KEPT      {path:?} {advice}")?;
             } else {
-                sizes.extend(bytes.map(|bytes| (path.clone(), bytes)));
-                archived.push(path);
+                archived.push(path.clone());
             }
+            archives.insert(path, bytes);
         }
         // Commands spell the root as the user did: Git rejects `\\?\` paths.
         let shown = std::path::absolute(given)?;
@@ -553,8 +555,8 @@ impl Restore {
         }
         Ok(Self {
             root: root.to_owned(),
+            archives,
             archived,
-            sizes,
             missing,
             lists,
             left,
@@ -573,8 +575,7 @@ impl Restore {
         for batch in self.archived.chunks(BATCH) {
             let extracted = batch.par_iter().map(|path| {
                 let archive = compression::destination(&self.root.join(path));
-                extract(&archive, self.sizes.get(path).copied())
-                    .map(|unpacked| (path, archive, unpacked))
+                extract(&archive, self.archives[path]).map(|unpacked| (path, archive, unpacked))
             });
             let mut unpacked = Vec::new();
             for (path, result) in batch.iter().zip(extracted.collect::<Vec<_>>()) {
@@ -621,13 +622,13 @@ impl Restore {
     /// # Errors
     /// Everything that is damaged or missing, or that cannot be read.
     pub(crate) fn check(mut self, mut out: impl Write) -> Result<()> {
-        for batch in self.archived.chunks(BATCH) {
-            let tested = batch.par_iter().map(|path| -> Result<()> {
+        for batch in Vec::from_iter(&self.archives).chunks(BATCH) {
+            let tested = batch.par_iter().map(|(path, bytes)| -> Result<()> {
                 let archive = compression::destination(&self.root.join(path));
                 archive_stamp(&archive)?;
-                test(&archive, self.sizes.get(path).copied())
+                test(&archive, **bytes)
             });
-            for (path, result) in batch.iter().zip(tested.collect::<Vec<_>>()) {
+            for ((path, _), result) in batch.iter().zip(tested.collect::<Vec<_>>()) {
                 match result {
                     Ok(()) => writeln!(out, "OK        {path:?}")?,
                     Err(error) => {
@@ -639,7 +640,7 @@ impl Restore {
         }
         self.report_missing(&mut out)?;
         if self.problems.is_empty() {
-            let archives = plural(self.archived.len(), "archive", "archives");
+            let archives = plural(self.archives.len(), "archive", "archives");
             let lists = plural(self.lists.len(), "list of versions", "lists of versions");
             writeln!(out, "Checked {archives} and {lists}, nothing wrong.")?;
         }

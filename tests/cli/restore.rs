@@ -270,7 +270,9 @@ fn a_lost_or_damaged_archive_is_noticed_and_a_check_changes_nothing() {
         command.args(["restore", "--check"]).arg(root);
         command.output().unwrap()
     };
-    let names = ["cut", "deleted", "good", "lost", "other", "unpacked"];
+    let names = [
+        "back", "cut", "deleted", "good", "lost", "other", "taken", "unpacked",
+    ];
     for name in names {
         write(&root.join(name), data());
     }
@@ -279,10 +281,17 @@ fn a_lost_or_damaged_archive_is_noticed_and_a_check_changes_nothing() {
     assert!(check().status.success());
 
     let archive = |name: &str| root.join(format!("{name}.zst"));
-    let damaged = fs::read(archive("cut")).unwrap();
-    fs::write(archive("cut"), &damaged[..damaged.len() - 1]).unwrap();
+    let whole = fs::read(archive("cut")).unwrap();
+    for name in ["back", "cut"] {
+        fs::write(archive(name), &whole[..whole.len() - 1]).unwrap();
+    }
+    write(&root.join("back"), data());
     fs::write(archive("other"), zstd::encode_all(&b"x"[..], 1).unwrap()).unwrap();
     fs::remove_file(archive("lost")).unwrap();
+    // Neither directory is the file.
+    for name in ["lost", "taken"] {
+        fs::create_dir(root.join(name)).unwrap();
+    }
     fs::rename(archive("unpacked"), root.join("elsewhere")).unwrap();
     write(&root.join("unpacked"), data());
     // Only planned, as after an interrupted run, and deleted since.
@@ -294,8 +303,8 @@ fn a_lost_or_damaged_archive_is_noticed_and_a_check_changes_nothing() {
 
     let output = check();
     assert!(!output.status.success());
-    let expected =
-        "DAMAGED   \"cut\"\nOK        \"good\"\nDAMAGED   \"other\"\nMISSING   \"lost\"\n";
+    let expected = "DAMAGED   \"back\"\nDAMAGED   \"cut\"\nOK        \"good\"\n\
+        DAMAGED   \"other\"\nOK        \"taken\"\nMISSING   \"lost\"\n";
     let list = format!(
         "MISSING   {:?}\n",
         Path::new(".buildshed/saved/1-venv.txt")
@@ -314,6 +323,7 @@ fn a_lost_or_damaged_archive_is_noticed_and_a_check_changes_nothing() {
     assert_eq!(fs::read(root.join("good")).unwrap(), data());
     // One of another size is not the archive of this file.
     assert!(archive("other").exists() && !root.join("other").exists());
+    assert!(archive("taken").exists() && root.join("taken").is_dir());
 }
 
 #[test]
