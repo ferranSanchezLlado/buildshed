@@ -159,7 +159,7 @@ mod bulk {
             forkattr: 0,
         };
         // Entries are 4-byte aligned; 32 KiB holds a few hundred of them.
-        let mut buffer = vec![0_u8; 32 * 1024];
+        let mut buffer = [0_u8; 32 * 1024];
         // APFS counts every entry as a link, besides the two of the directory itself.
         let expected = file.metadata()?.nlink().checked_sub(2);
         let mut names = Names::new();

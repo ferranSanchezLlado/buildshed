@@ -83,7 +83,7 @@ pub(super) fn recognize(ctx: &Context<'_>) -> crate::Result<Option<Match>> {
 /// Exact PROJECT/.julia/compiled/vMAJOR.MINOR/Package shape.
 fn project_layout(output: &Path) -> Option<(&Path, &str, &str)> {
     let package = output.file_name()?.to_str()?;
-    if !valid_package_name(package) || !output.symlink_metadata().ok()?.is_dir() {
+    if !valid_package_name(package) {
         return None;
     }
     let version = output.parent()?.file_name()?.to_str()?;
