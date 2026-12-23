@@ -78,9 +78,10 @@ const WORKSPACES: &[(&str, &str, &str)] = &[
     ),
 ];
 
-/// What npm, Yarn and common tools keep in the `node_modules` of a member beside
+/// What Finder, npm, Yarn and common tools keep in the `node_modules` of a member beside
 /// packages. No package starts with a dot.
 const HIDDEN: &[&str] = &[
+    ".DS_Store",
     ".astro",
     ".bin",
     ".cache",
