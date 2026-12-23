@@ -62,6 +62,14 @@ const INSTALLS: &[(&str, &[&str], &str)] = &[
 /// npm's own record of what it installed, inside `node_modules`.
 pub(crate) const HIDDEN_LOCK: &str = ".package-lock.json";
 
+/// Where a manifest or a record names the packages that it needs.
+const DEPENDENCIES: [&str; 4] = [
+    "dependencies",
+    "devDependencies",
+    "optionalDependencies",
+    "peerDependencies",
+];
+
 /// The hint for an install without a lockfile, which goes only because `clean`
 /// saves [`HIDDEN_LOCK`] first.
 pub(crate) const UNLOCKED: &str = "npm install, with the versions that clean saves";
@@ -224,7 +232,8 @@ pub(crate) fn recognize(ctx: &Context<'_>) -> crate::Result<Option<Match>> {
 
 /// Requires what npm itself does before it trusts [`HIDDEN_LOCK`] (`assertNoNewer`
 /// in `@npmcli/arborist`): no package is missing, unlisted, or newer than that file.
-/// Local packages must also lie in the project, where they stay.
+/// Local packages must also lie in the project, where they stay, and something must
+/// ask for each package: npm would not install those added with `--no-save` again.
 fn hidden_lock_is_current(project: &Path, output: &Path) -> Option<()> {
     let path = output.join(HIDDEN_LOCK);
     let lock = read_json(&path, STATE_LIMIT)?;
@@ -271,9 +280,26 @@ fn hidden_lock_is_current(project: &Path, output: &Path) -> Option<()> {
             .and_then(|url| url.strip_prefix("file:"));
         archive.is_none_or(|path| plain_relative(Path::new(path)) && file(project, path))
     };
+    let manifest = read_json(&project.join("package.json"), 1024 * 1024)?;
+    let wanted: HashSet<_> = packages
+        .values()
+        .chain([&manifest])
+        .flat_map(|package| {
+            DEPENDENCIES
+                .iter()
+                .filter_map(|kind| package[kind].as_object())
+        })
+        .flat_map(|names| names.keys().map(String::as_str))
+        .collect();
+    let asked = |name: &str, package: &serde_json::Value| {
+        package["link"] == true
+            || name
+                .rsplit_once("node_modules/")
+                .is_none_or(|(_, name)| wanted.contains(name))
+    };
     let mut packages = packages.iter();
     packages
-        .all(|(name, package)| seen.contains(name) && kept(package))
+        .all(|(name, package)| seen.contains(name) && kept(package) && asked(name, package))
         .then_some(())
 }
 

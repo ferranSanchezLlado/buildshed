@@ -16,14 +16,18 @@ fn virtualenv(project: &Path) {
 
 /// An npm install without a lockfile, which records `packages`.
 fn install(project: &Path, packages: &str) {
-    write(&project.join("package.json"), "{}");
+    write(
+        &project.join("package.json"),
+        r#"{"dependencies":{"ms":"*"}}"#,
+    );
     write(&project.join("node_modules/ms/index.js"), "x");
     write(&project.join("node_modules/@a/b/index.js"), "x");
     let lock = format!(r#"{{"packages":{{{packages}}}}}"#);
     write(&project.join("node_modules/.package-lock.json"), lock);
 }
 
-const PACKAGES: &str = r#""node_modules/ms":{"version":"2.0.0"},"node_modules/@a/b":{}"#;
+const PACKAGES: &str = r#""node_modules/ms":{"version":"2.0.0","dependencies":{"@a/b":"*"}},
+"node_modules/@a/b":{}"#;
 
 #[test]
 fn a_moved_tree_restores_the_versions_of_a_virtualenv() {
@@ -114,6 +118,10 @@ fn an_npm_install_without_a_lockfile_goes_only_if_its_record_is_current() {
     write(&root.join("web/yarn.lock"), "");
     assert!(candidates(&root).is_empty());
     fs::remove_file(root.join("web/yarn.lock")).unwrap();
+    // npm would not install again what nothing asks for.
+    write(&root.join("web/package.json"), "{}");
+    assert!(candidates(&root).is_empty());
+    install(&root.join("web"), PACKAGES);
     assert_eq!(candidates(&root).len(), 1);
     let lock = modules.join(".package-lock.json");
     let set_time = |time| {

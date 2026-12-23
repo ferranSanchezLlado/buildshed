@@ -40,7 +40,9 @@ which is a candidate only if:
 - npm itself would still trust the record: every package directory is in it, none is
   missing, and none is newer than it. A tool that has created `node_modules/.cache` since
   the install made it out of date, so that install stays;
-- local packages, linked or from an archive, lie inside the project.
+- local packages, linked or from an archive, lie inside the project;
+- `package.json` or another package asks for each one. npm would not install those added
+  with `--no-save` again.
 
 `restore` prints the way back: the copy becomes `package-lock.json`, then
 `npm install --package-lock=true`. Not `npm ci`, which refuses the copy (`EUSAGE`) if a
