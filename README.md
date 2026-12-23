@@ -238,7 +238,8 @@ also after the tree has moved. A `.buildshedkeep` does not stop it.
   is never replaced: if its archive exists too, both stay and are listed as `KEPT`. After a
   problem, the rest go on, and `restore` ends with the errors and a non-zero status.
 - **Losses.** An archive or a saved list of versions that is gone is listed as `MISSING`, and
-  a list that is cut short as `DAMAGED`, also if you answer no.
+  a list that is cut short as `DAMAGED`, also if you answer no. An archive stays as
+  `BLOCKED` while something else, such as a directory, has the name of its file.
 - **Commands.** `restore` prints commands and never runs them. They come from the log, so
   read them first if the tree came from someone else. A path or branch that cannot
   be quoted safely gets no command.
