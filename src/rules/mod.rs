@@ -948,6 +948,13 @@ fn plain_relative(path: &Path) -> bool {
     !path.as_os_str().is_empty() && path.components().all(|c| matches!(c, Component::Normal(_)))
 }
 
+/// `path` as tools write it: on Windows, scanned paths are verbatim (`\\?\C:\…`).
+fn plain(path: &Path) -> &Path {
+    path.to_str()
+        .and_then(|path| path.strip_prefix(r"\\?\"))
+        .map_or(path, Path::new)
+}
+
 /// Yields `start` and its ancestors while they remain within `scope`, inclusive.
 fn ancestors_in_scope<'a>(start: &'a Path, scope: &Path) -> impl Iterator<Item = &'a Path> {
     start

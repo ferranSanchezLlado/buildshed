@@ -2,7 +2,7 @@
 use crate::fs::EntryMetadata;
 use crate::protection::Protection;
 use crate::rules::{
-    Context, Match, any, file, holds, layout, plain_relative, read_text, regular_relative,
+    Context, Match, any, file, holds, layout, plain, plain_relative, read_text, regular_relative,
 };
 use crate::vcs::worktrees::untouched_clone;
 use std::{path::Path, time::SystemTime};
@@ -123,13 +123,6 @@ fn origin(build: &Path, record: &str, key: &str, source: &Path) -> Option<String
     let remote =
         origin.contains("://") && !origin.starts_with("file:") || origin.starts_with("git@");
     (remote && Path::new(value("source_dir=")?) == plain(source)).then(|| origin.to_owned())
-}
-
-/// `path` as tools write it: on Windows, scanned paths are verbatim (`\\?\C:\…`).
-fn plain(path: &Path) -> &Path {
-    path.to_str()
-        .and_then(|path| path.strip_prefix(r"\\?\"))
-        .map_or(path, Path::new)
 }
 
 #[cfg(test)]

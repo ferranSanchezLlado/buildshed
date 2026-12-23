@@ -1,7 +1,7 @@
 //! Meson build directories under any name, by what their introspection records.
 use crate::fs::{EntryMetadata, tree};
 use crate::protection::Protection;
-use crate::rules::{Context, Match, ancestors_in_scope, file, read_json, read_text};
+use crate::rules::{Context, Match, ancestors_in_scope, file, plain, read_json, read_text};
 use sha2::{Digest, Sha256};
 use std::path::Path;
 
@@ -21,12 +21,12 @@ pub(crate) fn configured(ctx: &Context<'_>) -> Option<Match> {
     }
     let json = read_json(&ctx.output.join(info), 256 * 1024)?;
     let recorded = |key| json.get("directories")?.get(key)?.as_str().map(Path::new);
-    if recorded("build")? != ctx.output {
+    if recorded("build")? != plain(ctx.output) {
         return None;
     }
     let source = recorded("source")?;
     ancestors_in_scope(ctx.parent, ctx.scope)
-        .any(|dir| dir == source && file(dir, "meson.build"))
+        .any(|dir| plain(dir) == source && file(dir, "meson.build"))
         .then(|| Match::build(HINT))
 }
 
@@ -77,8 +77,8 @@ mod tests {
         serde_json::json!({
             "meson_version": {"full": "1.0.1", "major": 1, "minor": 0, "patch": 1},
             "directories": {
-                "source": source,
-                "build": build,
+                "source": plain(source),
+                "build": plain(build),
                 "info": build.join("meson-info"),
             },
             "introspection": {"version": {"full": "1.0.0"}, "information": {}},
@@ -91,7 +91,9 @@ mod tests {
     #[test]
     fn custom_build_dir_records_itself_and_an_in_scope_source() {
         let tmp = tempdir().unwrap();
-        let project = tmp.path().join("inih");
+        // As scanned: verbatim on Windows, unlike what Meson writes.
+        let root = tmp.path().canonicalize().unwrap();
+        let project = root.join("inih");
         let output = project.join("builddir");
         fs::create_dir_all(output.join("meson-info")).unwrap();
         fs::create_dir_all(output.join("meson-private")).unwrap();
@@ -109,11 +111,11 @@ mod tests {
         assert!(configured(&context(&output)).is_none());
 
         // Near misses: a source elsewhere, another build dir, no source manifest.
-        let elsewhere = tmp.path().join("other");
+        let elsewhere = root.join("other");
         fs::create_dir_all(&elsewhere).unwrap();
         fs::write(elsewhere.join("meson.build"), "").unwrap();
         fs::write(&json, info(&elsewhere, &output)).unwrap();
-        assert!(configured(&context(tmp.path())).is_none());
+        assert!(configured(&context(&root)).is_none());
         fs::write(&json, info(&project, &project.join("build"))).unwrap();
         assert!(configured(&context(&project)).is_none());
         fs::write(&json, info(&project, &output)).unwrap();
