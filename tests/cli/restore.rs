@@ -316,6 +316,22 @@ fn a_lost_or_damaged_archive_is_noticed_and_a_check_changes_nothing() {
     assert!(archive("other").exists() && !root.join("other").exists());
 }
 
+#[test]
+fn a_file_stays_unless_its_archive_is_recorded() {
+    let tmp = tempdir().unwrap();
+    let root = tmp.path();
+    write(&root.join("a.csv"), data());
+    fs::create_dir(root.join(".buildshed")).unwrap();
+    // Room for the plan, but not for what became of it.
+    let full = fs::File::create(log(root)).unwrap();
+    full.set_len((64 << 20) - 60).unwrap();
+    let output = run("clean", root, COMPRESS);
+    let stderr = text(&output.stderr);
+    assert!(!output.status.success() && stderr.contains("the log is full"));
+    assert!(!stderr.contains("nothing changed"), "{stderr}");
+    assert_eq!(fs::read(root.join("a.csv")).unwrap(), data());
+}
+
 #[cfg(unix)]
 #[test]
 fn an_archive_replaced_while_it_is_unpacked_stays() {

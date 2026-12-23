@@ -220,16 +220,6 @@ impl Plan {
             let (batch, tail) = rest.split_at(length);
             rest = tail;
             let (done, result) = self.compress(batch);
-            let archived = done.iter().filter(|(_, archive)| archive.is_some());
-            let archived = archived.map(|(item, _)| Record::Archived {
-                path: item.path.as_path().into(),
-                bytes: item.stamp.bytes,
-            });
-            let mut archived = archived.peekable();
-            let recorded = match archived.peek() {
-                Some(_) => log::append(&self.scope.root, archived),
-                None => Ok(()),
-            };
             for (item, archive_bytes) in done {
                 let path = item.path.as_path();
                 report.emit(match archive_bytes {
@@ -243,7 +233,6 @@ impl Plan {
                 })?;
             }
             result?;
-            recorded?;
         }
         report.emit(Event::CleanSummary {
             deleted,
@@ -375,6 +364,18 @@ impl Plan {
         };
         if let Err(error) = sync() {
             return (done, Err(format!("syncing archives: {error}").into()));
+        }
+        // Before the sources go, so that no crash leaves the loss of an archive unnoticed.
+        let archived = published.iter().filter(|(_, file)| file.is_some());
+        let archived = archived.map(|(item, _)| Record::Archived {
+            path: item.path.as_path().into(),
+            bytes: item.stamp.bytes,
+        });
+        let mut archived = archived.peekable();
+        if archived.peek().is_some()
+            && let Err(error) = log::append(&self.scope.root, archived)
+        {
+            return (done, Err(error));
         }
         // Asked again, as a file may have been added to Git during the slow sync.
         let verified = VerifiedWorktrees::default();

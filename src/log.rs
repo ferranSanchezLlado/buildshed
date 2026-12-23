@@ -4,7 +4,7 @@
 //! ```text
 //! clean    confirm ─▶ list installed versions in .buildshed/saved/, fsync
 //!                  ─▶ append the whole plan to .buildshed/log.jsonl, fsync ─▶ change
-//!          each batch of archives done ─▶ append which files are gone
+//!          each batch of archives durable ─▶ append their sizes, fsync ─▶ remove the files
 //! restore  read the log ─▶ compare with the disk ─▶ confirm
 //!                       ─▶ unpack, record ─▶ say what is left
 //! ```
@@ -92,7 +92,7 @@ pub(crate) enum Record<'a> {
     Compressed {
         path: PathRecord<'a>,
     },
-    /// The file went, and only its archive is left.
+    /// The archive is durable, so the file goes next.
     Archived {
         path: PathRecord<'a>,
         /// Of the file, not of its archive.
@@ -270,7 +270,7 @@ fn logs_below(dir: &Path, depth: usize) -> Vec<PathBuf> {
 /// The last change of each kind to each path.
 #[derive(Default)]
 struct Changes {
-    /// The size of each file that is known to have gone, not only planned to.
+    /// The size of each file that has an archive, not only a plan for one.
     compressed: BTreeMap<PathBuf, Option<u64>>,
     /// The hint, `made_with` and `saved` of each output.
     deleted: BTreeMap<PathBuf, (String, Option<String>, Option<String>)>,
