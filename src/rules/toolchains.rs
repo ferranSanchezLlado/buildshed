@@ -4,7 +4,7 @@
 //! tool installs again under the same name may differ for `stable`, `nightly`
 //! or a custom toolchain, so those are not recognized.
 use super::{
-    Context, Match, ancestors_in_scope, any, digits, directory, file, is_home,
+    Context, Match, ancestors_in_scope, any, digits, directory, file, holds_only, is_home,
     javascript::node::package_has_dependency, layout, read_text,
 };
 use crate::protection::Protection;
@@ -128,9 +128,7 @@ pub(super) fn gradle(ctx: &Context<'_>) -> Option<Match> {
     // Gradle reads settings and scripts of its user from here too.
     let unpacked = ctx.output.join(unpacked);
     let customized = file(&unpacked, "gradle.properties")
-        || !std::fs::read_dir(unpacked.join("init.d")).is_ok_and(|mut dir| {
-            dir.all(|item| item.is_ok_and(|item| item.file_name() == "readme.txt"))
-        });
+        || !holds_only(&unpacked.join("init.d"), |name| name == "readme.txt");
     let manifests = ["gradle/wrapper/gradle-wrapper.properties"];
     Some(
         install(

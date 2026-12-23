@@ -1,5 +1,5 @@
 //! Composer dependency installs, PHPUnit result caches and Symfony's cache.
-use super::{Context, Match, all, any, file, holds, owner, read_json};
+use super::{Context, Match, all, any, file, holds, holds_only, owner, read_json};
 use crate::protection::Protection;
 use std::{
     collections::HashSet,
@@ -166,18 +166,10 @@ fn only_installed_packages(vendor: &Path) -> bool {
         }
     }
     let expected = |path: &str| expected.contains(&path.to_ascii_lowercase());
-    let names = |dir: &Path| -> std::io::Result<Vec<String>> {
-        std::fs::read_dir(dir)?
-            .map(|entry| Ok(entry?.file_name().to_string_lossy().into_owned()))
-            .collect()
-    };
     // Only a directory can be listed, so any other file at the top fails here.
-    let known = |top: &String| {
-        expected(top)
-            || names(&vendor.join(top))
-                .is_ok_and(|names| names.iter().all(|name| expected(&format!("{top}/{name}"))))
-    };
-    names(vendor).is_ok_and(|names| names.iter().all(known))
+    holds_only(vendor, |top| {
+        expected(top) || holds_only(&vendor.join(top), |name| expected(&format!("{top}/{name}")))
+    })
 }
 
 /// Reads `config.vendor-dir` from `composer.json`, defaulting to `vendor`.

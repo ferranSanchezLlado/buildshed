@@ -1039,6 +1039,13 @@ fn holds(dir: &Path, wanted: impl Fn(&Path) -> bool + Copy, depth: u8) -> bool {
     })
 }
 
+/// Tests that `dir` can be listed and that every name in it is `known`.
+fn holds_only(dir: &Path, known: impl Fn(&str) -> bool) -> bool {
+    std::fs::read_dir(dir).is_ok_and(|mut entries| {
+        entries.all(|entry| entry.is_ok_and(|entry| entry.file_name().to_str().is_some_and(&known)))
+    })
+}
+
 /// Reads a regular UTF-8 file of at most `limit` bytes.
 fn read_text(path: &Path, limit: u64) -> Option<String> {
     String::from_utf8(read_regular(path, limit)?).ok()
