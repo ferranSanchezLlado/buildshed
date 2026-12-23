@@ -55,13 +55,15 @@ CANDIDATE    17.3 MiB  347 small outputs like "flask/tests/__pycache__"  [rebuil
 
 | Area | Examples |
 |---|---|
-| Rust, PHP, Go | Cargo `target/` and split build caches, Composer `vendor/`, Go `vendor/` and programs |
-| JavaScript | `node_modules/` (npm, pnpm, Yarn, Bun, Deno), Next.js `.next/`, Nitro `.output/`, VitePress, Docusaurus and Storybook sites, Gatsby, React Router, Serverless, Rush, moon, wireit, Turborepo, Angular and bundler caches, project-local npm caches, `.tsbuildinfo` |
-| Python | Virtualenvs, `__pycache__/`, pytest, mypy and Ruff caches, tox and nox environments, pip wheel caches |
-| JVM and .NET | Maven, Gradle and sbt outputs, individual `.class` files, .NET `bin/` and `obj/` |
-| C and C++ | CMake and Meson build directories, Ninja and SCons logs, relocatable objects beside their source |
-| Others | Bazel, Buck2, Waf, xmake, Zig, Mix, rebar3, Dune, Cabal, Stack, Leiningen, shadow-cljs, PureScript, ReScript, Elm, Gleam, Mill, fpm, Lean, SwiftPM, Dart, Julia, Terraform, pre-commit, Xcode, MSBuild, AWS CDK, CocoaPods, Pixi, Snakemake, Sphinx, PlatformIO, vcpkg, Godot, Unity, ESP-IDF |
-| Toolchains in a project | Rust (rustup), Lean (elan) and Gradle releases, VS Code downloaded for extension tests |
+| Rust, Go, PHP | Cargo `target/`, Go programs and `vendor/`, Composer `vendor/` |
+| JavaScript | `node_modules/` of npm, pnpm, Yarn, Bun and Deno, builds and caches of Next.js, Nuxt, Vite, Storybook, Turborepo and others |
+| Python | Virtualenvs, `__pycache__/`, pytest, mypy and Ruff caches, tox and nox environments |
+| JVM and .NET | Maven, Gradle and sbt builds, .NET `bin/` and `obj/` |
+| C and C++ | CMake and Meson build directories, object files beside their source |
+| Apps and games | Flutter, Xcode, CocoaPods, Unity, Godot |
+| Other languages | Clojure, Dart, Elixir, Elm, Erlang, Fortran, Gleam, Haskell, Julia, Lean, OCaml, PureScript, R, ReScript, Ruby, Swift, Zig |
+| Other tools | Bazel, Buck2, Terraform, AWS CDK, Sphinx, Pixi, Snakemake, vcpkg, PlatformIO, ESP-IDF and more |
+| Toolchains in a project | Exact releases of Rust, Lean and Gradle, and VS Code downloaded for extension tests |
 | Git | Clean, branch-backed linked worktrees, including ones outside the scan root when it contains their owning repository |
 
 Each rule needs what the tool itself writes, and usually a project manifest, not
