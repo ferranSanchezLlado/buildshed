@@ -26,8 +26,8 @@ fn install(project: &Path, packages: &str) {
     write(&project.join("node_modules/.package-lock.json"), lock);
 }
 
-const PACKAGES: &str = r#""node_modules/ms":{"version":"2.0.0","dependencies":{"@a/b":"*"}},
-"node_modules/@a/b":{}"#;
+const PACKAGES: &str = r#""node_modules/ms":{"resolved":"https://x.org/ms","dependencies":{"@a/b":"*"}},
+"node_modules/@a/b":{"resolved":"https://x.org/b"}"#;
 
 #[test]
 fn a_moved_tree_restores_the_versions_of_a_virtualenv() {
@@ -107,12 +107,20 @@ fn an_npm_install_without_a_lockfile_goes_only_if_its_record_is_current() {
     let tmp = tempdir().unwrap();
     let root = tmp.path().canonicalize().unwrap();
     let modules = root.join("web/node_modules");
-    let unlisted = r#""node_modules/ms":{}"#;
-    let missing = format!(r#"{PACKAGES},"node_modules/gone":{{}}"#);
-    let archive = format!(r#"{PACKAGES},"node_modules/ms":{{"resolved":"file:gone.tgz"}}"#);
-    for packages in [unlisted, &missing, &archive] {
-        install(&root.join("web"), packages);
-        assert!(candidates(&root).is_empty(), "{packages}");
+    write(&root.join("web/dist/b.tgz"), "");
+    for change in [
+        // Missing, from an archive in an output, and put there by hand.
+        r#""node_modules/ms/node_modules/@a/b":{}"#,
+        r#""node_modules/@a/b":{"resolved":"file:dist/b.tgz"}"#,
+        r#""node_modules/@a/b":{}"#,
+        // npm would not install again what only itself or an optional peer asks for.
+        r#""node_modules/ms":{"resolved":"https://x.org/ms"},
+"node_modules/@a/b":{"resolved":"https://x.org/b","dependencies":{"@a/b":"*"}}"#,
+        r#""node_modules/ms":{"resolved":"https://x.org/ms","peerDependencies":{"@a/b":"*"},
+"peerDependenciesMeta":{"@a/b":{"optional":true}}}"#,
+    ] {
+        install(&root.join("web"), &format!("{PACKAGES},{change}"));
+        assert!(candidates(&root).is_empty(), "{change}");
     }
     for unlisted in ["other/index.js", ".pnpm_patches/ms/index.js", "notes.txt"] {
         write(&modules.join(unlisted), "");
@@ -125,9 +133,6 @@ fn an_npm_install_without_a_lockfile_goes_only_if_its_record_is_current() {
     write(&root.join("web/yarn.lock"), "");
     assert!(candidates(&root).is_empty());
     fs::remove_file(root.join("web/yarn.lock")).unwrap();
-    // npm would not install again what nothing asks for.
-    write(&root.join("web/package.json"), "{}");
-    assert!(candidates(&root).is_empty());
     install(&root.join("web"), PACKAGES);
     assert_eq!(candidates(&root).len(), 1);
     let lock = modules.join(".package-lock.json");

@@ -1,11 +1,11 @@
 //! Node.js dependency installs and selected bundler caches.
 use crate::protection::Protection;
 use crate::rules::{
-    Context, Match, all, any, directory, file, holds, layout, lower_hex, owner, plain_relative,
-    read_json, read_text,
+    Context, Match, all, any, directory, file, holds, layout, lower_hex, owner, read_json,
+    read_text,
 };
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     ffi::OsStr,
     fs, io,
     path::{MAIN_SEPARATOR, Path},
@@ -232,8 +232,9 @@ pub(crate) fn recognize(ctx: &Context<'_>) -> crate::Result<Option<Match>> {
 
 /// Requires what npm itself does before it trusts [`HIDDEN_LOCK`] (`assertNoNewer`
 /// in `@npmcli/arborist`): no package is missing, unlisted, or newer than that file.
-/// Nothing unknown may lie beside the packages, local ones must lie in the project, where they stay, and something must
-/// ask for each package: npm would not install those added with `--no-save` again.
+/// Nothing unknown may lie beside the packages either, linked ones must lie in the
+/// project, the others must come from elsewhere, and `package.json` must lead to each:
+/// npm would not install those added with `--no-save` again.
 fn hidden_lock_is_current(project: &Path, output: &Path) -> Option<()> {
     let path = output.join(HIDDEN_LOCK);
     let lock = read_json(&path, STATE_LIMIT)?;
@@ -279,33 +280,38 @@ fn hidden_lock_is_current(project: &Path, output: &Path) -> Option<()> {
             }
         }
     }
-    let kept = |package: &serde_json::Value| {
-        let archive = package["resolved"]
-            .as_str()
-            .and_then(|url| url.strip_prefix("file:"));
-        archive.is_none_or(|path| plain_relative(Path::new(path)) && file(project, path))
-    };
     let manifest = read_json(&project.join("package.json"), 1024 * 1024)?;
-    let wanted: HashSet<_> = packages
-        .values()
-        .chain([&manifest])
-        .flat_map(|package| {
-            DEPENDENCIES
-                .iter()
-                .filter_map(|kind| package[kind].as_object())
-        })
-        .flat_map(|names| names.keys().map(String::as_str))
-        .collect();
-    let asked = |name: &str, package: &serde_json::Value| {
-        package["link"] == true
-            || name
-                .rsplit_once("node_modules/")
-                .is_none_or(|(_, name)| wanted.contains(name))
-    };
-    let mut packages = packages.iter();
-    packages
-        .all(|(name, package)| seen.contains(name) && kept(package) && asked(name, package))
-        .then_some(())
+    let mut named = HashMap::from([("", vec![&manifest])]);
+    for (path, package) in packages {
+        let kept = match package["resolved"].as_str() {
+            // The archive may lie in an output, and go with it.
+            Some(url) => !url.starts_with("file:"),
+            // Put there by hand, unless it is the project's own or bundled in a package.
+            None => path.matches("node_modules/").count() != 1,
+        };
+        if !kept || !seen.contains(path) {
+            return None;
+        }
+        // npm links the workspaces without being asked.
+        let name = path.rsplit_once("node_modules/").map(|(_, name)| name);
+        let name = name.filter(|_| package["link"] != true).unwrap_or_default();
+        named.entry(name).or_default().push(package);
+    }
+    let mut asked = vec![""];
+    while let Some(name) = asked.pop() {
+        for package in named.remove(name).unwrap_or_default() {
+            for kind in DEPENDENCIES {
+                let names = package[kind].as_object().into_iter().flatten();
+                let names = names.map(|(name, _)| name.as_str());
+                // npm does not install an optional peer by itself.
+                asked.extend(names.filter(|name| {
+                    kind != "peerDependencies"
+                        || package["peerDependenciesMeta"][name]["optional"] != true
+                }));
+            }
+        }
+    }
+    named.is_empty().then_some(())
 }
 
 /// `path` as npm's lockfiles spell it, or `None` outside `project`.

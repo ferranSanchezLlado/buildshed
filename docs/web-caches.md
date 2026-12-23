@@ -42,9 +42,11 @@ which is a candidate only if:
   the install made it out of date, so that install stays;
 - beside the packages lie only hidden entries that npm and common tools make, such as
   `.bin/` and `.cache/`: no `.pnpm_patches/`, no `notes.txt`;
-- local packages, linked or from an archive, lie inside the project;
-- `package.json` or another package asks for each one. npm would not install those added
-  with `--no-save` again.
+- linked packages lie inside the project, and none comes from a local archive, which may
+  go with another output, or was put there by hand;
+- `package.json` leads to each one, directly or through other packages. npm would not
+  install those added with `--no-save` again, even if they need each other or are an
+  optional peer.
 
 `restore` prints the way back: the copy becomes `package-lock.json`, then
 `npm install --package-lock=true`. Not `npm ci`, which refuses the copy (`EUSAGE`) if a
