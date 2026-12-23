@@ -212,10 +212,8 @@ impl Match {
     /// Dependency or cache contents may include manifests of installed packages.
     pub(crate) fn cache(hint: &'static str) -> Self {
         Self {
-            hint,
             nested_projects: NestedProjectPolicy::IncludeContents,
-            protection: None,
-            first: false,
+            ..Self::build(hint)
         }
     }
 

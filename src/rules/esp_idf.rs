@@ -1,5 +1,5 @@
 //! Components that the ESP-IDF component manager downloaded.
-use super::{Context, Match, file, lower_hex, read_json, read_text};
+use super::{Context, Match, lower_hex, read_json, read_text};
 use crate::{fs::open_regular, protection::Protection};
 use sha2::{Digest, Sha256};
 use std::{collections::HashMap, fs, io, path::Path};
@@ -11,9 +11,6 @@ const CHECKSUMS: &str = "CHECKSUMS.json";
 /// hash. It stays if a file differs from the checksums that came with it.
 pub(super) fn recognize(ctx: &Context<'_>) -> Option<Match> {
     let project = ctx.project(&["managed_components"])?;
-    if !file(ctx.output, HASH) || !file(ctx.output, CHECKSUMS) {
-        return None;
-    }
     let hash = read_text(&ctx.output.join(HASH), 64)?;
     let lock = read_text(&project.join("dependencies.lock"), 1024 * 1024)?;
     let pinned = |line: &str| line.trim_start().strip_prefix("component_hash: ") == Some(&hash);

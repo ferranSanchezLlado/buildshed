@@ -29,7 +29,7 @@ pub(super) fn mix(ctx: &Context<'_>) -> Option<Match> {
 /// and path dependencies have no `.hex`.
 pub(super) fn hex_package(ctx: &Context<'_>) -> Option<Match> {
     let project = ctx.project(&["deps"])?;
-    if !file(project, "mix.exs") || !file(ctx.output, ".hex") {
+    if !file(project, "mix.exs") {
         return None;
     }
     // `"name": {:hex, :package, "version", "inner checksum", …`

@@ -35,12 +35,11 @@ pub(crate) fn configured(ctx: &Context<'_>) -> Option<Match> {
 /// Meson writes the hash of that file last. A wrap that redirects into the
 /// directory cannot be read without it.
 pub(in crate::rules) fn subproject(ctx: &Context<'_>) -> Option<Match> {
-    let stamp = ".meson-subproject-wrap-hash.txt";
     let project = ctx.project(&["subprojects"])?;
-    if !file(ctx.output, stamp) || !file(project, "meson.build") {
+    if !file(project, "meson.build") {
         return None;
     }
-    let stamp = ctx.output.join(stamp);
+    let stamp = ctx.output.join(".meson-subproject-wrap-hash.txt");
     let hash = read_text(&stamp, 128)?;
     let mut unpacked = false;
     for entry in std::fs::read_dir(ctx.parent).ok()? {
@@ -60,14 +59,11 @@ pub(in crate::rules) fn subproject(ctx: &Context<'_>) -> Option<Match> {
             && wrap.lines().any(downloaded)
             && hash.trim_end() == format!("{:x}", Sha256::digest(&wrap));
     }
-    if !unpacked {
-        return None;
-    }
-    let unmodified = matches!(download_size(ctx.output, &stamp), Ok(Measurement::Bytes(_)));
-    Some(
+    unpacked.then(|| {
+        let unmodified = matches!(download_size(ctx.output, &stamp), Ok(Measurement::Bytes(_)));
         Match::cache("meson subprojects download")
-            .protected_if(!unmodified, Protection::ModifiedDependency),
-    )
+            .protected_if(!unmodified, Protection::ModifiedDependency)
+    })
 }
 
 #[cfg(test)]

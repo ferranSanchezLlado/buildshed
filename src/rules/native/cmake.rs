@@ -45,7 +45,7 @@ fn build(output: &Path) -> Match {
 /// source may lie above the output or beside it, as in the `.cxx` of an Android
 /// module, but not inside. Its path is only followed below the scan root.
 pub(in crate::rules) fn configured(ctx: &Context<'_>) -> Option<Match> {
-    if !file(ctx.output, "CMakeCache.txt") || !file(ctx.output, "CMakeFiles/cmake.check_cache") {
+    if !file(ctx.output, "CMakeFiles/cmake.check_cache") {
         return None;
     }
     let text = read_text(&ctx.output.join("CMakeCache.txt"), 512 * 1024)?;
