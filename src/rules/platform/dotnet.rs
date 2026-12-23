@@ -22,7 +22,7 @@ const SOURCE_LIMIT: u64 = 64 * 1024 * 1024;
 
 /// What only a build writes to `obj/`: the list, a stamp for copied references,
 /// and what it compiled. A restore, or an editor that loads the project, writes others.
-const BUILT: &[&str] = &["txt", "Up2Date", "CopyComplete", "dll", "exe", "pdb"];
+const BUILT: &[&str] = &[LIST, ".Up2Date", ".CopyComplete", ".dll", ".exe", ".pdb"];
 
 /// Files that packages copy with targets of their own, without an entry in the
 /// list: xUnit, and SqlClient for .NET Framework.
@@ -94,8 +94,8 @@ pub(crate) fn bin(ctx: &Context<'_>) -> Option<Match> {
     let mut records = Vec::new();
     files(&base.join("obj").join(&below), &mut records).ok()?;
     let built = records.iter().filter(|(path, _)| {
-        let extension = path.extension().and_then(OsStr::to_str);
-        extension.is_some_and(|extension| BUILT.contains(&extension))
+        let name = path.file_name().and_then(OsStr::to_str);
+        name.is_some_and(|name| BUILT.iter().any(|end| name.ends_with(end)))
     });
     let built = built.map(|(_, found)| found.modified).max()?;
     let mut listed = HashSet::new();
