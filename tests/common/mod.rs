@@ -192,3 +192,16 @@ pub fn linked(owner: &Path, path: &Path, branch: &str) {
         &["worktree", "add", "-b", branch, path.to_str().unwrap()],
     );
 }
+
+/// Makes `repo` a partial clone whose remote runs `git init fetched` in the repository.
+pub fn partial_clone(repo: &Path) {
+    for (key, value) in [
+        ("core.repositoryFormatVersion", "1"),
+        ("extensions.partialClone", "origin"),
+        ("remote.origin.promisor", "true"),
+        ("remote.origin.url", "ext::git init fetched"),
+        ("protocol.ext.allow", "always"),
+    ] {
+        git(repo, &["config", key, value]);
+    }
+}

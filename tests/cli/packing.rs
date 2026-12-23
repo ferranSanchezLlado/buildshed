@@ -2,7 +2,7 @@
 #![cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 
 use crate::common::{
-    ANY_AGE, DEFAULT_AGE, buildshed, git, jsonl, linked, repo, run, run_ok, write,
+    ANY_AGE, DEFAULT_AGE, buildshed, git, jsonl, linked, partial_clone, repo, run, run_ok, write,
 };
 use std::{collections::BTreeSet, fs, path::Path};
 use tempfile::tempdir;
@@ -198,15 +198,7 @@ fn a_damaged_repository_stays_and_runs_nothing_of_its_own() {
     let name = loosen(root);
     let object = |name: &str| root.join(".git/objects").join(&name[..2]).join(&name[2..]);
     // As in a partial clone, where Git fetches what it cannot read.
-    for (key, value) in [
-        ("core.repositoryFormatVersion", "1"),
-        ("extensions.partialClone", "origin"),
-        ("remote.origin.promisor", "true"),
-        ("remote.origin.url", "ext::git init fetched"),
-        ("protocol.ext.allow", "always"),
-    ] {
-        git(root, &["config", key, value]);
-    }
+    partial_clone(root);
     let other = git(root, &["rev-parse", "HEAD:tracked"]);
     let intact = fs::read(object(&name)).unwrap();
     // Git reports neither before it packs them; only the first it cannot read.

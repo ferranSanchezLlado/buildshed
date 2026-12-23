@@ -2,7 +2,7 @@
 //! metadata is never a candidate.
 
 use crate::common::{
-    buildshed, cargo_project, git, linked, ok, repo, run, run_ok, scan_json, write,
+    buildshed, cargo_project, git, linked, ok, partial_clone, repo, run, run_ok, scan_json, write,
 };
 use std::{
     env::{join_paths, split_paths},
@@ -120,15 +120,7 @@ fn a_partial_clone_runs_no_command_to_fetch_what_it_lacks() {
     let main = tmp.path().join("main");
     repo(&main);
     linked(&main, &tmp.path().join("worktree"), "topic");
-    for (key, value) in [
-        ("core.repositoryFormatVersion", "1"),
-        ("extensions.partialClone", "origin"),
-        ("remote.origin.promisor", "true"),
-        ("remote.origin.url", "ext::git init fetched"),
-        ("protocol.ext.allow", "always"),
-    ] {
-        git(&main, &["config", key, value]);
-    }
+    partial_clone(&main);
     let tree = git(&main, &["rev-parse", "HEAD^{tree}"]);
     let (dir, name) = tree.trim().split_at(2);
     fs::remove_file(main.join(".git/objects").join(dir).join(name)).unwrap();
