@@ -1,8 +1,8 @@
 [package]
 name = "buildshed"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2024"
-description = "Identify and delete rebuildable outputs from source trees"
+description = "Prepare source trees for archival: delete rebuildable outputs, compress large files, and restore them"
 license = "MIT"
 repository = "https://github.com/ferranSanchezLlado/buildshed"
 keywords = ["cleanup", "artifacts", "cache", "disk-space", "archive"]
