@@ -124,7 +124,8 @@ compilers. Each exact release is a candidate of its own, whatever that directory
 called. The directory must be in the scanned project, at most two levels deep, and
 the project must be of that tool: `Cargo.toml` or `rust-toolchain`, `lean-toolchain` or a
 lakefile, `gradle/wrapper/gradle-wrapper.properties`. Any other, such as those in
-`~/.rustup`, `~/.elan` and `~/.gradle`, is protected as installed for all projects.
+`~/.rustup`, `~/.elan` and `~/.gradle`, is protected as installed for all projects. So
+is one in the home of another user, which a shell's settings, `.ssh/` or the like give away.
 
 - `stable`, `nightly` (dated ones too) and custom or linked toolchains stay: the same name
   may bring something else back, or nothing.

@@ -11,13 +11,28 @@ use crate::protection::Protection;
 use md5::{Digest, Md5};
 use std::path::Path;
 
+/// What tells the home of any user from a project, for one who scans those of others.
+const USER_FILES: &[&str] = &[
+    ".profile",
+    ".bash_profile",
+    ".bashrc",
+    ".zshrc",
+    ".zshenv",
+    ".zsh_history",
+    ".ssh",
+    "Library/Preferences",
+    "NTUSER.DAT",
+];
+
 /// Claims a toolchain below `home`, the directory a tool keeps everything in,
 /// but offers it only if one of `manifests` shows that `home` is a project's:
 /// otherwise it is the user's own, for all projects.
 fn install(ctx: &Context<'_>, home: &Path, manifests: &[&str], hint: &'static str) -> Match {
+    // Even as a link, to where the user keeps them.
+    let exists = |dir: &Path, name| dir.join(name).symlink_metadata().is_ok();
     let project = ancestors_in_scope(home, ctx.scope)
         .take(3)
-        .take_while(|dir| !is_home(dir))
+        .take_while(|dir| !is_home(dir) && !USER_FILES.iter().any(|name| exists(dir, name)))
         .any(|dir| any(dir, manifests));
     Match::cache(hint).protected_if(!project, Protection::GlobalInstall)
 }

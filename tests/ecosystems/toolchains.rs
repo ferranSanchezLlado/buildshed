@@ -99,6 +99,10 @@ fn toolchains_of_the_user_stay_even_beside_a_project_file() {
         3,
         "{report}"
     );
+    // Root or another user scans it.
+    write(&root.join(".profile"), "");
+    assert!(candidates(root).is_empty());
+    fs::remove_file(root.join(".profile")).unwrap();
     // Without a project in scope, or far below one.
     assert!(candidates(&root.join(".tools")).is_empty());
     let shared = root.join("a/b/rustup");
