@@ -8,7 +8,7 @@ use std::{
     sync::{Mutex, OnceLock},
 };
 
-/// Run Git in `root` with repository hooks and inherited Git overrides disabled.
+/// Run Git in `root` with repository hooks, fetches and inherited Git overrides disabled.
 pub(crate) fn git(root: &Path, args: &[&str], path: Option<&OsStr>) -> io::Result<Output> {
     let mut cmd = git_command(root, args);
     cmd.args(path)
@@ -81,6 +81,10 @@ pub(super) fn git_command(root: &Path, args: &[&str]) -> Command {
     if let Ok(above) = std::env::join_paths(root.parent()) {
         cmd.env("GIT_CEILING_DIRECTORIES", above);
     }
+    // In a partial clone, Git fetches objects it cannot read, by a command that the
+    // repository may name. Before 2.45 it only knows the second of these.
+    cmd.env("GIT_NO_LAZY_FETCH", "1")
+        .env("GIT_ALLOW_PROTOCOL", "none");
     cmd.current_dir(root)
         .args([
             "--no-optional-locks",

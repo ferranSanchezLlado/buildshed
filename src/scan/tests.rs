@@ -206,7 +206,9 @@ fn file_count(plan: &scan::Plan) -> usize {
 }
 
 fn git(root: &Path, args: &[&str]) {
-    let output = crate::vcs::git(root, args, None).unwrap();
+    // Not `vcs::git`, which cannot clone a submodule.
+    let mut command = std::process::Command::new("git");
+    let output = command.current_dir(root).args(args).output().unwrap();
     assert!(output.status.success(), "{output:?}");
 }
 

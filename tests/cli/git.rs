@@ -1,7 +1,9 @@
 //! Git protection: outputs must be ignored and untracked, and repository
 //! metadata is never a candidate.
 
-use crate::common::{buildshed, cargo_project, git, ok, repo, run, run_ok, scan_json, write};
+use crate::common::{
+    buildshed, cargo_project, git, linked, ok, repo, run, run_ok, scan_json, write,
+};
 use std::fs;
 use tempfile::tempdir;
 
@@ -106,4 +108,28 @@ fn a_commit_without_an_index_protects_ignored_outputs() {
     fs::rename(main, root.join(".git/HEAD")).unwrap();
     assert!(run_ok("clean", root, &[]).contains("Nothing to clean."));
     assert!(root.join("target/release/app").exists());
+}
+
+#[test]
+fn a_partial_clone_runs_no_command_to_fetch_what_it_lacks() {
+    let tmp = tempdir().unwrap();
+    let main = tmp.path().join("main");
+    repo(&main);
+    linked(&main, &tmp.path().join("worktree"), "topic");
+    for (key, value) in [
+        ("core.repositoryFormatVersion", "1"),
+        ("extensions.partialClone", "origin"),
+        ("remote.origin.promisor", "true"),
+        ("remote.origin.url", "ext::git init fetched"),
+        ("protocol.ext.allow", "always"),
+    ] {
+        git(&main, &["config", key, value]);
+    }
+    let tree = git(&main, &["rev-parse", "HEAD^{tree}"]);
+    let (dir, name) = tree.trim().split_at(2);
+    fs::remove_file(main.join(".git/objects").join(dir).join(name)).unwrap();
+    assert!(run_ok("scan", tmp.path(), &[]).contains("0 candidates"));
+    for dir in ["main", "worktree"] {
+        assert!(!tmp.path().join(dir).join("fetched").exists(), "{dir}");
+    }
 }
