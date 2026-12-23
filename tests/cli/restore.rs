@@ -312,6 +312,8 @@ fn a_lost_or_damaged_archive_is_noticed_and_a_check_changes_nothing() {
     assert!(text(&output.stdout).contains(&list));
     assert!(text(&output.stderr).contains("\"lost\": neither the file nor its archive"));
     assert_eq!(fs::read(root.join("good")).unwrap(), data());
+    // One of another size is not the archive of this file.
+    assert!(archive("other").exists() && !root.join("other").exists());
 }
 
 #[cfg(unix)]

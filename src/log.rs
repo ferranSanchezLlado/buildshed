@@ -573,7 +573,8 @@ impl Restore {
         for batch in self.archived.chunks(BATCH) {
             let extracted = batch.par_iter().map(|path| {
                 let archive = compression::destination(&self.root.join(path));
-                extract(&archive).map(|unpacked| (path, archive, unpacked))
+                extract(&archive, self.sizes.get(path).copied())
+                    .map(|unpacked| (path, archive, unpacked))
             });
             let mut unpacked = Vec::new();
             for (path, result) in batch.iter().zip(extracted.collect::<Vec<_>>()) {
@@ -623,13 +624,7 @@ impl Restore {
             let tested = batch.par_iter().map(|path| -> Result<()> {
                 let archive = compression::destination(&self.root.join(path));
                 archive_stamp(&archive)?;
-                let bytes = test(&archive)?;
-                match self.sizes.get(path) {
-                    Some(&size) if size != bytes => {
-                        Err(format!("holds {bytes} bytes instead of {size}").into())
-                    }
-                    _ => Ok(()),
-                }
+                test(&archive, self.sizes.get(path).copied())
             });
             for (path, result) in batch.iter().zip(tested.collect::<Vec<_>>()) {
                 match result {
@@ -686,9 +681,9 @@ fn archive_stamp(archive: &Path) -> Result<Option<Stamp>> {
     Ok(Stamp::read(archive)?)
 }
 
-fn extract(archive: &Path) -> Result<Unpacked> {
+fn extract(archive: &Path, bytes: Option<u64>) -> Result<Unpacked> {
     let before = archive_stamp(archive)?;
-    let (_, complete) = decode(archive)?;
+    let (_, complete) = decode(archive, bytes)?;
     Ok((before, complete))
 }
 
