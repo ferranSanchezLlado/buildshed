@@ -39,7 +39,7 @@ use crate::{
     vcs::{git, worktrees::disconnected},
 };
 use rayon::prelude::*;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize, de::IgnoredAny};
 use std::{
     borrow::Cow,
     collections::BTreeMap,
@@ -350,14 +350,14 @@ pub(crate) struct Restore {
     archives: BTreeMap<PathBuf, Option<u64>>,
     /// Those of them that exist only as their archive.
     pub(crate) archived: Vec<PathBuf>,
-    /// Files that are gone together with their archive.
-    missing: Vec<PathBuf>,
-    /// The list of versions of each output that is gone, relative to the root.
-    lists: Vec<PathBuf>,
+    /// The label and path of what cannot be restored, and why.
+    lost: Vec<(&'static str, PathBuf, &'static str)>,
+    /// How many outputs that are gone have a list of versions.
+    lists: usize,
     /// What is left to the user, as printed.
-    pub(crate) left: Vec<u8>,
+    left: Vec<u8>,
     /// Other logs with something left to do, as printed.
-    pub(crate) others: Vec<u8>,
+    others: Vec<u8>,
     /// Paths that cannot be checked, and why.
     problems: Vec<String>,
     /// How many outputs of [`AUTOMATIC`] names are gone.
@@ -413,7 +413,7 @@ impl Restore {
     /// Whether nothing is left to do.
     fn is_done(&self) -> bool {
         self.archived.is_empty()
-            && self.missing.is_empty()
+            && self.lost.is_empty()
             && self.left.is_empty()
             && self.problems.is_empty()
     }
@@ -422,10 +422,7 @@ impl Restore {
     /// that are not valid records are counted on stderr and otherwise ignored.
     fn load(root: &Path, dir: &Path, given: &Path) -> Result<Self> {
         let path = root.join(DIR).join(LOG);
-        let log = Some(&path)
-            .filter(|path| is_canonical(path).unwrap_or(false))
-            .and_then(|path| read_regular(path, LIMIT))
-            .ok_or_else(|| format!("cannot read {path:?}"))?;
+        let log = read_own(&path).ok_or_else(|| format!("cannot read {path:?}"))?;
         let mut changes = Changes::default();
         let lines = log.split(|&byte| byte == b'\n').filter(|l| !l.is_empty());
         let ignored = lines.filter(|line| changes.add(line).is_none()).count();
@@ -445,7 +442,7 @@ impl Restore {
                 None
             }
         };
-        let (mut archived, mut missing, mut left) = (Vec::new(), Vec::new(), Vec::new());
+        let (mut archived, mut lost, mut left) = (Vec::new(), Vec::new(), Vec::new());
         let mut archives = BTreeMap::new();
         for (path, bytes) in changes.compressed {
             if exists(&path).is_none() {
@@ -456,7 +453,7 @@ impl Restore {
             match exists(&compression::destination(&path)) {
                 Some(true) => {}
                 Some(false) if !unpacked && bytes.is_some() => {
-                    missing.push(path);
+                    lost.push(("MISSING", path, "neither the file nor its archive is there"));
                     continue;
                 }
                 _ => continue,
@@ -512,20 +509,25 @@ impl Restore {
                 _ => writeln!(left, "WORKTREE  repair {path:?} of {owner:?} by hand")?,
             }
         }
-        let (mut lists, mut automatic) = (Vec::new(), 0);
+        let (mut lists, mut automatic) = (0, 0);
         // By project: the outputs of one that lies in another do not come between.
         let mut deleted = changes.deleted.into_iter().collect::<Vec<_>>();
         deleted.sort_by(|(a, _), (b, _)| a.parent().cmp(&b.parent()));
         for (path, (hint, made_with, saved)) in deleted {
-            let within = |name: String| Path::new(DIR).join(SAVED).join(name);
-            let saved = saved.map(within);
-            if exists(&path) == Some(false) {
-                lists.extend(saved.clone());
+            if exists(&path) != Some(false) {
+                continue;
+            }
+            let mut list = saved.map(|name| Path::new(DIR).join(SAVED).join(name));
+            lists += usize::from(list.is_some());
+            if let Some(damaged) = list.take_if(|list| !is_whole(&root.join(list))) {
+                let there = exists(&damaged) == Some(true);
+                let label = if there { "DAMAGED" } else { "MISSING" };
+                lost.push((label, damaged, "cannot use this list of versions"));
             }
             // Without its project there is nothing to rebuild, or not until the
             // worktree that held it is added again.
             let project = |path: &Path| is_canonical(path.parent()?).ok();
-            if exists(&path) != Some(false) || project(&root.join(&path)) != Some(true) {
+            if project(&root.join(&path)) != Some(true) {
                 continue;
             }
             let name = path.file_name().and_then(OsStr::to_str);
@@ -533,7 +535,6 @@ impl Restore {
                 automatic += 1;
                 continue;
             }
-            let list = saved.filter(|list| exists(list) == Some(true));
             let commands = list.as_deref().and_then(|list| {
                 reinstall(&shown.join(&path), &shown.join(list), made_with.as_deref())
             });
@@ -557,7 +558,7 @@ impl Restore {
             root: root.to_owned(),
             archives,
             archived,
-            missing,
+            lost,
             lists,
             left,
             others: Vec::new(),
@@ -608,16 +609,13 @@ impl Restore {
                 writeln!(out, "UNPACKED  {path:?}")?;
             }
         }
-        self.report_missing(&mut out)?;
-        out.write_all(&self.left)?;
         if self.is_done() && self.others.is_empty() {
             writeln!(out, "Nothing to restore.")?;
         }
         self.finish(out)
     }
 
-    /// Unpack every archive without keeping the result, read every list of
-    /// versions, and change nothing.
+    /// Unpack every archive without keeping the result, and change nothing.
     ///
     /// # Errors
     /// Everything that is damaged or missing, or that cannot be read.
@@ -638,38 +636,50 @@ impl Restore {
                 }
             }
         }
-        self.report_missing(&mut out)?;
-        if self.problems.is_empty() {
+        self.left.clear();
+        if self.problems.is_empty() && self.lost.is_empty() {
             let archives = plural(self.archives.len(), "archive", "archives");
-            let lists = plural(self.lists.len(), "list of versions", "lists of versions");
+            let lists = plural(self.lists, "list of versions", "lists of versions");
             writeln!(out, "Checked {archives} and {lists}, nothing wrong.")?;
         }
         self.finish(out)
     }
 
-    fn report_missing(&mut self, out: &mut impl Write) -> io::Result<()> {
-        for path in &self.missing {
-            writeln!(out, "MISSING   {path:?}")?;
-            let problem = format!("{path:?}: neither the file nor its archive is there");
-            self.problems.push(problem);
+    /// Print what is lost or left to the user.
+    ///
+    /// # Errors
+    /// Everything that is lost or went wrong, a line each.
+    pub(crate) fn finish(mut self, mut out: impl Write) -> Result<()> {
+        for (label, path, why) in &self.lost {
+            writeln!(out, "{label}   {path:?}")?;
+            self.problems.push(format!("{path:?}: {why}"));
         }
-        for list in &self.lists {
-            if read_regular(&self.root.join(list), LIMIT).is_none() {
-                writeln!(out, "MISSING   {list:?}")?;
-                let problem = format!("{list:?}: cannot read this list of versions");
-                self.problems.push(problem);
-            }
-        }
-        Ok(())
-    }
-
-    fn finish(self, mut out: impl Write) -> Result<()> {
+        out.write_all(&self.left)?;
         out.write_all(&self.others)?;
         if !self.problems.is_empty() {
             return Err(self.problems.join("\nerror: ").into());
         }
         Ok(())
     }
+}
+
+/// Read a file of [`DIR`], unless it is behind a link.
+fn read_own(path: &Path) -> Option<Vec<u8>> {
+    is_canonical(path)
+        .ok()?
+        .then(|| read_regular(path, LIMIT))?
+}
+
+/// Whether a list of versions looks whole: it parses, or starts and ends as `clean`
+/// writes it. This does not make it trustworthy.
+fn is_whole(list: &Path) -> bool {
+    read_own(list).is_some_and(|text| {
+        if list.extension() == Some("json".as_ref()) {
+            serde_json::from_slice::<IgnoredAny>(&text).is_ok()
+        } else {
+            text.starts_with(b"# Python") && text.ends_with(b"\n")
+        }
+    })
 }
 
 /// The stamp of an archive before it was unpacked, its file, and whether that has all
@@ -803,6 +813,18 @@ mod tests {
         let unpacked = extract(&archive, None).unwrap();
         remove(&archive, &unpacked).unwrap();
         assert!(!archive.exists() && root.join("a").exists());
+    }
+
+    #[test]
+    fn a_loss_is_an_error_even_if_nothing_is_unpacked() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = Path::new("a").into();
+        let record = Record::Archived { path, bytes: 1 };
+        append(&temp.path().canonicalize().unwrap(), [record].into_iter()).unwrap();
+        let mut out = Vec::new();
+        let restore = Restore::read(temp.path()).unwrap();
+        assert!(restore.finish(&mut out).is_err());
+        assert_eq!(out, b"MISSING   \"a\"\n");
     }
 
     #[test]

@@ -104,6 +104,26 @@ fn a_moved_tree_restores_the_versions_of_a_virtualenv() {
         );
         assert_eq!(report, expected);
     }
+    // One that is cut short, or is not where it was saved, is no list to install.
+    let saved = root.join(".buildshed/saved/2-ml-.venv.txt");
+    let list = fs::read(&saved).unwrap();
+    let damaged = || {
+        let output = bin().arg("restore").arg(&root).output().unwrap();
+        let report = String::from_utf8(output.stdout).unwrap();
+        assert!(!output.status.success() && !report.contains("REINSTALL"));
+        assert!(report.starts_with("DAMAGED ") && report.contains("REBUILD "));
+    };
+    for cut in [0, list.len() - 1] {
+        fs::write(&saved, &list[..cut]).unwrap();
+        damaged();
+    }
+    #[cfg(unix)]
+    {
+        fs::write(root.join("list"), list).unwrap();
+        fs::remove_file(&saved).unwrap();
+        std::os::unix::fs::symlink(root.join("list"), &saved).unwrap();
+        damaged();
+    }
 }
 
 #[test]
@@ -165,6 +185,11 @@ fn an_npm_install_without_a_lockfile_goes_only_if_its_record_is_current() {
         assert!(report.ends_with(&install), "{report}");
     }
     assert!(report.starts_with("REINSTALL "), "{report}");
+    let saved = root.join(".buildshed/saved/1-web-node_modules.json");
+    fs::write(&saved, &expected[..expected.len() - 1]).unwrap();
+    let output = bin().arg("restore").arg(&root).output().unwrap();
+    assert!(!output.status.success() && output.stdout.starts_with(b"DAMAGED "));
+    fs::write(&saved, expected).unwrap();
     // A lockfile written since is not for a command to replace.
     write(&root.join("web/package-lock.json"), "{}");
     let report = ok(bin().arg("restore").arg(&root));

@@ -62,14 +62,12 @@ fn restore(root: &Path, yes: bool) -> Result<()> {
     }
     let files = scan::plural(restore.archived.len(), "file", "files");
     let question = format!("Unpack {files} and remove the archives?");
-    if !restore.archived.is_empty() && !agreed(yes, &question)? {
-        stdout.write_all(&restore.left)?;
-        stdout.write_all(&restore.others)?;
-        return Ok(());
-    }
-    restore
-        .apply(stdout)
-        .map_err(|error| error.to_string().into())
+    let result = if restore.archived.is_empty() || agreed(yes, &question)? {
+        restore.apply(stdout)
+    } else {
+        restore.finish(stdout)
+    };
+    result.map_err(|error| error.to_string().into())
 }
 
 /// Ask `question` on the terminal unless `yes` already answers it.
