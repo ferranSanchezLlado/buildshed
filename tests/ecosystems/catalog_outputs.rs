@@ -164,6 +164,7 @@ fn go_programs_go_if_built_from_the_module_around_them_and_ignored() {
     write(&root.join("go.mod"), "module example.org/app // the app\n");
     write(&root.join("app_test.go"), "package app\n");
     write(&root.join("cmd/app/main.go"), "package main\n");
+    write(&root.join("cmd/untested/main_test.go"), "package main\n");
     write(&root.join("bin/app"), &own);
     write(&root.join("app.test"), &test);
     // Without ignore rules, nothing says that it is not a file of the project.
@@ -180,6 +181,7 @@ fn go_programs_go_if_built_from_the_module_around_them_and_ignored() {
         ("lint", "example.org/lint", "example.org/lint\t(devel)\t"),
         ("old", "example.org/app/cmd/app", released),
         ("deleted", "example.org/app/cmd/deleted", module),
+        ("untested", "example.org/app/cmd/untested", module),
     ] {
         write(&root.join("bin").join(name), go_program(package, module));
     }

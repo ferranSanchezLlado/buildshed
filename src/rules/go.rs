@@ -51,12 +51,15 @@ pub(super) fn program(path: &Path, scope: &Path) -> Option<Hint> {
     let name = text.lines().find_map(|line| line.strip_prefix("module "))?;
     let name = name.split("//").next()?.trim().trim_matches('"');
     // `go test -c` links a package that it names after the tested one.
-    let (package, hint, source) = match package.strip_suffix(".test") {
-        Some(tested) => (tested, Hint::GoTest, "_test.go"),
-        None => (&*package, Hint::GoProgram, ".go"),
+    let (package, hint) = match package.strip_suffix(".test") {
+        Some(tested) => (tested, Hint::GoTest),
+        None => (&*package, Hint::GoProgram),
     };
     let below = package.strip_prefix(name)?;
-    let source = |path: &Path| path.to_str().is_some_and(|path| path.ends_with(source));
+    let source = |path: &Path| {
+        let stem = path.to_str().and_then(|path| path.strip_suffix(".go"));
+        stem.is_some_and(|stem| stem.ends_with("_test") == (hint == Hint::GoTest))
+    };
     let found = match below.strip_prefix('/') {
         Some(dir) => directory(module, dir) && holds(&module.join(dir), source, 0),
         None => below.is_empty() && holds(module, source, 0),
