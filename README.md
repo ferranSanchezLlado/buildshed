@@ -224,6 +224,10 @@ REBUILD   "web/node_modules"  "npm ci"
 The list is ordered by project. Caches that their tool makes again by itself, such as
 `__pycache__/`, are only counted.
 
+For directories with many logs or text data, `--large 64KiB` is worth it: hourly logs went
+from 206 to 24 MB, against 202 MB with the default. It also compresses large source files
+outside Git, where nothing says which files are source, so look at the preview first.
+
 A file is replaced only if its archive is at least 5% smaller, decodes byte for byte
 and keeps its permissions, modification time and extended attributes, such as the
 download origin that macOS records. `restore` puts them back. Programs, sparse files
