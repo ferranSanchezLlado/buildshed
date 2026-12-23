@@ -54,9 +54,10 @@ pub(super) fn gradle(ctx: &Context<'_>) -> Option<Match> {
             || any(ctx.parent, &["*.gradle", "*.gradle.kts"])
                 && owner(ctx.parent, ctx.scope, GRADLE_SETTINGS).is_some()))
     .then(|| {
-        // Kotlin/Native links into `bin/iosArm64/releaseFramework` and the like.
+        // Kotlin/Native links into `bin/iosArm64/releaseFramework`, or `fooReleaseFramework`
+        // for a binary with a name.
         let symbols = |path: &Path| {
-            lies_in(path, ctx.output, |dir| dir.starts_with("release"))
+            lies_in(path, ctx.output, |dir| dir.contains("release"))
                 && lies_in(path, ctx.output, |dir| dir.ends_with(".dsym"))
         };
         let released = holds(&ctx.output.join("outputs"), is_android_release, 4)
@@ -206,6 +207,10 @@ mod tests {
             ),
             (
                 "../bin/iosArm64/releaseFramework/App.framework.dSYM/Contents/Info.plist",
+                true,
+            ),
+            (
+                "../bin/iosArm64/fooReleaseFramework/App.framework.dSYM/Contents/Info.plist",
                 true,
             ),
             ("../bin/linuxX64/releaseExecutable/app.kexe", false),
