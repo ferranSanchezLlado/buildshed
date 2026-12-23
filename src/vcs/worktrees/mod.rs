@@ -228,7 +228,7 @@ fn git_remove(expected: &Candidate) -> Result<()> {
     )?;
     if !output.status.success() {
         return Err(format!(
-            "git worktree remove failed at {:?}: {}",
+            "git worktree remove failed at {:?}: {:?}",
             expected.checkout,
             String::from_utf8_lossy(&output.stderr).trim()
         )

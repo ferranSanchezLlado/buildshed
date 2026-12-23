@@ -258,7 +258,7 @@ impl fmt::Display for Event<'_> {
                 branch,
             } => {
                 sized(f, "WORKTREE", *bytes, path)?;
-                write!(f, "  [{branch}]")
+                write!(f, "  [{}]", branch.escape_debug())
             }
             Self::Protected { path, reason } => write!(f, "PROTECTED  {path:?}  [{reason}]"),
             Self::Review {

@@ -1,7 +1,9 @@
 //! Packing loose Git objects with `--compress`.
 #![cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 
-use crate::common::{ANY_AGE, DEFAULT_AGE, buildshed, git, jsonl, linked, repo, run_ok, write};
+use crate::common::{
+    ANY_AGE, DEFAULT_AGE, buildshed, git, jsonl, linked, repo, run, run_ok, write,
+};
 use std::{collections::BTreeSet, fs, path::Path};
 use tempfile::tempdir;
 
@@ -168,6 +170,24 @@ fn packing_changes_no_other_repository() {
     git(&root, &["init", "--bare", "other"]);
     loosen(&root);
     kept();
+}
+
+#[test]
+fn what_a_repository_says_cannot_control_the_terminal() {
+    let tmp = tempdir().unwrap();
+    let main = tmp.path().join("main");
+    repo(&main);
+    loosen(&main);
+    // Git allows both in the name of a branch, and repeats them in its messages.
+    let hostile = "x\u{9b}2J\u{202e}";
+    linked(&main, &tmp.path().join("worktree"), hostile);
+    git(&main, &["config", "pack.window", hostile]);
+    let output = run("clean", tmp.path(), &["--compress"]);
+    for text in [output.stdout, output.stderr] {
+        let text = String::from_utf8(text).unwrap();
+        assert!(text.contains(r"x\u{9b}2J\u{202e}"), "{text:?}");
+        assert!(!text.contains(['\u{9b}', '\u{202e}']), "{text:?}");
+    }
 }
 
 #[test]
