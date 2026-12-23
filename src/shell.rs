@@ -79,12 +79,14 @@ fn quoted(text: impl AsRef<OsStr>) -> Option<String> {
 
 /// [`quoted`], unless `text` holds characters that change how a terminal shows the
 /// rest. For PowerShell also none that it takes for an apostrophe, or a `"`, which old
-/// versions pass on such that the program sees several arguments.
+/// versions pass on such that the program sees several arguments. Elsewhere no `\`: in
+/// fish, an apostrophe after one does not end the argument.
 fn quote(text: &str, powershell: bool) -> Option<String> {
     let hostile = |c: char| {
         c.is_control()
             || matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
             || powershell && matches!(c, '\u{2018}'..='\u{201b}' | '"')
+            || !powershell && c == '\\'
     };
     let apostrophe = if powershell { "''" } else { r"'\''" };
     (!text.contains(hostile)).then(|| format!("'{}'", text.replace('\'', apostrophe)))
@@ -99,7 +101,8 @@ mod tests {
         // Combining marks and emoji selectors belong to the name.
         let marks = Some("'cafe\u{301} हि ❤\u{fe0f}'");
         for (text, sh, powershell) in [
-            ("$(x)`y`\\", Some("'$(x)`y`\\'"), Some("'$(x)`y`\\'")),
+            ("$(x)`y`", Some("'$(x)`y`'"), Some("'$(x)`y`'")),
+            ("x\\'; id; '", None, Some("'x\\''; id; '''")),
             ("it's; rm", Some(r"'it'\''s; rm'"), Some("'it''s; rm'")),
             ("it’s; rm", Some("'it’s; rm'"), None),
             ("a\" \"b", Some("'a\" \"b'"), None),
