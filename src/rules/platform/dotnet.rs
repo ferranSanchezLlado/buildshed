@@ -10,7 +10,8 @@ use crate::{
 use std::{
     collections::HashSet,
     ffi::OsStr,
-    fs, io,
+    fs,
+    io::{self, ErrorKind},
     path::{Path, PathBuf},
 };
 
@@ -18,15 +19,31 @@ use std::{
 const LIST: &str = ".FileListAbsolute.txt";
 const LIST_LIMIT: u64 = 16 * 1024 * 1024;
 const ASSETS_LIMIT: u64 = 32 * 1024 * 1024;
-const SOURCE_LIMIT: u64 = 16 * 1024 * 1024;
+const SOURCE_LIMIT: u64 = 64 * 1024 * 1024;
 
-/// How the files begin that packages write with targets of their own, without or
-/// after an entry in the list: xUnit, SqlClient for .NET Framework, and coverage.
+/// What only a build writes to `obj/`: the list, a stamp for copied references,
+/// and what it compiled. A restore, or an editor that loads the project, writes others.
+const BUILT: &[&str] = &["txt", "Up2Date", "CopyComplete", "dll", "exe", "pdb"];
+
+/// Files that packages copy with targets of their own, without an entry in the
+/// list: xUnit, and SqlClient for .NET Framework.
 const FROM_PACKAGES: &[&str] = &[
     "xunit.abstractions.dll",
-    "xunit.v3.runner.utility.",
-    "Microsoft.Data.SqlClient.SNI.",
-    ".msCoverage",
+    "xunit.v3.runner.utility.netcore.dll",
+    "xunit.v3.runner.utility.netfx.dll",
+    "Microsoft.Data.SqlClient.SNI.arm64.dll",
+    "Microsoft.Data.SqlClient.SNI.arm64.pdb",
+    "Microsoft.Data.SqlClient.SNI.x64.dll",
+    "Microsoft.Data.SqlClient.SNI.x64.pdb",
+    "Microsoft.Data.SqlClient.SNI.x86.dll",
+    "Microsoft.Data.SqlClient.SNI.x86.pdb",
+];
+
+/// How the files begin that code coverage writes without one, before the name of
+/// the assembly, and again in a build that finds nothing else to do.
+const COVERAGE: &[&str] = &[
+    ".msCoverageSourceRootsMapping_",
+    ".msCoverageExtensionSourceRootsMapping_",
     "CoverletSourceRootsMapping_",
 ];
 
@@ -77,7 +94,11 @@ pub(crate) fn bin(ctx: &Context<'_>) -> Option<Match> {
     };
     let mut records = Vec::new();
     files(&base.join("obj").join(&below), &mut records).ok()?;
-    let built = records.iter().map(|(_, found)| found.modified).max()?;
+    let built = records.iter().filter(|(path, _)| {
+        let extension = path.extension().and_then(OsStr::to_str);
+        extension.is_some_and(|extension| BUILT.contains(&extension))
+    });
+    let built = built.map(|(_, found)| found.modified).max()?;
     let mut listed = HashSet::new();
     for (path, _) in &records {
         let name = path.file_name().and_then(OsStr::to_str);
@@ -111,16 +132,19 @@ pub(crate) fn bin(ctx: &Context<'_>) -> Option<Match> {
         let Some(name) = path.strip_prefix(ctx.output).ok().and_then(slashed) else {
             return false;
         };
-        let file = name.rsplit('/').next().unwrap_or(&name);
-        if FROM_PACKAGES.iter().any(|start| file.starts_with(start)) {
-            return true;
-        }
-        // ASP.NET's test package copies these beside their program.
-        let late = name.strip_suffix(".deps.json");
-        (listed.contains(&name) || late.is_some_and(|stem| listed.contains(&format!("{stem}.dll"))))
+        let (dir, file) = name.split_at(name.rfind('/').map_or(0, |slash| slash + 1));
+        let coverage = COVERAGE.iter().find_map(|start| file.strip_prefix(start));
+        // ASP.NET's test package copies the first beside their program.
+        let assembly = file.strip_suffix(".deps.json").or(coverage);
+        let beside = |end| assembly.is_some_and(|it| listed.contains(&format!("{dir}{it}{end}")));
+        (listed.contains(&name)
+            || FROM_PACKAGES.contains(&file)
+            || beside(".dll")
+            || beside(".exe"))
             && !name.split('/').any(|part| part.ends_with("publish"))
             && !SHIPPED.iter().any(|end| ends_with_ci(file.as_ref(), end))
-            && unedited(path, found, &name, sources).unwrap_or(found.modified <= built)
+            && unedited(path, found, &name, sources)
+                .unwrap_or(coverage.is_some() || found.modified <= built)
     };
     (!outputs.is_empty() && outputs.iter().all(rebuilt))
         .then(|| Match::cache("dotnet build [-c Release]").first())
@@ -130,19 +154,21 @@ pub(crate) fn bin(ctx: &Context<'_>) -> Option<Match> {
 /// project it is a copy of, if there is one. A program may have stored data in
 /// its copy of a database, or someone changed its settings there.
 fn unedited(path: &Path, found: &EntryMetadata, name: &str, project: &Path) -> Option<bool> {
+    let read = |path: &Path| read_regular(path, SOURCE_LIMIT);
     let below = name.match_indices('/').map(|(slash, _)| &name[slash + 1..]);
-    let (source, original) = std::iter::once(name).chain(below).find_map(|name| {
+    for name in std::iter::once(name).chain(below) {
         let source = project.join(name);
-        let original = EntryMetadata::read(&source).ok()?;
-        original.kind.is_file().then_some((source, original))
-    })?;
-    // A copy keeps the modification time.
-    let read = |path| read_regular(path, SOURCE_LIMIT);
-    Some(
-        found.kind == original.kind
-            && (found.modified == original.modified
-                || read(path).is_some_and(|text| Some(text) == read(&source))),
-    )
+        match EntryMetadata::read(&source) {
+            Ok(original) if original.kind.is_file() => {
+                let same = || read(path).is_some_and(|text| Some(text) == read(&source));
+                return Some(found.kind == original.kind && same());
+            }
+            Ok(_) => (),
+            Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => (),
+            Err(_) => return Some(false),
+        }
+    }
+    None
 }
 
 fn is_project(path: &Path) -> bool {

@@ -32,6 +32,12 @@ fn list(root: &Path, files: &[&str]) {
     write(&root.join(LIST), text);
 }
 
+fn set_modified(path: &Path, seconds: u64) {
+    let file = fs::File::options().append(true).open(path).unwrap();
+    let time = SystemTime::now() + Duration::from_secs(seconds);
+    file.set_modified(time).unwrap();
+}
+
 #[test]
 fn bin_goes_before_the_obj_that_lists_its_files() {
     let temp = tempfile::tempdir().unwrap();
@@ -73,18 +79,43 @@ fn bin_stays_with_anything_that_a_build_would_not_bring_back() {
     }
     write(&debug.join("appsettings.json"), r#"{"key":1}"#);
     kept("differs from the project's own");
-    let later = SystemTime::now() + Duration::from_secs(60);
-    let library = fs::File::options().append(true).open(debug.join("App.dll"));
-    library.unwrap().set_modified(later).unwrap();
+    // A restore, or an editor that loads the project, does not hide an edit.
+    set_modified(&debug.join("App.dll"), 60);
+    set_modified(&root.join(OBJ), 120);
+    let loaded = root.join("obj/Debug/net10.0/App.AssemblyInfo.cs");
+    write(&loaded, "");
+    set_modified(&loaded, 120);
     kept("changed after the build");
+    fs::remove_file(loaded).unwrap();
+    write(&debug.join("appsettings.json"), "[]");
+    let same = fs::metadata(root.join("appsettings.json")).unwrap();
+    let copy = fs::File::options()
+        .append(true)
+        .open(debug.join("appsettings.json"));
+    copy.unwrap()
+        .set_modified(same.modified().unwrap())
+        .unwrap();
+    kept("differs at the same size and time");
     fs::rename(root.join("App.csproj"), root.join("Other.csproj")).unwrap();
     kept("list of another project");
 
     // What test packages copy after the build.
     write(&debug.join("App.deps.json"), "{}");
     write(&debug.join("xunit.v3.runner.utility.netcore.dll"), "");
+    let coverage = debug.join("CoverletSourceRootsMapping_App");
+    write(&coverage, "");
+    set_modified(&coverage, 60);
     list(root, BUILT);
     assert_eq!(candidates(root).len(), 2);
+    for foreign in [
+        "xunit.abstractions.dll.bak",
+        "CoverletSourceRootsMapping_Other",
+        "publish/xunit.abstractions.dll",
+    ] {
+        write(&debug.join(foreign), "");
+        assert_eq!(candidates(root), [Path::new("obj")], "{foreign}");
+        fs::remove_file(debug.join(foreign)).unwrap();
+    }
 }
 
 #[test]
