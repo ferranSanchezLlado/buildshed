@@ -753,13 +753,22 @@ fn reinstall(output: &Path, list: &Path, made_with: Option<&str>) -> Option<[Str
     ])
 }
 
-/// `text` as one literal shell argument, unless it is not Unicode or holds
-/// characters that change how a terminal shows the rest.
+/// `text` as one literal argument for the shell of this system: PowerShell on Windows.
 fn quoted(text: &OsStr) -> Option<String> {
-    let text = text.to_str()?;
-    let hostile =
-        |c: char| c.is_control() || matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}');
-    (!text.contains(hostile)).then(|| format!("'{}'", text.replace('\'', r"'\''")))
+    quote(text.to_str()?, cfg!(windows))
+}
+
+/// [`quoted`], unless `text` holds characters that change how a terminal shows the
+/// rest. For PowerShell also none that it takes for an apostrophe, or a `"`, which old
+/// versions pass on such that the program sees several arguments.
+fn quote(text: &str, powershell: bool) -> Option<String> {
+    let hostile = |c: char| {
+        c.is_control()
+            || matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+            || powershell && matches!(c, '\u{2018}'..='\u{201b}' | '"')
+    };
+    let apostrophe = if powershell { "''" } else { r"'\''" };
+    (!text.contains(hostile)).then(|| format!("'{}'", text.replace('\'', apostrophe)))
 }
 
 #[cfg(test)]
@@ -829,18 +838,19 @@ mod tests {
 
     #[test]
     fn a_quoted_argument_is_literal_or_refused() {
-        for (text, expected) in [
-            ("$(x)`y`\"\\", Some("'$(x)`y`\"\\'")),
-            ("it's; rm", Some(r"'it'\''s; rm'")),
-            // Combining marks and emoji selectors belong to the name.
-            (
-                "cafe\u{301} हि ❤\u{fe0f}",
-                Some("'cafe\u{301} हि ❤\u{fe0f}'"),
-            ),
-            ("\u{1b}[2J", None),
-            ("a\u{202e}b", None),
+        // Combining marks and emoji selectors belong to the name.
+        let marks = Some("'cafe\u{301} हि ❤\u{fe0f}'");
+        for (text, sh, powershell) in [
+            ("$(x)`y`\\", Some("'$(x)`y`\\'"), Some("'$(x)`y`\\'")),
+            ("it's; rm", Some(r"'it'\''s; rm'"), Some("'it''s; rm'")),
+            ("it’s; rm", Some("'it’s; rm'"), None),
+            ("a\" \"b", Some("'a\" \"b'"), None),
+            ("cafe\u{301} हि ❤\u{fe0f}", marks, marks),
+            ("\u{1b}[2J", None, None),
+            ("a\u{202e}b", None, None),
         ] {
-            assert_eq!(quoted(text.as_ref()).as_deref(), expected);
+            assert_eq!(quote(text, false).as_deref(), sh);
+            assert_eq!(quote(text, true).as_deref(), powershell);
         }
     }
 }
