@@ -340,7 +340,7 @@ const RULES: &[(&str, Rule)] = &[
         "gradle",
         Rule::build(
             ".gradle/buildOutputCleanup",
-            &["settings.gradle", "settings.gradle.kts"],
+            jvm::GRADLE_SETTINGS,
             &["cache.properties"],
             "rerun the Gradle build",
         ),
@@ -350,7 +350,7 @@ const RULES: &[(&str, Rule)] = &[
         "gradle",
         Rule::build(
             ".gradle/*",
-            &["settings.gradle", "settings.gradle.kts"],
+            jvm::GRADLE_SETTINGS,
             &["fileHashes/fileHashes.lock"],
             "rerun the Gradle build",
         ),
@@ -380,6 +380,25 @@ const RULES: &[(&str, Rule)] = &[
             &["cabal.project", "*.cabal"],
             &["cache/plan.json", "cache/compiler"],
             "cabal build",
+        ),
+    ),
+    (
+        "stack",
+        Rule::build(
+            ".stack-work",
+            &["stack.yaml"],
+            &["stack.sqlite3=SQLite format 3", "install/"],
+            "stack build",
+        ),
+    ),
+    // Stack: a package of a project whose `stack.yaml` lies elsewhere.
+    (
+        "stack",
+        Rule::build(
+            ".stack-work",
+            &["*.cabal", "package.yaml"],
+            &["dist/*/*/stack-project-root"],
+            "stack build",
         ),
     ),
     (
@@ -415,7 +434,6 @@ const RULES: &[(&str, Rule)] = &[
         "maven",
         Rule::Holding(&["maven-status", "maven-archiver"], jvm::maven),
     ),
-    ("python", Rule::Check(python::tools::recognize)),
     (
         "sbt",
         Rule::build("target", &["build.sbt"], &["streams/"], "sbt compile"),
@@ -607,6 +625,8 @@ const RULES: &[(&str, Rule)] = &[
             "pnpm install --frozen-lockfile",
         ),
     ),
+    // tox, before the rule that claims every virtualenv.
+    ("python", Rule::Check(python::tools::recognize)),
     ("python", Rule::Fallible(python::recognize)),
     ("go", Rule::Check(go::vendor)),
     ("go", Rule::Holding(&["cache"], go::module_cache)),
@@ -651,25 +671,6 @@ const RULES: &[(&str, Rule)] = &[
     ("esp-idf", Rule::Check(esp_idf::recognize)),
     ("godot", Rule::Check(godot::recognize)),
     ("unity", Rule::Check(unity::recognize)),
-    (
-        "stack",
-        Rule::build(
-            ".stack-work",
-            &["stack.yaml"],
-            &["stack.sqlite3=SQLite format 3", "install/"],
-            "stack build",
-        ),
-    ),
-    // Stack: a package of a project whose `stack.yaml` lies elsewhere.
-    (
-        "stack",
-        Rule::build(
-            ".stack-work",
-            &["*.cabal", "package.yaml"],
-            &["dist/*/*/stack-project-root"],
-            "stack build",
-        ),
-    ),
     (
         "shadow-cljs",
         Rule::build(

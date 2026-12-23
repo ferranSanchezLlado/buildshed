@@ -8,7 +8,7 @@ use roxmltree::Node;
 use std::path::{Path, PathBuf};
 
 const POM_LIMIT: u64 = 128 * 1024;
-const GRADLE_SETTINGS: &[&str] = &["settings.gradle", "settings.gradle.kts"];
+pub(super) const GRADLE_SETTINGS: &[&str] = &["settings.gradle", "settings.gradle.kts"];
 
 /// Compiler state that Gradle keeps in its build directory; any one set will do.
 /// The Kotlin plugin writes `previous-compilation-data.bin` before Kotlin 2.4.
