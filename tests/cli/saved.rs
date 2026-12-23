@@ -60,6 +60,8 @@ fn a_moved_tree_restores_the_versions_of_a_virtualenv() {
         }
     }
     fs::create_dir(site.join("old_egg-1.0-py3.11.egg-info")).unwrap();
+    write(&site.join("my-python-lib-1.0-py3.11.egg-info"), "");
+    write(&site.join("a-pyc-2.0.egg-info"), "");
     write(&site.join("dev.egg-link"), "/me/dev");
     #[cfg(unix)]
     fs::create_dir(site.join("a\n-r b-1.dist-info")).unwrap();
@@ -72,7 +74,9 @@ fn a_moved_tree_restores_the_versions_of_a_virtualenv() {
         packages,
         [
             "Flask==2.2.2",
+            "a-pyc==2.0",
             "idna @ git+https://x.org/idna@ab12",
+            "my-python-lib==1.0",
             "old_egg==1.0",
             "tar @ https://x.org/t.tgz",
             "torch==2.1.0+cu118",
@@ -201,4 +205,15 @@ fn nothing_is_deleted_if_the_versions_cannot_be_saved() {
     );
     assert!(root.join(".venv").exists() && root.join("__pycache__").exists());
     assert!(!root.join(".buildshed/log.jsonl").exists());
+
+    // Whether this package came from an index cannot be told.
+    #[cfg(unix)]
+    {
+        fs::remove_file(root.join(".buildshed/saved")).unwrap();
+        let site = root.join(".venv/lib/python3.11/site-packages");
+        fs::create_dir_all(&site).unwrap();
+        std::os::unix::fs::symlink("a-1.dist-info", site.join("a-1.dist-info")).unwrap();
+        assert!(!run("clean", root, &[]).status.success());
+        assert!(root.join(".venv").exists());
+    }
 }

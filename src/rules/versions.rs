@@ -86,7 +86,7 @@ fn virtualenv(venv: &Path) -> Result<Origin> {
     }
     for site in sites.iter().filter(|site| site.is_dir()) {
         for entry in fs::read_dir(site)? {
-            lines.extend(requirement(&entry?.path()));
+            lines.extend(requirement(&entry?.path())?);
         }
     }
     let python = made_with.as_deref().unwrap_or("Python");
@@ -103,30 +103,36 @@ fn virtualenv(venv: &Path) -> Result<Origin> {
 
 /// The line for one entry of `site-packages`, or `None` if it records no package.
 /// What `pip` cannot fetch again, such as an editable project, becomes a comment.
-fn requirement(path: &Path) -> Option<String> {
-    let entry = path.file_name()?.to_string_lossy();
-    let (stem, kind) = entry.rsplit_once('.')?;
+fn requirement(path: &Path) -> Result<Option<String>> {
+    let entry = path.file_name().unwrap_or_default().to_string_lossy();
+    let (stem, kind) = entry.rsplit_once('.').unwrap_or_default();
     // An egg ends in the Python it was built for: `idna-3.4-py3.11.egg-info`.
     let stem = match kind {
         "dist-info" => stem,
-        "egg-info" | "egg" => stem.split("-py").next()?,
-        "egg-link" => return Some(format!("# not pinned: {stem:?}, editable")),
-        _ => return None,
+        "egg-info" | "egg" => match stem.rsplit_once("-py") {
+            Some((stem, python)) if python.starts_with(|c: char| c.is_ascii_digit()) => stem,
+            _ => stem,
+        },
+        "egg-link" => return Ok(Some(format!("# not pinned: {stem:?}, editable"))),
+        _ => return Ok(None),
     };
+    let direct = path.join("direct_url.json");
+    // An old `.egg-info` can be a file.
+    let from_index = path.is_file() || !present(&direct)?;
+    let direct = read_json(&direct, 64 * 1024).unwrap_or_default();
+    let url = direct["url"].as_str();
     let pinned = || {
         let (name, version) = stem.rsplit_once('-')?;
-        let direct = path.join("direct_url.json");
         if !plain(name, "._-")
             || !version.starts_with(|c: char| c.is_ascii_digit())
             || !plain(version, "._+!")
         {
             return None;
         }
-        if !present(&direct).unwrap_or(false) {
+        if from_index {
             return Some(format!("{name}=={version}"));
         }
-        let direct = read_json(&direct, 64 * 1024)?;
-        let url = direct["url"].as_str()?;
+        let url = url?;
         let web = ["https://", "http://", "ssh://", "git://"];
         if !web.iter().any(|scheme| url.starts_with(scheme)) || !plain(url, "-._~:/?&=%+@") {
             return None;
@@ -148,10 +154,8 @@ fn requirement(path: &Path) -> Option<String> {
         let (tool, commit) = (field(&vcs["vcs"], "")?, field(&vcs["commit_id"], "")?);
         Some(format!("{name} @ {tool}+{url}@{commit}{dir}"))
     };
-    pinned().or_else(|| {
-        let direct = read_json(&path.join("direct_url.json"), 64 * 1024);
-        let url = direct.as_ref().and_then(|direct| direct["url"].as_str());
+    Ok(pinned().or_else(|| {
         let from = url.map(|url| format!(" from {url:?}")).unwrap_or_default();
         Some(format!("# not pinned: {stem:?}{from}"))
-    })
+    }))
 }
