@@ -90,6 +90,7 @@ fn flutter_test_kernel(output: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::rules::tests::matched;
     use std::fs;
 
     #[test]
@@ -100,7 +101,7 @@ mod tests {
             fs::create_dir_all(path.parent().unwrap()).unwrap();
             fs::write(path, text).unwrap();
         };
-        let recognize = || super::super::recognize(&output, project.path()).unwrap();
+        let recognize = || matched(&output, project.path());
         write(&project.path().join("pubspec.yaml"), "name: example\n");
         let id = output.join("app/intermediates/flutter/debug/.last_build_id");
         write(&id, "last");
@@ -120,7 +121,7 @@ mod tests {
         ] {
             write(&output.join(path), "");
             let expected = released.then_some(Protection::ReleaseBuild);
-            assert_eq!(recognize().unwrap().rule.protection, expected, "{path}");
+            assert_eq!(recognize().unwrap().protection, expected, "{path}");
             fs::remove_file(output.join(path)).unwrap();
         }
     }
@@ -133,10 +134,7 @@ mod tests {
         fs::create_dir(&output).unwrap();
         fs::write(root.join("pubspec.yaml"), "name: example\n").unwrap();
         fs::write(output.join("package_config.json"), "{}").unwrap();
-        let protection = || {
-            let found = super::super::recognize(&output, root).unwrap().unwrap();
-            found.rule.protection
-        };
+        let protection = || matched(&output, root).unwrap().protection;
         assert_eq!(protection(), None);
         fs::create_dir_all(output.join("sqflite_common_ffi/databases")).unwrap();
         assert_eq!(protection(), Some(Protection::UnexpectedEntry));
@@ -151,17 +149,15 @@ mod tests {
         fs::create_dir_all(output.join("entrypoint")).unwrap();
         fs::write(root.join("pubspec.yaml"), "name: example\n").unwrap();
         fs::write(output.join("asset_graph.json"), "{}").unwrap();
-        assert_eq!(super::super::recognize(&output, &parent).unwrap(), None);
+        assert_eq!(matched(&output, &parent), None);
         fs::write(output.join("entrypoint/build.dart"), "").unwrap();
         assert_eq!(
-            super::super::recognize(&output, &parent)
-                .unwrap()
-                .map(|found| found.rule),
+            matched(&output, &parent),
             Some(Match::build("dart run build_runner build"))
         );
         let moved = root.join("build");
         fs::rename(&output, &moved).unwrap();
-        assert_eq!(super::super::recognize(&moved, root).unwrap(), None);
+        assert_eq!(matched(&moved, root), None);
     }
 
     #[test]
@@ -175,18 +171,16 @@ mod tests {
         fs::write(root.join("pubspec.yaml"), "name: example\n").unwrap();
         fs::write(root.join(".dart_tool/package_config.json"), "{}").unwrap();
         fs::write(output.join("build/cache.dill"), "").unwrap();
-        assert_eq!(super::super::recognize(&output, &parent).unwrap(), None);
+        assert_eq!(matched(&output, &parent), None);
         fs::write(
             output.join("build/fedcba9876543210fedcba9876543210.cache.dill.track.dill"),
             "",
         )
         .unwrap();
         assert_eq!(
-            super::super::recognize(&output, &parent)
-                .unwrap()
-                .map(|found| found.rule),
+            matched(&output, &parent),
             Some(Match::build("flutter test"))
         );
-        assert_eq!(super::super::recognize(&parent, root).unwrap(), None);
+        assert_eq!(matched(&parent, root), None);
     }
 }

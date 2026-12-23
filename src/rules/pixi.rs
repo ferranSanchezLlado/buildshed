@@ -30,6 +30,7 @@ pub(super) fn recognize(ctx: &Context<'_>) -> Option<Match> {
 #[cfg(test)]
 mod tests {
     use super::Match;
+    use crate::rules::tests::matched;
     use std::{fs, path::Path};
 
     #[test]
@@ -43,10 +44,7 @@ mod tests {
             let json = serde_json::json!({"manifest_path": manifest, "environment_name": name});
             fs::write(&state, json.to_string()).unwrap();
         };
-        let found = |scope: &Path| {
-            let found = crate::rules::recognize(&output, scope).unwrap();
-            found.map(|found| found.rule)
-        };
+        let found = |scope: &Path| matched(&output, scope);
         let manifest = project.join("pyproject.toml");
         record(&manifest, "lint");
         fs::write(&manifest, "").unwrap();

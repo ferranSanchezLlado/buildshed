@@ -1,5 +1,9 @@
-use crate::common::{candidates, clean, git, run_ok, write};
-use std::{fs, path::Path};
+use crate::common::{candidates, clean, git, run_ok, set_modified, write};
+use std::{
+    fs,
+    path::Path,
+    time::{Duration, SystemTime},
+};
 
 #[test]
 fn mix_builds_are_app_scoped_not_shared_build_root_candidates() {
@@ -43,9 +47,7 @@ fn hex_packages_go_if_they_are_the_locked_ones_and_unedited() {
     write(&root.join("mix.lock"), lock.replace("7751", "0000"));
     assert!(candidates(root).is_empty());
     write(&root.join("mix.lock"), &lock);
-    let past = std::time::SystemTime::now() - std::time::Duration::from_secs(60);
-    let record = fs::File::options().append(true).open(record).unwrap();
-    record.set_modified(past).unwrap();
+    set_modified(&record, SystemTime::now() - Duration::from_secs(60));
     assert!(candidates(root).is_empty(), "edited since");
 }
 

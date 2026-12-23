@@ -1,4 +1,4 @@
-use crate::common::{candidates, run_ok, scan_json, write};
+use crate::common::{candidates, run_ok, scan_json, set_modified, write};
 use std::{
     fs,
     path::Path,
@@ -32,10 +32,8 @@ fn list(root: &Path, files: &[&str]) {
     write(&root.join(LIST), text);
 }
 
-fn set_modified(path: &Path, seconds: u64) {
-    let file = fs::File::options().append(true).open(path).unwrap();
-    let time = SystemTime::now() + Duration::from_secs(seconds);
-    file.set_modified(time).unwrap();
+fn after(seconds: u64) -> SystemTime {
+    SystemTime::now() + Duration::from_secs(seconds)
 }
 
 #[test]
@@ -80,21 +78,19 @@ fn bin_stays_with_anything_that_a_build_would_not_bring_back() {
     write(&debug.join("appsettings.json"), r#"{"key":1}"#);
     kept("differs from the project's own");
     // A restore, or an editor that loads the project, does not hide an edit.
-    set_modified(&debug.join("App.dll"), 60);
-    set_modified(&root.join(OBJ), 120);
+    set_modified(&debug.join("App.dll"), after(60));
+    set_modified(&root.join(OBJ), after(120));
     let loaded = root.join("obj/Debug/net10.0/App.AssemblyInfo.cs");
     write(&loaded, "");
-    set_modified(&loaded, 120);
+    set_modified(&loaded, after(120));
     kept("changed after the build");
     fs::remove_file(loaded).unwrap();
-    write(&debug.join("appsettings.json"), "[]");
-    let same = fs::metadata(root.join("appsettings.json")).unwrap();
-    let copy = fs::File::options()
-        .append(true)
-        .open(debug.join("appsettings.json"));
-    copy.unwrap()
-        .set_modified(same.modified().unwrap())
-        .unwrap();
+    let (original, copy) = (
+        root.join("appsettings.json"),
+        debug.join("appsettings.json"),
+    );
+    write(&copy, "[]");
+    set_modified(&copy, fs::metadata(original).unwrap().modified().unwrap());
     kept("differs at the same size and time");
     fs::rename(root.join("App.csproj"), root.join("Other.csproj")).unwrap();
     kept("list of another project");
@@ -104,7 +100,7 @@ fn bin_stays_with_anything_that_a_build_would_not_bring_back() {
     write(&debug.join("xunit.v3.runner.utility.netcore.dll"), "");
     let coverage = debug.join("CoverletSourceRootsMapping_App");
     write(&coverage, "");
-    set_modified(&coverage, 60);
+    set_modified(&coverage, after(60));
     list(root, BUILT);
     assert_eq!(candidates(root).len(), 2);
     for foreign in [
@@ -135,12 +131,7 @@ fn artifacts_layout_needs_the_project_in_its_old_place() {
     );
     let library = root.join("artifacts/bin/App/debug/App.dll");
     write(&library, "");
-    fs::File::options()
-        .append(true)
-        .open(library)
-        .unwrap()
-        .set_modified(SystemTime::UNIX_EPOCH)
-        .unwrap();
+    set_modified(&library, SystemTime::UNIX_EPOCH);
     write(&root.join("artifacts/package/release/App.1.0.0.nupkg"), "");
     let mut found = candidates(root);
     found.sort();

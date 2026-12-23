@@ -188,7 +188,7 @@ fn configured_vendor_dir(project: &Path) -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::rules::recognize;
+    use crate::rules::tests::matched;
     use std::fs;
 
     #[test]
@@ -224,7 +224,7 @@ mod tests {
         fs::create_dir_all(output.join("pools/app/x")).unwrap();
         fs::write(parent.join("composer.json"), "{}").unwrap();
         fs::write(output.join("App_KernelDevDebugContainer.php"), "").unwrap();
-        let found = || recognize(&output, parent).unwrap().map(|found| found.rule);
+        let found = || matched(&output, parent);
         let tag = |by: &str| {
             let text = SYMFONY_CACHE[0].split_once('=').unwrap().1;
             fs::write(output.join("CACHEDIR.TAG"), text.replace("Symfony", by)).unwrap();
@@ -272,10 +272,7 @@ mod tests {
         ] {
             write(&format!("lib/{installed}"), "");
         }
-        let protection = || {
-            let found = recognize(&output, &parent).unwrap().unwrap();
-            found.rule.protection
-        };
+        let protection = || matched(&output, &parent).unwrap().protection;
         assert_eq!(protection(), None);
         for own in [
             "lib/Invoice/Rate.php",
@@ -313,16 +310,16 @@ mod tests {
         )
         .unwrap();
         fs::write(parent.join("composer.lock"), "{}").unwrap();
-        assert_eq!(recognize(&output, &parent).unwrap(), None);
+        assert_eq!(matched(&output, &parent), None);
         fs::write(output.join("composer/installed.json"), "{}").unwrap();
         assert_eq!(
-            recognize(&output, &parent).unwrap().map(|found| found.rule),
+            matched(&output, &parent),
             Some(Match::cache("composer install"))
         );
 
         let cargo_marker = output.join(".rustc_info.json");
         fs::write(&cargo_marker, "{}").unwrap();
-        assert_eq!(recognize(&output, &parent).unwrap(), None);
+        assert_eq!(matched(&output, &parent), None);
         fs::remove_file(cargo_marker).unwrap();
 
         fs::write(
@@ -330,6 +327,6 @@ mod tests {
             r#"{"config":{"vendor-dir":"../outside"}}"#,
         )
         .unwrap();
-        assert_eq!(recognize(&output, &parent).unwrap(), None);
+        assert_eq!(matched(&output, &parent), None);
     }
 }

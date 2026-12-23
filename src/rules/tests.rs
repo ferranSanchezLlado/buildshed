@@ -2,8 +2,13 @@
 
 use super::{Match, NestedProjectPolicy, is_project_manifest, recognize};
 use std::ffi::OsStr;
-use std::fs;
+use std::{fs, path::Path};
 use tempfile::tempdir;
+
+/// What the first rule to claim `output` says of it.
+pub(super) fn matched(output: &Path, scope: &Path) -> Option<Match> {
+    recognize(output, scope).unwrap().map(|found| found.rule)
+}
 
 #[test]
 fn nested_project_gates_cover_build_outputs_but_not_dependency_or_env_dirs() {
@@ -49,7 +54,7 @@ fn cargo_markers_block_jvm_fallback_and_maven_precedes_sbt() {
     let pom = project.join("pom.xml");
     fs::write(&pom, "<project/>").unwrap();
     fs::write(project.join("build.sbt"), "").unwrap();
-    let decide = || recognize(&output, project).unwrap().map(|found| found.rule);
+    let decide = || matched(&output, project);
     assert_eq!(
         decide(),
         Some(Match::build(
@@ -76,7 +81,7 @@ fn sbt_meta_build_target_needs_build_properties_and_a_build_sbt_project() {
     fs::create_dir_all(output.join("streams/_global")).unwrap();
     fs::write(meta.join("build.properties"), "sbt.version=1.13.1\n").unwrap();
     fs::write(project.join("build.sbt"), "").unwrap();
-    let decide = |scope: &std::path::Path| recognize(&output, scope).unwrap().map(|r| r.rule);
+    let decide = |scope: &Path| matched(&output, scope);
     assert_eq!(decide(&project), Some(Match::build("sbt compile")));
     // The project's build.sbt is out of scope when scanning only `project/`.
     assert_eq!(decide(&meta), None);
@@ -106,38 +111,35 @@ fn lake_build_needs_a_lakefile_above_and_leaves_packages() {
     let lake = project.join(".lake");
     let output = lake.join("build");
     let lakefile = project.join("lakefile.toml");
-    let decide = |output: &std::path::Path, scope: &std::path::Path| {
-        recognize(output, scope).unwrap().map(|found| found.rule)
-    };
     fs::create_dir_all(output.join("lib/lean")).unwrap();
     fs::write(&lakefile, "").unwrap();
-    assert_eq!(decide(&output, &project), None);
+    assert_eq!(matched(&output, &project), None);
     fs::create_dir(output.join("ir")).unwrap();
-    assert_eq!(decide(&output, &project), Some(Match::build("lake build")));
+    assert_eq!(matched(&output, &project), Some(Match::build("lake build")));
     // A dependency that only resembles Mathlib, then Mathlib itself; the hint
     // also covers the builds of its packages.
     let manifest = project.join("lake-manifest.json");
     fs::write(&manifest, r#"{"packages":[{"name":"mathlib-extras"}]}"#).unwrap();
-    assert_eq!(decide(&output, &project), Some(Match::build("lake build")));
+    assert_eq!(matched(&output, &project), Some(Match::build("lake build")));
     fs::write(&manifest, r#"{"packages":[{"name":"mathlib"}]}"#).unwrap();
     let package = lake.join("packages/mathlib");
     fs::create_dir_all(package.join(".lake/build/lib")).unwrap();
     fs::create_dir(package.join(".lake/build/ir")).unwrap();
     fs::write(package.join("lakefile.lean"), "").unwrap();
     for output in [&output, &package.join(".lake/build")] {
-        let hint = decide(output, &project).unwrap().hint;
+        let hint = matched(output, &project).unwrap().hint;
         assert!(hint.starts_with("lake exe cache get"), "{hint}");
     }
     fs::remove_dir_all(lake.join("packages")).unwrap();
     // The lakefile is out of scope when scanning only `.lake`.
-    assert_eq!(decide(&output, &lake), None);
+    assert_eq!(matched(&output, &lake), None);
 
     let packages = lake.join("packages");
     fs::rename(&output, &packages).unwrap();
-    assert_eq!(decide(&packages, &project), None);
+    assert_eq!(matched(&packages, &project), None);
     fs::rename(&packages, &output).unwrap();
     fs::remove_file(&lakefile).unwrap();
-    assert_eq!(decide(&output, &project), None);
+    assert_eq!(matched(&output, &project), None);
 }
 
 #[test]
@@ -149,7 +151,7 @@ fn composer_markers_block_phpunit_fallback_without_a_locked_install() {
     fs::write(project.join("composer.json"), "{}").unwrap();
     fs::write(project.join("phpunit.xml"), "<phpunit/>").unwrap();
     fs::write(output.join("test-results"), "").unwrap();
-    let decide = || recognize(&output, project).unwrap().map(|found| found.rule);
+    let decide = || matched(&output, project);
     assert_eq!(decide(), Some(Match::build("rerun the PHPUnit test suite")));
 
     fs::write(output.join("composer/installed.json"), "{}").unwrap();

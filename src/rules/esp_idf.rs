@@ -52,6 +52,7 @@ fn unmodified(dir: &Path, prefix: &str, sums: &HashMap<&str, &str>) -> io::Resul
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::rules::tests::matched;
 
     #[test]
     fn a_component_goes_only_as_it_was_downloaded() {
@@ -67,11 +68,7 @@ mod tests {
         let sum = format!("{:x}", Sha256::digest("int led;"));
         let sums = serde_json::json!({"files": [{"path": "src/led.c", "size": 8, "hash": sum}]});
         fs::write(output.join(CHECKSUMS), sums.to_string()).unwrap();
-        let found = || {
-            super::super::recognize(&output, root.path())
-                .unwrap()
-                .map(|found| found.rule.protection)
-        };
+        let found = || matched(&output, root.path()).map(|rule| rule.protection);
         let modified = Some(Some(Protection::ModifiedDependency));
         assert_eq!(found(), Some(None));
         fs::write(output.join("notes.txt"), "").unwrap();

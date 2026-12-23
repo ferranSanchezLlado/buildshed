@@ -39,6 +39,7 @@ fn lmdb(path: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::Protection;
+    use crate::rules::tests::matched;
     use std::{fs, path::Path};
 
     #[test]
@@ -51,11 +52,8 @@ mod tests {
         };
         // The first bytes of a database that Unity 2021.3 wrote.
         let database = b"\0\0\0\0\0\0\0\0\0\0\x08\0\0\0\0\0\xde\xc0\xef\xbe\x01\0\0\0";
-        let found = |project: &Path| {
-            crate::rules::recognize(&project.join("Library"), project)
-                .unwrap()
-                .map(|found| found.rule.protection)
-        };
+        let found =
+            |project: &Path| matched(&project.join("Library"), project).map(|rule| rule.protection);
         write("Assets/icon.png", b"");
         write("Packages/manifest.json", b"{}");
         write(

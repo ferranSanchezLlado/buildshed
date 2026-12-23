@@ -69,6 +69,7 @@ pub(in crate::rules) fn subproject(ctx: &Context<'_>) -> Option<Match> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::rules::tests::matched;
     use std::fs;
     use tempfile::tempdir;
 
@@ -138,11 +139,7 @@ mod tests {
         let wrap = "[wrap-file]\ndirectory = glib-2.90.0\nsource_url = https://example.com/a\n";
         fs::write(subprojects.join("glib.wrap"), wrap).unwrap();
         fs::write(output.join("meson.build"), "").unwrap();
-        let found = || {
-            crate::rules::recognize(&output, tmp.path())
-                .unwrap()
-                .map(|found| found.rule.protection)
-        };
+        let found = || matched(&output, tmp.path()).map(|rule| rule.protection);
         let stamp = output.join(".meson-subproject-wrap-hash.txt");
         fs::write(&stamp, "0".repeat(64)).unwrap();
         assert_eq!(found(), None);

@@ -190,6 +190,7 @@ fn children<'a, 'i>(node: Node<'a, 'i>, tag: &str) -> impl Iterator<Item = Node<
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::rules::tests::matched;
     use std::fs;
 
     #[test]
@@ -198,56 +199,40 @@ mod tests {
         let output = project.path().join("build");
         fs::create_dir_all(output.join("intermediates")).unwrap();
         fs::write(project.path().join("build.gradle"), "").unwrap();
-        for (path, expected) in [
+        for (path, released) in [
             (
                 "../bin/iosArm64/debugFramework/App.framework.dSYM/Contents/Info.plist",
-                None,
+                false,
             ),
             (
                 "../bin/iosArm64/releaseFramework/App.framework.dSYM/Contents/Info.plist",
-                Some(Protection::ReleaseBuild),
+                true,
             ),
-            ("../bin/linuxX64/releaseExecutable/app.kexe", None),
-            ("apk/debug/app-debug.apk", None),
+            ("../bin/linuxX64/releaseExecutable/app.kexe", false),
+            ("apk/debug/app-debug.apk", false),
             (
                 "apk/androidTest/free/debug/app-free-debug-androidTest.apk",
-                None,
+                false,
             ),
-            ("bundle/freeDebug/app-free-debug.aab", None),
-            ("mapping/debug/mapping.txt", None),
-            ("mapping/release/usage.txt", None),
-            (
-                "mapping/release/mapping.txt",
-                Some(Protection::ReleaseBuild),
-            ),
-            (
-                "mapping/free/release/mapping.txt",
-                Some(Protection::ReleaseBuild),
-            ),
-            (
-                "apk/free/release/app-free-release.apk",
-                Some(Protection::ReleaseBuild),
-            ),
-            (
-                "bundle/freeNonDebug/app-free-nonDebug.aab",
-                Some(Protection::ReleaseBuild),
-            ),
+            ("bundle/freeDebug/app-free-debug.aab", false),
+            ("mapping/debug/mapping.txt", false),
+            ("mapping/release/usage.txt", false),
+            ("mapping/release/mapping.txt", true),
+            ("mapping/free/release/mapping.txt", true),
+            ("apk/free/release/app-free-release.apk", true),
+            ("bundle/freeNonDebug/app-free-nonDebug.aab", true),
             (
                 "native-debug-symbols/release/native-debug-symbols.zip",
-                Some(Protection::ReleaseBuild),
+                true,
             ),
-            (
-                "bundle/release/app-release.aab",
-                Some(Protection::ReleaseBuild),
-            ),
+            ("bundle/release/app-release.aab", true),
         ] {
             let path = output.join("outputs").join(path);
             fs::create_dir_all(path.parent().unwrap()).unwrap();
             fs::write(&path, "").unwrap();
-            let found = crate::rules::recognize(&output, project.path())
-                .unwrap()
-                .unwrap();
-            assert_eq!(found.rule.protection, expected, "{path:?}");
+            let found = matched(&output, project.path()).unwrap();
+            let expected = released.then_some(Protection::ReleaseBuild);
+            assert_eq!(found.protection, expected, "{path:?}");
             fs::remove_file(&path).unwrap();
         }
     }

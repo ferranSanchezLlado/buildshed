@@ -55,6 +55,7 @@ fn bootsnap_shard(output: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::rules::tests::matched;
 
     #[test]
     fn jekyll_distinguishes_internal_cache_from_site_output() {
@@ -76,10 +77,7 @@ mod tests {
             recognize(&ctx),
             Some(Match::build("bundle exec jekyll build"))
         );
-        assert_eq!(
-            super::super::recognize(&parent.join("_site"), parent).unwrap(),
-            None
-        );
+        assert_eq!(matched(&parent.join("_site"), parent), None);
     }
 
     #[test]
@@ -93,16 +91,14 @@ mod tests {
         fs::create_dir(root.join("config")).unwrap();
         fs::write(root.join("Gemfile.lock"), "").unwrap();
         fs::write(root.join("config/boot.rb"), "").unwrap();
-        assert_eq!(super::super::recognize(&output, &parent).unwrap(), None);
+        assert_eq!(matched(&output, &parent), None);
         fs::write(parent.join("load-path-cache"), "").unwrap();
         fs::write(output.join("af/arbitrary.txt"), "").unwrap();
         fs::create_dir(output.join("af/0123456789abcd")).unwrap();
-        assert_eq!(super::super::recognize(&output, &parent).unwrap(), None);
+        assert_eq!(matched(&output, &parent), None);
         fs::write(output.join("af/0123456789abce"), "").unwrap();
         assert_eq!(
-            super::super::recognize(&output, &parent)
-                .unwrap()
-                .map(|found| found.rule),
+            matched(&output, &parent),
             Some(Match::build(
                 "restart the application to rebuild the Bootsnap cache"
             ))
@@ -110,17 +106,8 @@ mod tests {
         let old_output = application_cache.join("compile-cache-iseq");
         fs::rename(&output, &old_output).unwrap();
         fs::write(application_cache.join("load-path-cache"), "").unwrap();
-        assert_eq!(
-            super::super::recognize(&old_output, &application_cache).unwrap(),
-            None
-        );
-        assert_eq!(
-            super::super::recognize(&parent, &application_cache).unwrap(),
-            None
-        );
-        assert_eq!(
-            super::super::recognize(&application_cache, &root.join("tmp")).unwrap(),
-            None
-        );
+        assert_eq!(matched(&old_output, &application_cache), None);
+        assert_eq!(matched(&parent, &application_cache), None);
+        assert_eq!(matched(&application_cache, &root.join("tmp")), None);
     }
 }

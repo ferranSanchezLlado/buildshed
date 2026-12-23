@@ -6,6 +6,7 @@ use std::{
     fs,
     path::{Path, PathBuf},
     process::{Command, Output},
+    time::SystemTime,
 };
 
 /// The buildshed binary under test, with no arguments.
@@ -131,6 +132,12 @@ pub fn node_output(root: &Path, bytes: usize) {
     );
 }
 
+/// Sets the mtime of the file at `path`.
+pub fn set_modified(path: &Path, time: SystemTime) {
+    let file = fs::File::options().append(true).open(path).unwrap();
+    file.set_modified(time).unwrap();
+}
+
 /// Sets the mtime of `path` and everything below it to `days` days ago,
 /// children before their parent directory. Unix only: Windows cannot open
 /// directories with `File::open`.
@@ -138,7 +145,7 @@ pub fn node_output(root: &Path, bytes: usize) {
 pub fn age(path: &Path, days: u64) {
     use std::{
         fs::{File, FileTimes},
-        time::{Duration, SystemTime},
+        time::Duration,
     };
     if path.is_dir() {
         for entry in fs::read_dir(path).unwrap() {

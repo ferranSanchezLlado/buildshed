@@ -1,5 +1,5 @@
 //! CMake builds with dependencies that FetchContent downloaded.
-use crate::common::{candidates, git, repo, write};
+use crate::common::{candidates, git, repo, set_modified, write};
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -134,13 +134,9 @@ fn an_unpacked_dependency_goes_with_the_build_until_something_in_it_changes() {
     write(&stamp(root, "download"), "");
     assert!(offered());
 
-    let change = |time: SystemTime| {
-        let file = fs::File::options().write(true).open(&file).unwrap();
-        file.set_modified(time).unwrap();
-    };
-    change(SystemTime::now() + Duration::from_secs(60));
+    set_modified(&file, SystemTime::now() + Duration::from_secs(60));
     assert!(!offered());
-    change(SystemTime::now() - Duration::from_secs(60));
+    set_modified(&file, SystemTime::now() - Duration::from_secs(60));
     assert_eq!(offered(), cfg!(windows));
     // Once everything was copied, that is no longer known.
     #[cfg(unix)]

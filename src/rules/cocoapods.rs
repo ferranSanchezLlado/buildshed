@@ -20,6 +20,7 @@ pub(super) fn recognize(ctx: &Context<'_>) -> Option<Match> {
 #[cfg(test)]
 mod tests {
     use super::Match;
+    use crate::rules::tests::matched;
     use std::fs;
 
     #[test]
@@ -32,8 +33,7 @@ mod tests {
             fs::write(root.join(podfile), "").unwrap();
             fs::write(root.join("Podfile.lock"), lock).unwrap();
             fs::write(output.join("Manifest.lock"), manifest).unwrap();
-            let found = crate::rules::recognize(&output, root).unwrap();
-            found.map(|found| found.rule)
+            matched(&output, root)
         };
         let lock = "PODS:\n  - SwiftyJSON (5.0.2)\n";
         assert_eq!(install("Podfile.bak", lock, lock), None);

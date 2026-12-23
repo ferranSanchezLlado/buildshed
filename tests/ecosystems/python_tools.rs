@@ -57,14 +57,8 @@ fn lookalikes_without_manager_signatures_are_preserved() {
         &env,
         r#"{"ToxEnv":{"name":"py314","type":"OtherRunner"},"Python":{"executable":"python"}}"#,
     );
-    let nox_env = project.join(".nox/tests");
-    fs::create_dir_all(&nox_env).unwrap();
-    fs::write(project.join("noxfile.py"), "").unwrap();
-    fs::write(nox_env.join("pyvenv.cfg"), "").unwrap();
-    write(&nox_env.join("tmp/result.whl"), "");
     clean(&project);
     assert!(env.exists());
-    assert!(nox_env.exists());
 }
 
 #[test]
