@@ -198,6 +198,12 @@ fn restore_names_every_other_log_that_has_something_left() {
     for dir in [&root, &app] {
         assert_eq!(report(&[], dir), "Nothing to restore.\n");
     }
+    // In double quotes, a shell would run this name.
+    let odd = root.join("$(x)\u{202e}");
+    fs::rename(&app, &odd).unwrap();
+    clean(&odd);
+    let other = format!("OTHER LOG restore {odd:?} by hand  [has its own log]\n");
+    assert_eq!(report(&[], &root), other);
 }
 
 #[test]

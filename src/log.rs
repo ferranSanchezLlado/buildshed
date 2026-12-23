@@ -396,11 +396,11 @@ impl Restore {
             if Self::load(root, dir, dir).is_ok_and(|other| other.is_done()) {
                 continue;
             }
-            let shown = quoted(root.as_os_str()).unwrap_or_else(|| format!("{root:?}"));
-            writeln!(
-                restore.others,
-                "OTHER LOG buildshed restore {shown}  [{why}]"
-            )?;
+            let line = match quoted(root.as_os_str()) {
+                Some(root) => format!("buildshed restore {root}"),
+                None => format!("restore {root:?} by hand"),
+            };
+            writeln!(restore.others, "OTHER LOG {line}  [{why}]")?;
         }
         // Only now, as this leaves nothing to do in another log.
         if restore.automatic > 0 {
