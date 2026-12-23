@@ -51,7 +51,7 @@
 | pnpm 8 and later | `node` | `.pnpm-store/` | `pnpm-lock.yaml`, plus the files and package index of store `v3`, `v10` or `v11`. pnpm links the files of `node_modules/` to it, so both have to go to free their space: `node_modules/` alone frees almost none, and the total counts it twice |
 | Yarn 2 and later | `node` | `.yarn/cache/`, `.yarn/unplugged/` | `yarn.lock`, which must name every entry: the hash of the package in each name, and for an archive also the start of its checksum. An archive added or replaced by hand keeps the cache, and a package that `package.json` asks to unplug, as `yarn unplug` does for editing, keeps `.yarn/unplugged/`. The rest of `.yarn/` stays, such as patches and releases |
 | Nitro (Nuxt, SolidStart, TanStack Start) | `node` | `.output/` | The `nitro.json` that Nitro writes, and the configuration of Nitro, Nuxt, SolidStart or Vite beside it, which a deployed copy lacks |
-| Next.js static export | `node` | `out/` | `.next/export-detail.json` names this very directory, and `.next/` itself qualifies |
+| Next.js static export | `node` | `out/` | `.next/export-detail.json` names this very directory, which holds the `_next/static/<build ID>/` of the build in `.next/`, and `.next/` itself qualifies |
 | VitePress | `node` | `.vitepress/dist/` | A VitePress configuration beside it, plus its `hashmap.json`, `404.html` and `assets/` |
 | Docusaurus | `node` | `build/` | `docusaurus.config.*`, and a `404.html` that names Docusaurus as its generator |
 | Storybook | `node` | `storybook-static/` | `.storybook/main.*`, plus its `index.json`, `iframe.html` and `sb-manager/` |

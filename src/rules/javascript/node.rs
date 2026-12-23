@@ -298,11 +298,14 @@ fn next_output(project: &Path, output: &Path) -> bool {
         .any(|&(dir, wanted)| directory(project, dir) && holds(&project.join(dir), wanted, 4))
 }
 
-/// Tests for the static export of the build in `.next`, which records its directory.
+/// Tests for the static export of the build in `.next`, which records its directory
+/// and has its ID in there too, unless something else has replaced the export.
 fn next_export(project: &Path, output: &Path) -> bool {
     let build = project.join(".next");
     read_json(&build.join("export-detail.json"), 64 * 1024)
         .is_some_and(|export| export["success"] == true && is_path(&export["outDirectory"], output))
+        && read_text(&build.join("BUILD_ID"), 1024)
+            .is_some_and(|id| file(output, &format!("_next/static/{id}/_buildManifest.js")))
         && next_output(project, &build)
 }
 

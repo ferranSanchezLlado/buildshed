@@ -145,20 +145,24 @@ fn a_next_export_goes_only_from_where_next_wrote_it() {
     );
     for file in [
         "pages/index.js",
-        "out/index.html",
-        ".next/BUILD_ID",
+        "out/_next/static/Xa81bK/_buildManifest.js",
         ".next/routes-manifest.json",
         ".next/required-server-files.json",
         ".next/server/pages.js",
     ] {
         write(&root.join(file), "");
     }
+    write(&root.join(".next/BUILD_ID"), "Xa81bK");
     let exported = |dir: &Path, success: bool| {
         let detail = serde_json::json!({"version": 1, "outDirectory": dir, "success": success});
         write(&root.join(".next/export-detail.json"), detail.to_string());
         candidates(root).contains(&"out".into())
     };
     assert!(!exported(&output, false) && !exported(&root.join("pages"), true));
+    fs::rename(output.join("_next"), root.join("_next")).unwrap();
+    write(&output.join("index.html"), "another site");
+    assert!(!exported(&output, true));
+    fs::rename(root.join("_next"), output.join("_next")).unwrap();
     assert!(exported(&output, true));
     clean(root);
     assert!(!output.exists() && !root.join(".next").exists());
