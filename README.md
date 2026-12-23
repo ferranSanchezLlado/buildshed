@@ -307,12 +307,8 @@ script lists the toolchains it needs).
 | Topic | Document |
 |---|---|
 | Rules and evidence per tool | [docs/build-caches.md](docs/build-caches.md) |
-| npm cache rule and audit | [docs/package-stores.md](docs/package-stores.md) |
 | Virtualenv and pip wheel cache rules | [docs/python-caches.md](docs/python-caches.md) |
 | Node and TypeScript caches | [docs/web-caches.md](docs/web-caches.md) |
-| Compression measurements | [docs/compression.md](docs/compression.md) |
-| Peer tools and filesystem research | [docs/cleanup-tool-research.md](docs/cleanup-tool-research.md) |
-| Optimization trials | [docs/optimization-trials.md](docs/optimization-trials.md) |
 
 ## License
 

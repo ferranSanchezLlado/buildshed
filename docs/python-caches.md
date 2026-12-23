@@ -54,10 +54,3 @@ someone's code: one of them keeps the directory, with the reason
 | Repeatable/rebuildable origin | Bounded (16 KiB), no-follow `origin.json`; HTTPS URL on `files.pythonhosted.org`; `archive_info.hashes.sha256` must be exactly 64 hex digits. Local, VCS, alternate/private hosts, and malformed metadata are retained. |
 | Actual wheel data | PEP 427-shaped `.whl` filename; regular file with ZIP local-header, central-directory, and EOCD indicators. Any unrelated file or symlink rejects the whole candidate. Runtime is offline. |
 | Real pip fixture | `tests/fixtures/pip-wheel.whl` and `pip-origin.json` were copied from a disposable `pip 26.1.1 wheel --no-deps --no-binary=:all: sampleproject==4.0.0` run. Unit near-miss table covers private host, local URL, and invalid hash; CLI test scans then cleans the fixture. |
-| Broad package metadata corpus | `python3 scripts/pypi-wheel-corpus.py 3000` fetched [3,000 project names](pypi-corpus.txt) from the top-PyPI 30-day ranking and PyPI JSON metadata: 2,959 projects had wheels; 926,139 real wheel filenames, of which 926,061 matched the script's basic filename shape. Snapshot source: [top-pypi-packages](https://hugovk.github.io/top-pypi-packages/top-pypi-packages-30-days.min.json); wheel metadata source: `https://pypi.org/pypi/{project}/json`. |
-
-The corpus measures actual PyPI names and wheel filenames, **not** per-wheel
-recognition or cleanup compatibility. End-to-end cleanup was demonstrated only
-with the one pip-produced `sampleproject` cache entry. The network-fetching
-corpus script is a manual research tool and is not run by application code or
-ordinary tests.

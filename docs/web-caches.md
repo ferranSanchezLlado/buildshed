@@ -153,3 +153,25 @@ recreated it byte-for-byte; the old file, source, and config were unchanged.
 
 Package identities can be checked in the [npm registry](https://registry.npmjs.org/),
 for example [babel-loader](https://registry.npmjs.org/babel-loader).
+
+## A project-local npm download cache
+
+Buildshed cleans an npm download cache only when the project's `.npmrc` points to a project-local directory. It leaves the global cache and the project's cache index alone.
+
+The unit of cleanup is one `content-v2/sha512/aa/bb/` directory. Every blob in it must be a regular file, match its SHA-512 filename, and have a matching `package-lock.json` integrity entry for a public npm registry tarball. Verification streams at most 512 MiB per blob. A single unrecognized neighbor keeps the whole directory.
+
+## Other tools
+
+| Candidate | Evidence |
+|---|---|
+| `.parcel-cache` | Adjacent `package.json`, and `.parcelrc` or a dependency on `parcel`; cache contains `data.mdb` and `lock.mdb`. |
+| `.next/cache/webpack` | Project `package.json`, one of `next.config.js`, `.mjs`, or `.ts`, `.next/BUILD_ID`, and cache `client-production/index.pack`. |
+| `.phpunit.cache` | Adjacent `composer.json` and `phpunit.xml`, `phpunit.dist.xml` or `phpunit.xml.dist`; cache contains `test-results`. |
+| `.jekyll-cache` | Adjacent `_config.yml`, and a `Gemfile` there or above; cache contains `.gitignore` and the `Jekyll/Cache/Jekyll--Cache` directory. |
+| `tmp/cache/bootsnap/compile-cache-iseq` | Project `Gemfile.lock` and `config/boot.rb`; sibling `load-path-cache` file; at least one two-digit lowercase hexadecimal shard directory containing a regular 14-digit lowercase hexadecimal file. |
+| `.dart_tool/build` | Project `pubspec.yaml`; cache contains `asset_graph.json` and `entrypoint/build.dart`. |
+| `build/test_cache` | Project `pubspec.yaml` and `.dart_tool/package_config.json`; cache has `build/<32 lowercase hex>.cache.dill` or `.cache.dill.track.dill`. |
+
+`.next/cache/webpack` counts only if the whole `.next/` does not match, and
+`.dart_tool/build` only if `.dart_tool/` does not. Lint caches, `.phpunit.result.cache` and
+unverified `*.tsbuildinfo` files are only listed for `REVIEW`, beside their project.

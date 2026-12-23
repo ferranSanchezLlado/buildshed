@@ -1,9 +1,8 @@
 # Build outputs at a glance
 
-One row per output. The evidence for `node_modules/`, npm and TypeScript caches is in
-[web caches](web-caches.md) and [package stores](package-stores.md), for virtualenvs and
-pip in [Python caches](python-caches.md), and for Jekyll, Bootsnap, PHPUnit, Parcel, build_runner
-and `flutter test` in [web tools](web-library-coverage.md#additional-artifact-recognizers).
+One row per output. The evidence for `node_modules/`, npm and TypeScript caches, and for
+Jekyll, Bootsnap, PHPUnit, Parcel, build_runner and `flutter test`, is in
+[web caches](web-caches.md), and for virtualenvs and pip in [Python caches](python-caches.md).
 
 | Tool | `--only` | Candidate | Evidence beyond its name |
 |---|---|---|---|
