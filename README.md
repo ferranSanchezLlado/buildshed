@@ -22,18 +22,20 @@ $ buildshed projects
 CANDIDATE   209.8 MiB  "api/target"  [cargo build [--release]]
 REVIEW      114.4 MiB  "logs/server.log"  [large file]
 CANDIDATE    90.6 MiB  "web/node_modules"  [npm ci]
+CANDIDATE    24.7 MiB  "ml/.venv"  [recreate the virtualenv and install the project's declared dependencies]
 CANDIDATE     2.9 MiB  "ml/__pycache__"  [rebuild this directory from its Python source files]
 WORKTREE        366 B  ".worktrees/old-experiment"  [old-experiment]
-4 candidates, 303.3 MiB
+5 candidates, 328.0 MiB
 1 protected (use -v to list)
 $ buildshed clean projects
 ...same preview...
-Delete 4 outputs (303.3 MiB)? [y/N] y
+Delete 5 outputs (328.0 MiB)? [y/N] y
 DELETED         366 B  ".worktrees/old-experiment"
 DELETED     209.8 MiB  "api/target"
+DELETED      24.7 MiB  "ml/.venv"
 DELETED       2.9 MiB  "ml/__pycache__"
 DELETED      90.6 MiB  "web/node_modules"
-Deleted 4 outputs (303.3 MiB).
+Deleted 5 outputs (328.0 MiB).
 ```
 
 The protected entry was `sdk/`, which holds a `.buildshedkeep` file. The hint in
@@ -207,6 +209,9 @@ UNPACK    "logs/server.log"
 Unpack 1 file and remove the archives? [y/N] y
 UNPACKED  "logs/server.log"
 WORKTREE  git -C '/home/me/projects' worktree add -- '/home/me/projects/.worktrees/old-experiment' 'old-experiment'
+REINSTALL "ml/.venv"  [the versions it had]
+          python3.11 -m venv '/home/me/projects/ml/.venv'
+          '/home/me/projects/ml/.venv/bin/python' -m pip install --no-deps -r '/home/me/projects/.buildshed/saved/1-ml-.venv.txt'
 REBUILD   "cargo build [--release]"
           "api/target"
 REBUILD   "npm ci"
@@ -237,6 +242,10 @@ which Git ignores, and changes nothing if it cannot. `restore DIR` reads that lo
 also after the tree has moved, so clean the directory you will archive and restore
 that same directory: it does not read the logs of directories above or below it.
 
+- **Installed versions.** A project that asks for `flask` gets another version each year,
+  so `clean` first saves what every virtualenv held to `DIR/.buildshed/saved/`. `restore`
+  prints the commands that install exactly that. Local and editable packages are only
+  comments in the list; see [virtualenvs](docs/python-caches.md#the-versions-it-held).
 - **Archives.** An archive is removed once its file is unpacked and on disk. A file
   that exists is never replaced: if its archive exists too, both stay and are listed
   as `KEPT`. An archive that has gained links, permissions or attributes the file

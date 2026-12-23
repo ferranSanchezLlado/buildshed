@@ -14,6 +14,7 @@ mod preview;
 mod protection;
 mod restore;
 mod robustness;
+mod saved;
 mod selection;
 mod staleness;
 mod worktrees;

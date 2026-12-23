@@ -55,6 +55,7 @@ mod table;
 mod terraform;
 mod toolchains;
 mod unity;
+pub(crate) mod versions;
 
 #[cfg(test)]
 mod tests;

@@ -226,7 +226,10 @@ fn a_hostile_or_damaged_log_cannot_reach_outside_or_stop_the_rest() {
             r#"{{"type":"compressed","path":{{"text":"{name}"}}}}"#
         ));
     }
-    lines.push(r#"{"type":"deleted","path":{"text":"t"},"hint":"\u001b[2J\nmake"}"#.to_owned());
+    let odd = r#""made_with":"Python 3;id","saved":"../../outside.zst""#;
+    lines.push(format!(
+        r#"{{"type":"deleted","path":{{"text":"t"}},"hint":"\u001b[2J\nmake",{odd}}}"#
+    ));
     write(&log(&root), lines.join("\n"));
 
     let output = restore(&root);

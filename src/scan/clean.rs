@@ -33,7 +33,7 @@ use crate::{
     fs::Identity,
     log::{self, Record},
     protection::{self, Protection},
-    rules,
+    rules::{self, versions},
     vcs::{self, VerifiedWorktrees, worktrees::Measured},
 };
 use rayon::prelude::*;
@@ -51,6 +51,9 @@ const DELETE_THREADS: usize = 4;
 
 /// A file and the size of its archive, or `None` if it stays.
 type Compressed<'a> = (&'a CompressionCandidate, Option<u64>);
+
+/// What an output was made with, and the name of its list of versions.
+type Origin = (Option<String>, Option<String>);
 
 /// The length of the next batch of items with these `sizes`.
 fn batch_len(sizes: impl ExactSizeIterator<Item = u64>) -> usize {
@@ -79,10 +82,26 @@ impl Plan {
         format!("{delete} and compress {files}?")
     }
 
-    /// Everything this plan is about to change, for the log.
-    fn records<'a>(&'a self) -> impl Iterator<Item = Record<'a>> {
+    /// Save the versions installed in each environment that this plan deletes.
+    fn save_versions(&self) -> Result<Vec<Origin>> {
         let root = &self.scope.root;
-        let deleted = move |item: &'a Candidate| {
+        let save = |item: &Candidate| {
+            let Candidate::Directory(item) = item else {
+                return Ok((None, None));
+            };
+            let path = item.path.as_path();
+            let (made_with, list) = versions::origin(&root.join(path))
+                .map_err(|error| format!("cannot list the versions in {path:?}: {error}"))?;
+            let saved = list.map(|(kind, list)| log::save(root, path, kind, &list));
+            Ok((made_with, saved.transpose()?))
+        };
+        self.candidates.iter().map(save).collect()
+    }
+
+    /// Everything this plan is about to change, for the log.
+    fn records<'a>(&'a self, origins: &'a [Origin]) -> impl Iterator<Item = Record<'a>> {
+        let root = &self.scope.root;
+        let deleted = move |(item, (made_with, saved)): (&'a Candidate, &'a Origin)| {
             let path = item.path(root).into();
             let hint = match item {
                 Candidate::Directory(item) => item.removal.hint(),
@@ -98,18 +117,20 @@ impl Plan {
             Record::Deleted {
                 path,
                 hint: hint.into(),
+                made_with: made_with.as_deref().map(Into::into),
+                saved: saved.as_deref().map(Into::into),
             }
         };
         let compressed = |item: &'a CompressionCandidate| Record::Compressed {
             path: item.path.as_path().into(),
         };
-        let deleted = self.candidates.iter().map(deleted);
+        let deleted = self.candidates.iter().zip(origins).map(deleted);
         deleted.chain(self.compressions.iter().map(compressed))
     }
 
-    /// Record the plan, then revalidate and apply the candidates batch by
-    /// batch, then compress. Reports each change as text, or as JSON Lines
-    /// ending with a summary.
+    /// Save the installed versions and record the plan, then revalidate and
+    /// apply the candidates batch by batch, then compress. Reports each change
+    /// as text, or as JSON Lines ending with a summary.
     ///
     /// # Errors
     /// Stops at the first failed check or deletion. Earlier deletions stand;
@@ -117,7 +138,8 @@ impl Plan {
     pub(crate) fn delete(mut self) -> Result<()> {
         self.order_candidates();
         if !self.is_empty() {
-            log::append(&self.scope.root, self.records())
+            self.save_versions()
+                .and_then(|origins| log::append(&self.scope.root, self.records(&origins)))
                 .map_err(|error| format!("nothing changed: {error}"))?;
         }
         let mut report = Reporter::new(std::io::stdout().lock(), self.json, false);

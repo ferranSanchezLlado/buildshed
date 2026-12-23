@@ -1,0 +1,138 @@
+//! What an output that `clean` deletes was made with: the exact versions in a
+//! virtualenv, which nothing else may record.
+//!
+//! All of it is untrusted text. In a list, whatever is not plainly a version or a
+//! web address becomes a comment, with quotes and escapes, so nothing in it can
+//! start a second line or an option, or name a variable for `pip` to fill in.
+
+use super::{digits, directory, file, read_json, read_text};
+use crate::{Result, fs::present};
+use std::{collections::BTreeSet, fs, path::Path};
+
+/// What an output was made with, such as `Python 3.11.4`, and the extension
+/// and contents of a file that lists the versions installed in it.
+pub(crate) type Origin = (Option<String>, Option<(&'static str, Vec<u8>)>);
+
+/// Read the origin of `output`.
+///
+/// # Errors
+/// The versions installed in it cannot be read, so it must stay.
+pub(crate) fn origin(output: &Path) -> Result<Origin> {
+    if file(output, "pyvenv.cfg") {
+        return virtualenv(output);
+    }
+    Ok((None, None))
+}
+
+/// Whether `text` is as short and plain as `Python 3.11.4`.
+pub(crate) fn is_made_with(text: &str) -> bool {
+    text.split_once(' ').is_some_and(|(tool, version)| {
+        tool == "Python"
+            && version.len() < 24
+            && version.contains('.')
+            && version.split('.').all(digits)
+    })
+}
+
+/// Tests for nonempty ASCII letters, digits and characters in `others`, not
+/// starting with one of those.
+pub(crate) fn plain(text: &str, others: &str) -> bool {
+    text.starts_with(|c: char| c.is_ascii_alphanumeric())
+        && text
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || others.contains(c))
+}
+
+/// List a virtualenv as a requirements file.
+fn virtualenv(venv: &Path) -> Result<Origin> {
+    let config = read_text(&venv.join("pyvenv.cfg"), 64 * 1024).unwrap_or_default();
+    let value = |key| {
+        let mut settings = config.lines().filter_map(|line| line.split_once('='));
+        settings.find_map(|(name, value)| (name.trim() == key).then_some(value.trim()))
+    };
+    // `3.11.4`, or `3.11.4.final.0` from virtualenv.
+    let version = value("version").or_else(|| value("version_info"));
+    let numbers = version.unwrap_or_default().split('.');
+    let numbers: Vec<_> = numbers.take_while(|part| digits(part)).take(3).collect();
+    let made_with = Some(format!("Python {}", numbers.join("."))).filter(|text| is_made_with(text));
+
+    let mut lines = BTreeSet::new();
+    let mut sites = vec![venv.join("Lib/site-packages")];
+    for lib in ["lib", "lib64"] {
+        if directory(venv, lib) {
+            for python in fs::read_dir(venv.join(lib))? {
+                sites.push(python?.path().join("site-packages"));
+            }
+        }
+    }
+    for site in sites.iter().filter(|site| site.is_dir()) {
+        for entry in fs::read_dir(site)? {
+            lines.extend(requirement(&entry?.path()));
+        }
+    }
+    let python = made_with.as_deref().unwrap_or("Python");
+    let mut list = format!("# {python} on {}\n", std::env::consts::OS);
+    if value("include-system-site-packages") == Some("true") {
+        list.push_str("# It also saw the packages of the system, which are not listed.\n");
+    }
+    for line in lines {
+        list.push_str(&line);
+        list.push('\n');
+    }
+    Ok((made_with, Some(("txt", list.into_bytes()))))
+}
+
+/// The line for one entry of `site-packages`, or `None` if it records no package.
+/// What `pip` cannot fetch again, such as an editable project, becomes a comment.
+fn requirement(path: &Path) -> Option<String> {
+    let entry = path.file_name()?.to_string_lossy();
+    let (stem, kind) = entry.rsplit_once('.')?;
+    // An egg ends in the Python it was built for: `idna-3.4-py3.11.egg-info`.
+    let stem = match kind {
+        "dist-info" => stem,
+        "egg-info" | "egg" => stem.split("-py").next()?,
+        "egg-link" => return Some(format!("# not pinned: {stem:?}, editable")),
+        _ => return None,
+    };
+    let pinned = || {
+        let (name, version) = stem.rsplit_once('-')?;
+        let direct = path.join("direct_url.json");
+        if !plain(name, "._-")
+            || !version.starts_with(|c: char| c.is_ascii_digit())
+            || !plain(version, "._+!")
+        {
+            return None;
+        }
+        if !present(&direct).unwrap_or(false) {
+            return Some(format!("{name}=={version}"));
+        }
+        let direct = read_json(&direct, 64 * 1024)?;
+        let url = direct["url"].as_str()?;
+        let web = ["https://", "http://", "ssh://", "git://"];
+        if !web.iter().any(|scheme| url.starts_with(scheme)) || !plain(url, "-._~:/?&=%+@") {
+            return None;
+        }
+        let field = |value: &serde_json::Value, others| {
+            value
+                .as_str()
+                .filter(|text| plain(text, others))
+                .map(str::to_owned)
+        };
+        let dir = match &direct["subdirectory"] {
+            serde_json::Value::Null => String::new(),
+            dir => format!("#subdirectory={}", field(dir, "._-/")?),
+        };
+        let vcs = &direct["vcs_info"];
+        if vcs.is_null() {
+            return Some(format!("{name} @ {url}{dir}"));
+        }
+        let (tool, commit) = (field(&vcs["vcs"], "")?, field(&vcs["commit_id"], "")?);
+        Some(format!("{name} @ {tool}+{url}@{commit}{dir}"))
+    };
+    pinned().or_else(|| {
+        let direct = read_json(&path.join("direct_url.json"), 64 * 1024);
+        let url = direct.as_ref().and_then(|direct| direct["url"].as_str());
+        let from = url.map(|url| format!(" from {url:?}")).unwrap_or_default();
+        Some(format!("# not pinned: {stem:?}{from}"))
+    })
+}

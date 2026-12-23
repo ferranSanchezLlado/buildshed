@@ -10,13 +10,32 @@ them says what to reinstall:
 
 A `pyproject.toml` that only configures tools, lists no dependencies or calls
 them `dynamic` is not enough. Buildshed does not compare the list with what is
-installed, so packages added by hand go with the environment. One with an
-unexpected top-level entry, such as `notes.txt`, is kept as protected.
+installed. An environment with an unexpected top-level entry, such as
+`notes.txt`, is kept as protected.
 
 A session's virtualenv in `.nox/` matches with the `noxfile.py` above it instead. Any
 other directory with a `pyvenv.cfg` is listed as protected and never entered:
 what looks like a build output inside, such as a `node_modules/` or a
 `__pycache__/`, belongs to an installed package.
+
+### The versions it held
+
+Before `clean` deletes a virtualenv, it writes what was installed to
+`.buildshed/saved/`, as a requirements file. Without that list, unpinned
+requirements would bring today's versions, and packages added by hand would be lost.
+
+| Installed | In the list |
+|---|---|
+| From an index | `name==version`, also for old `.egg-info` packages |
+| From a URL or a repository | `name @ URL`, with the exact commit (PEP 610's `direct_url.json`) |
+| From a local directory or file, or editable | A comment that names it: install it by hand |
+| Name, version or URL with unexpected characters | A comment, so that nothing in it reaches `pip` |
+
+The first line names the Python version and the system. The list knows neither the
+index that a package came from, nor its hash. Packages of the system that
+the environment could see (`include-system-site-packages`) are not listed; a comment says so.
+tox and nox accept only environments that they made themselves, so for theirs
+`restore` names the list but gives no command. Conda environments stay, as before.
 
 # Python bytecode
 

@@ -2,7 +2,8 @@
 //! undoes what it can.
 //!
 //! ```text
-//! clean    confirm ─▶ append the whole plan to .buildshed/log.jsonl, fsync ─▶ change
+//! clean    confirm ─▶ list installed versions in .buildshed/saved/, fsync
+//!                  ─▶ append the whole plan to .buildshed/log.jsonl, fsync ─▶ change
 //! restore  read the log ─▶ compare with the disk ─▶ confirm
 //!                       ─▶ unpack, record ─▶ say what is left
 //! ```
@@ -20,6 +21,7 @@ use crate::{
     Result,
     compression::{self, eligible::Stamp, unpack::unpack},
     fs::{RelativePath, is_canonical, open_append, present, read_regular},
+    rules::versions::{is_made_with, plain},
     scan::{PathRecord, plural},
 };
 use serde::{Deserialize, Serialize};
@@ -35,6 +37,8 @@ use std::{
 /// The directory in a scan root that holds its log. Never scanned.
 pub(crate) const DIR: &str = ".buildshed";
 const LOG: &str = "log.jsonl";
+/// Lists of installed versions, all in one directory within [`DIR`].
+const SAVED: &str = "saved";
 
 /// `restore` reads the log into memory, so `clean` never lets it grow past this.
 const LIMIT: u64 = 64 << 20;
@@ -49,6 +53,12 @@ pub(crate) enum Record<'a> {
     Deleted {
         path: PathRecord<'a>,
         hint: Cow<'a, str>,
+        /// The interpreter, with its version.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        made_with: Option<Cow<'a, str>>,
+        /// The name of its list in [`SAVED`].
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        saved: Option<Cow<'a, str>>,
     },
     Compressed {
         path: PathRecord<'a>,
@@ -87,24 +97,65 @@ impl Record<'_> {
     }
 }
 
+/// The directory `name` in `parent`, created if needed.
+fn directory(parent: &Path, name: &str) -> Result<PathBuf> {
+    let dir = parent.join(name);
+    if !present(&dir)? && is_canonical(parent)? {
+        fs::create_dir(&dir)?;
+    }
+    if !is_canonical(&dir)? {
+        return Err(format!("{dir:?} is a link").into());
+    }
+    Ok(dir)
+}
+
+/// [`DIR`] in `root`, ignored by Git.
+fn own_directory(root: &Path) -> Result<PathBuf> {
+    let dir = directory(root, DIR)?;
+    let ignore = dir.join(".gitignore");
+    if !present(&ignore)? {
+        fs::write(ignore, "*\n")?;
+    }
+    Ok(dir)
+}
+
+/// Durably write `list`, the versions installed in `output`, to a new file of
+/// `root`, and return its name: plain ASCII, whatever the output is called.
+///
+/// # Errors
+/// `clean` must not change anything if this fails.
+pub(crate) fn save(root: &Path, output: &Path, extension: &str, list: &[u8]) -> Result<String> {
+    let write = || -> Result<String> {
+        let dir = directory(&own_directory(root)?, SAVED)?;
+        let odd = |c: char| !c.is_ascii_alphanumeric() && !"._-".contains(c);
+        let stem = output.to_string_lossy().replace(odd, "-");
+        // The end says more than the start, and a name may not be too long.
+        let stem = &stem[stem.len().saturating_sub(100)..];
+        let mut number = 1;
+        let (name, mut file) = loop {
+            let name = format!("{number}-{stem}.{extension}");
+            match fs::File::create_new(dir.join(&name)) {
+                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => number += 1,
+                file => break (name, file?),
+            }
+        };
+        file.write_all(list)?;
+        file.sync_all()?;
+        #[cfg(unix)]
+        fs::File::open(&dir)?.sync_all()?;
+        Ok(name)
+    };
+    write().map_err(|error| format!("cannot save the versions in {output:?}: {error}").into())
+}
+
 /// Durably append `records` to the log of `root`, creating it if needed.
 ///
 /// # Errors
 /// `clean` must not change anything if this fails.
 pub(crate) fn append<'a>(root: &Path, records: impl Iterator<Item = Record<'a>>) -> Result<()> {
-    let dir = root.join(DIR);
-    let path = dir.join(LOG);
+    let path = root.join(DIR).join(LOG);
     let write = || -> Result<()> {
-        if !present(&dir)? && is_canonical(root)? {
-            fs::create_dir(&dir)?;
-        }
-        if !is_canonical(&dir)? {
-            return Err(format!("{dir:?} is a link").into());
-        }
-        let ignore = dir.join(".gitignore");
-        if !present(&ignore)? {
-            fs::write(ignore, "*\n")?;
-        }
+        own_directory(root)?;
         let mut log = open_append(&path)?;
         let length = log.metadata()?.len();
         let mut lines = Vec::new();
@@ -124,7 +175,7 @@ pub(crate) fn append<'a>(root: &Path, records: impl Iterator<Item = Record<'a>>)
         log.write_all(&lines)?;
         log.sync_all()?;
         #[cfg(unix)]
-        for dir in [&dir, root] {
+        for dir in [&root.join(DIR), root] {
             fs::File::open(dir)?.sync_all()?;
         }
         Ok(())
@@ -136,7 +187,8 @@ pub(crate) fn append<'a>(root: &Path, records: impl Iterator<Item = Record<'a>>)
 #[derive(Default)]
 struct Changes {
     compressed: BTreeSet<PathBuf>,
-    deleted: BTreeMap<PathBuf, String>,
+    /// The hint, `made_with` and `saved` of each output.
+    deleted: BTreeMap<PathBuf, (String, Option<String>, Option<String>)>,
     /// The owner and branch of each worktree.
     worktrees: BTreeMap<PathBuf, (PathBuf, String)>,
 }
@@ -150,7 +202,21 @@ impl Changes {
         match serde_json::from_slice(line).ok()? {
             Record::Compressed { path } => _ = self.compressed.insert(checked(path)?),
             Record::Restored { path } => _ = self.compressed.remove(&checked(path)?),
-            Record::Deleted { path, hint } => _ = self.deleted.insert(checked(path)?, hint.into()),
+            Record::Deleted {
+                path,
+                hint,
+                made_with,
+                saved,
+            } => {
+                let made_with = made_with.filter(|text| is_made_with(text));
+                let saved = saved.filter(|name| plain(name, "._-"));
+                let deleted = (
+                    hint.into(),
+                    made_with.map(Into::into),
+                    saved.map(Into::into),
+                );
+                self.deleted.insert(checked(path)?, deleted);
+            }
             Record::Worktree {
                 path,
                 owner,
@@ -242,18 +308,40 @@ impl Restore {
             writeln!(left, "WORKTREE  {line}")?;
         }
         let mut rebuild = BTreeMap::<_, Vec<_>>::new();
-        for (path, hint) in changes.deleted {
+        for (path, (hint, made_with, saved)) in changes.deleted {
             // Without its project there is nothing to rebuild, or not until the
             // worktree that held it is added again.
             let project = |path: &Path| is_canonical(path.parent()?).ok();
-            if exists(&path) == Some(false) && project(&root.join(&path)) == Some(true) {
-                rebuild.entry(hint).or_default().push(path);
+            if exists(&path) != Some(false) || project(&root.join(&path)) != Some(true) {
+                continue;
+            }
+            let within = |name: String| Path::new(DIR).join(SAVED).join(name);
+            let list = saved.map(within).filter(|list| exists(list) == Some(true));
+            let commands = list.as_deref().and_then(|list| {
+                reinstall(&shown.join(&path), &shown.join(list), made_with.as_deref())
+            });
+            if let Some(commands) = commands {
+                writeln!(left, "REINSTALL {path:?}  [the versions it had]")?;
+                for command in commands {
+                    writeln!(left, "          {command}")?;
+                }
+            } else {
+                let outputs = rebuild.entry((hint, made_with)).or_default();
+                outputs.push((path, list));
             }
         }
-        for (hint, paths) in rebuild {
-            writeln!(left, "REBUILD   {hint:?}")?;
-            for path in paths.iter().take(LISTED) {
-                writeln!(left, "          {path:?}")?;
+        for ((hint, made_with), paths) in rebuild {
+            write!(left, "REBUILD   {hint:?}")?;
+            if let Some(made_with) = made_with {
+                write!(left, "  [last made with {made_with}]")?;
+            }
+            writeln!(left)?;
+            for (path, list) in paths.iter().take(LISTED) {
+                write!(left, "          {path:?}")?;
+                if let Some(list) = list {
+                    write!(left, "  [had the versions in {list:?}]")?;
+                }
+                writeln!(left)?;
             }
             if paths.len() > LISTED {
                 writeln!(left, "          and {} more", paths.len() - LISTED)?;
@@ -326,6 +414,33 @@ fn extract(archive: &Path) -> Result<Result<()>> {
         }
         Ok(fs::remove_file(archive)?)
     }))
+}
+
+/// The commands that install the versions in `list` as `output` again. `None` if a
+/// path cannot be quoted, or for tox and nox, which use only an environment that
+/// they made.
+fn reinstall(output: &Path, list: &Path, made_with: Option<&str>) -> Option<[String; 2]> {
+    let project = output.parent()?;
+    let quoted = |path: &Path| quoted(path.as_os_str());
+    let list = quoted(list)?;
+    if matches!(project.file_name()?.to_str()?, ".tox" | ".nox") {
+        return None;
+    }
+    let version = made_with?.strip_prefix("Python ")?;
+    let minor = version.split('.').take(2).collect::<Vec<_>>().join(".");
+    let (python, installed) = if cfg!(windows) {
+        (format!("py -{minor}"), r"Scripts\python.exe")
+    } else {
+        (format!("python{minor}"), "bin/python")
+    };
+    // PowerShell runs a quoted program only after `&`.
+    let call = if cfg!(windows) { "& " } else { "" };
+    let (output, installed) = (quoted(output)?, quoted(&output.join(installed))?);
+    Some([
+        format!("{python} -m venv {output}"),
+        // The list is complete, and may hold what a resolver would refuse.
+        format!("{call}{installed} -m pip install --no-deps -r {list}"),
+    ])
 }
 
 /// `text` as one literal shell argument, unless it is not Unicode or holds
