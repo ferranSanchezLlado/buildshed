@@ -211,6 +211,16 @@ impl Plan {
             let (batch, tail) = rest.split_at(length);
             rest = tail;
             let (done, result) = self.compress(batch);
+            let archived = done.iter().filter(|(_, archive)| archive.is_some());
+            let archived = archived.map(|(item, _)| Record::Archived {
+                path: item.path.as_path().into(),
+                bytes: item.stamp.bytes,
+            });
+            let mut archived = archived.peekable();
+            let recorded = match archived.peek() {
+                Some(_) => log::append(&self.scope.root, archived),
+                None => Ok(()),
+            };
             for (item, archive_bytes) in done {
                 let path = item.path.as_path();
                 report.emit(match archive_bytes {
@@ -224,6 +234,7 @@ impl Plan {
                 })?;
             }
             result?;
+            recorded?;
         }
         report.emit(Event::CleanSummary {
             deleted,

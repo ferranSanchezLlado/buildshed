@@ -38,7 +38,10 @@ pub(crate) fn run() -> Result<()> {
             }
             Err(problems.join("\nerror: ").into())
         }
-        Action::Restore { root, yes } => restore(&root, yes),
+        Action::Restore { root, check, .. } if check => log::Restore::read(&root)?
+            .check(std::io::stdout())
+            .map_err(|error| error.to_string().into()),
+        Action::Restore { root, yes, .. } => restore(&root, yes),
         Action::Completions { shell } => {
             let mut command = Cli::command();
             let name = command.get_name().to_owned();
@@ -139,6 +142,11 @@ enum Action {
         /// Skip the confirmation prompt.
         #[arg(short, long)]
         yes: bool,
+        /// Only test the archives and saved lists of versions, changing nothing.
+        ///
+        /// Fails if one is damaged or missing.
+        #[arg(long, conflicts_with = "yes")]
+        check: bool,
     },
     /// Print a shell completion script.
     Completions { shell: clap_complete::Shell },

@@ -14,7 +14,8 @@ pub(crate) fn unpack(archive: &Path) -> crate::Result<(PathBuf, bool)> {
 
 /// Decode `archive` into the adjacent path obtained by removing its `.zst` suffix.
 /// The destination is published atomically, and is never replaced. Its bytes are
-/// durable, but its name only after [`super::sync_dirs`]. Returns the restored path, and whether it has all metadata of the archive.
+/// durable, but its name only after [`super::sync_dirs`]. Returns the restored path,
+/// and whether it has all metadata of the archive.
 pub(crate) fn decode(archive: &Path) -> crate::Result<(PathBuf, bool)> {
     let dest = destination(archive)?;
     let source = crate::fs::open_regular(archive)?;
@@ -33,6 +34,14 @@ pub(crate) fn decode(archive: &Path) -> crate::Result<(PathBuf, bool)> {
     super::sys::sync_before_publishing(temp.as_file())?;
     super::sys::publish(temp, &dest)?;
     Ok((dest, complete))
+}
+
+/// Decode `archive` like [`decode`], but only count the bytes. Archives made by
+/// buildshed have a checksum, so this notices any damage.
+pub(crate) fn test(archive: &Path) -> crate::Result<u64> {
+    let mut decoder = zstd::stream::Decoder::new(crate::fs::open_regular(archive)?)?;
+    std::io::copy(&mut decoder, &mut std::io::sink())
+        .map_err(|error| format!("not a valid zstd archive: {error}").into())
 }
 
 /// Strips `.zst`, refusing names that would leave nothing, `.` or `..`.

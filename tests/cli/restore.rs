@@ -129,6 +129,58 @@ fn a_record_lasts_until_a_restore_not_until_another_kind_of_change() {
     assert!(archive.exists() && !file.exists());
 }
 
+#[test]
+fn a_lost_or_damaged_archive_is_noticed_and_a_check_changes_nothing() {
+    let tmp = tempdir().unwrap();
+    let root = tmp.path();
+    let check = || {
+        let mut command = bin();
+        command.args(["restore", "--check"]).arg(root);
+        command.output().unwrap()
+    };
+    let names = ["cut", "deleted", "good", "lost", "other", "unpacked"];
+    for name in names {
+        write(&root.join(name), data());
+    }
+    run_ok("clean", root, COMPRESS);
+    assert_eq!(text(&check().stdout).matches("OK ").count(), names.len());
+    assert!(check().status.success());
+
+    let archive = |name: &str| root.join(format!("{name}.zst"));
+    let damaged = fs::read(archive("cut")).unwrap();
+    fs::write(archive("cut"), &damaged[..damaged.len() - 1]).unwrap();
+    fs::write(archive("other"), zstd::encode_all(&b"x"[..], 1).unwrap()).unwrap();
+    fs::remove_file(archive("lost")).unwrap();
+    fs::rename(archive("unpacked"), root.join("elsewhere")).unwrap();
+    write(&root.join("unpacked"), data());
+    // Only planned, as after an interrupted run, and deleted since.
+    let planned = r#"{"type":"compressed","path":{"text":"deleted"}}"#;
+    let listed = r#"{"type":"deleted","path":{"text":".venv"},"hint":"x","saved":"1-venv.txt"}"#;
+    let recorded = fs::read_to_string(log(root)).unwrap() + planned + "\n" + listed;
+    fs::write(log(root), &recorded).unwrap();
+    fs::remove_file(archive("deleted")).unwrap();
+
+    let output = check();
+    assert!(!output.status.success());
+    let expected =
+        "DAMAGED   \"cut\"\nOK        \"good\"\nDAMAGED   \"other\"\nMISSING   \"lost\"\n";
+    let list = format!(
+        "MISSING   {:?}\n",
+        Path::new(".buildshed/saved/1-venv.txt")
+            .iter()
+            .collect::<PathBuf>()
+    );
+    assert_eq!(text(&output.stdout), expected.to_owned() + &list);
+    assert_eq!(fs::read_to_string(log(root)).unwrap(), recorded);
+    assert!(archive("good").exists() && !root.join("good").exists());
+
+    let output = restore(root);
+    assert!(!output.status.success());
+    assert!(text(&output.stdout).contains("MISSING   \"lost\"\n"));
+    assert!(text(&output.stderr).contains("\"lost\": neither the file nor its archive"));
+    assert_eq!(fs::read(root.join("good")).unwrap(), data());
+}
+
 #[cfg(unix)]
 #[test]
 fn an_archive_replaced_while_it_is_unpacked_stays() {

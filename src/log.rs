@@ -4,6 +4,7 @@
 //! ```text
 //! clean    confirm ─▶ list installed versions in .buildshed/saved/, fsync
 //!                  ─▶ append the whole plan to .buildshed/log.jsonl, fsync ─▶ change
+//!          each batch of archives done ─▶ append which files are gone
 //! restore  read the log ─▶ compare with the disk ─▶ confirm
 //!                       ─▶ unpack, record ─▶ say what is left
 //! ```
@@ -19,7 +20,11 @@
 
 use crate::{
     Result,
-    compression::{self, eligible::Stamp, unpack::decode},
+    compression::{
+        self,
+        eligible::Stamp,
+        unpack::{decode, test},
+    },
     fs::{RelativePath, is_canonical, open_append, present, read_regular},
     rules::versions::{is_made_with, plain},
     scan::{PathRecord, plural},
@@ -29,7 +34,7 @@ use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 use std::{
     borrow::Cow,
-    collections::{BTreeMap, BTreeSet},
+    collections::BTreeMap,
     ffi::OsStr,
     fs,
     io::{self, Write},
@@ -68,7 +73,13 @@ pub(crate) enum Record<'a> {
     Compressed {
         path: PathRecord<'a>,
     },
-    /// Ends an earlier `Compressed`.
+    /// The file went, and only its archive is left.
+    Archived {
+        path: PathRecord<'a>,
+        /// Of the file, not of its archive.
+        bytes: u64,
+    },
+    /// Ends an earlier `Compressed` or `Archived`.
     Restored {
         path: PathRecord<'a>,
     },
@@ -88,9 +99,10 @@ impl Record<'_> {
     /// Separate with `/`, so that the tree can be restored on another system.
     fn portable(mut self) -> Self {
         let (path, owner) = match &mut self {
-            Self::Deleted { path, .. } | Self::Compressed { path } | Self::Restored { path } => {
-                (path, None)
-            }
+            Self::Deleted { path, .. }
+            | Self::Compressed { path }
+            | Self::Archived { path, .. }
+            | Self::Restored { path } => (path, None),
             Self::Worktree { path, owner, .. } => (path, Some(owner)),
         };
         for path in std::iter::once(path).chain(owner) {
@@ -194,7 +206,8 @@ pub(crate) fn append<'a>(root: &Path, records: impl Iterator<Item = Record<'a>>)
 /// The last change of each kind to each path.
 #[derive(Default)]
 struct Changes {
-    compressed: BTreeSet<PathBuf>,
+    /// The size of each file that is known to have gone, not only planned to.
+    compressed: BTreeMap<PathBuf, Option<u64>>,
     /// The hint, `made_with` and `saved` of each output.
     deleted: BTreeMap<PathBuf, (String, Option<String>, Option<String>)>,
     /// The owner, branch and commit of each worktree.
@@ -208,7 +221,11 @@ impl Changes {
         let inside = |path: &Path| RelativePath::try_from(path.to_owned()).is_ok();
         let checked = |path| Some(PathBuf::from(path)).filter(|path| inside(path));
         match serde_json::from_slice(line).ok()? {
-            Record::Compressed { path } => _ = self.compressed.insert(checked(path)?),
+            // The file was there, so what became of an earlier archive no longer matters.
+            Record::Compressed { path } => _ = self.compressed.insert(checked(path)?, None),
+            Record::Archived { path, bytes } => {
+                _ = self.compressed.insert(checked(path)?, Some(bytes));
+            }
             Record::Restored { path } => _ = self.compressed.remove(&checked(path)?),
             Record::Deleted {
                 path,
@@ -248,6 +265,12 @@ pub(crate) struct Restore {
     root: PathBuf,
     /// Files, relative to the root, that exist only as their archive.
     pub(crate) archived: Vec<PathBuf>,
+    /// The original size of each, if recorded.
+    sizes: BTreeMap<PathBuf, u64>,
+    /// Files that are gone together with their archive.
+    missing: Vec<PathBuf>,
+    /// The list of versions of each output that is gone, relative to the root.
+    lists: Vec<PathBuf>,
     /// What is left to the user, as printed.
     pub(crate) left: Vec<u8>,
     /// Paths that cannot be checked, and why.
@@ -286,16 +309,25 @@ impl Restore {
                 None
             }
         };
-        let (mut archived, mut left) = (Vec::new(), Vec::new());
-        for path in changes.compressed {
-            let unpacked = exists(&path);
-            if unpacked.is_none() || exists(&compression::destination(&path)) != Some(true) {
+        let (mut archived, mut missing, mut left) = (Vec::new(), Vec::new(), Vec::new());
+        let mut sizes = BTreeMap::new();
+        for (path, bytes) in changes.compressed {
+            let Some(unpacked) = exists(&path) else {
                 continue;
+            };
+            match exists(&compression::destination(&path)) {
+                Some(true) => {}
+                Some(false) if !unpacked && bytes.is_some() => {
+                    missing.push(path);
+                    continue;
+                }
+                _ => continue,
             }
-            if unpacked == Some(true) {
+            if unpacked {
                 let advice = "and its archive both exist; delete the one you do not need";
                 writeln!(left, "KEPT      {path:?} {advice}")?;
             } else {
+                sizes.extend(bytes.map(|bytes| (path.clone(), bytes)));
                 archived.push(path);
             }
         }
@@ -328,15 +360,20 @@ impl Restore {
             }
         }
         let mut rebuild = BTreeMap::<_, Vec<_>>::new();
+        let mut lists = Vec::new();
         for (path, (hint, made_with, saved)) in changes.deleted {
+            let within = |name: String| Path::new(DIR).join(SAVED).join(name);
+            let saved = saved.map(within);
+            if exists(&path) == Some(false) {
+                lists.extend(saved.clone());
+            }
             // Without its project there is nothing to rebuild, or not until the
             // worktree that held it is added again.
             let project = |path: &Path| is_canonical(path.parent()?).ok();
             if exists(&path) != Some(false) || project(&root.join(&path)) != Some(true) {
                 continue;
             }
-            let within = |name: String| Path::new(DIR).join(SAVED).join(name);
-            let list = saved.map(within).filter(|list| exists(list) == Some(true));
+            let list = saved.filter(|list| exists(list) == Some(true));
             let commands = list.as_deref().and_then(|list| {
                 reinstall(&shown.join(&path), &shown.join(list), made_with.as_deref())
             });
@@ -370,6 +407,9 @@ impl Restore {
         Ok(Self {
             root,
             archived,
+            sizes,
+            missing,
+            lists,
             left,
             problems,
         })
@@ -416,12 +456,70 @@ impl Restore {
                 writeln!(out, "UNPACKED  {path:?}")?;
             }
         }
+        self.report_missing(&mut out)?;
         out.write_all(&self.left)?;
+        if self.problems.is_empty() && self.archived.is_empty() && self.left.is_empty() {
+            writeln!(out, "Nothing to restore.")?;
+        }
+        self.finish()
+    }
+
+    /// Unpack every archive without keeping the result, read every list of
+    /// versions, and change nothing.
+    ///
+    /// # Errors
+    /// Everything that is damaged or missing, or that cannot be read.
+    pub(crate) fn check(mut self, mut out: impl Write) -> Result<()> {
+        for batch in self.archived.chunks(BATCH) {
+            let tested = batch.par_iter().map(|path| -> Result<()> {
+                let archive = compression::destination(&self.root.join(path));
+                archive_stamp(&archive)?;
+                let bytes = test(&archive)?;
+                match self.sizes.get(path) {
+                    Some(&size) if size != bytes => {
+                        Err(format!("holds {bytes} bytes instead of {size}").into())
+                    }
+                    _ => Ok(()),
+                }
+            });
+            for (path, result) in batch.iter().zip(tested.collect::<Vec<_>>()) {
+                match result {
+                    Ok(()) => writeln!(out, "OK        {path:?}")?,
+                    Err(error) => {
+                        writeln!(out, "DAMAGED   {path:?}")?;
+                        self.problems.push(format!("{path:?}: {error}"));
+                    }
+                }
+            }
+        }
+        self.report_missing(&mut out)?;
+        for list in &self.lists {
+            if read_regular(&self.root.join(list), LIMIT).is_none() {
+                writeln!(out, "MISSING   {list:?}")?;
+                let problem = format!("{list:?}: cannot read this list of versions");
+                self.problems.push(problem);
+            }
+        }
+        if self.problems.is_empty() {
+            let archives = plural(self.archived.len(), "archive", "archives");
+            let lists = plural(self.lists.len(), "list of versions", "lists of versions");
+            writeln!(out, "Checked {archives} and {lists}, nothing wrong.")?;
+        }
+        self.finish()
+    }
+
+    fn report_missing(&mut self, out: &mut impl Write) -> io::Result<()> {
+        for path in &self.missing {
+            writeln!(out, "MISSING   {path:?}")?;
+            let problem = format!("{path:?}: neither the file nor its archive is there");
+            self.problems.push(problem);
+        }
+        Ok(())
+    }
+
+    fn finish(self) -> Result<()> {
         if !self.problems.is_empty() {
             return Err(self.problems.join("\nerror: ").into());
-        }
-        if self.archived.is_empty() && self.left.is_empty() {
-            writeln!(out, "Nothing to restore.")?;
         }
         Ok(())
     }
@@ -526,7 +624,7 @@ mod tests {
         for line in log.split(|&byte| byte == b'\n') {
             changes.add(line);
         }
-        assert_eq!(changes.compressed, [odd.to_owned()].into());
+        assert_eq!(changes.compressed, [(odd.to_owned(), None)].into());
     }
 
     #[test]

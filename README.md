@@ -157,6 +157,7 @@ During `clean`, `DELETED` and `COMPRESSED` lines report each change.
 | Review files of 1 GiB or more | `buildshed ~/projects --large 1GiB` |
 | Compress files of 1 MiB or more with zstd (level 1–10, default 3) | `buildshed clean ~/projects --compress=7` |
 | Unpack what `clean` compressed and list what to rebuild | `buildshed restore ~/projects` |
+| Test every archive without unpacking it, such as after a copy | `buildshed restore --check ~/projects` |
 | Unpack single archives beside themselves | `buildshed unpack logs/*.zst` |
 | Print a shell completion script (bash, zsh, fish, …) | `buildshed completions zsh` |
 
