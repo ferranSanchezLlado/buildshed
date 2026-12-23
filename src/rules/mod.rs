@@ -22,7 +22,7 @@
 //! and [`table`] holds the declarative [`Rule::Entry`] signatures.
 
 use crate::{
-    fs::{list::Entry, read_regular},
+    fs::{holds_only, list::Entry, read_regular},
     protection::Protection,
 };
 use std::{
@@ -1036,13 +1036,6 @@ fn holds(dir: &Path, wanted: impl Fn(&Path) -> bool + Copy, depth: u8) -> bool {
                     || (kind.is_dir() && depth > 0 && holds(&path, wanted, depth - 1))
             })
         })
-    })
-}
-
-/// Tests that `dir` can be listed and that every name in it is `known`.
-fn holds_only(dir: &Path, known: impl Fn(&str) -> bool) -> bool {
-    std::fs::read_dir(dir).is_ok_and(|mut entries| {
-        entries.all(|entry| entry.is_ok_and(|entry| entry.file_name().to_str().is_some_and(&known)))
     })
 }
 

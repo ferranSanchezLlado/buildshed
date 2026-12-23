@@ -3,7 +3,7 @@
 use super::Candidate;
 use crate::{
     Result,
-    fs::present,
+    fs::{holds_only, present},
     vcs::{git, git_marker, git_outputs, git_read},
 };
 use std::{ffi::OsStr, path::Path};
@@ -14,7 +14,7 @@ pub(super) fn is_safe(candidate: &Candidate) -> Result<bool> {
     let git_dir = &candidate.git_dir;
     // Most checkouts in use fail on status, so it runs before the other Git
     // queries. Clean filters must be ruled out first because status can run them.
-    Ok(only_idle_metadata(git_dir)?
+    Ok(only_idle_metadata(git_dir)
         && no_external_filters(checkout)?
         && clean_status(checkout)?
         && not_sparse(checkout)?
@@ -82,26 +82,16 @@ fn as_cloned(git_dir: &Path) -> Result<bool> {
     let exclude = info.join("exclude");
     let rule = |line: &str| !line.trim().is_empty() && !line.starts_with('#');
     // Some systems install Git without its templates.
-    Ok(holds_only(git_dir, |name| CLONED.contains(&name))?
-        && (!present(&hooks)? || holds_only(&hooks, |name| name.ends_with(".sample"))?)
-        && (!present(&info)? || holds_only(&info, |name| matches!(name, "exclude" | "refs"))?)
+    Ok(holds_only(git_dir, |name| CLONED.contains(&name))
+        && (!present(&hooks)? || holds_only(&hooks, |name| name.ends_with(".sample")))
+        && (!present(&info)? || holds_only(&info, |name| matches!(name, "exclude" | "refs")))
         && (!present(&exclude)? || !std::fs::read_to_string(exclude)?.lines().any(rule)))
-}
-
-/// Whether every entry of `dir` has an `expected` name.
-fn holds_only(dir: &Path, expected: impl Fn(&str) -> bool) -> Result<bool> {
-    for entry in std::fs::read_dir(dir)? {
-        if !entry?.file_name().to_str().is_some_and(&expected) {
-            return Ok(false);
-        }
-    }
-    Ok(true)
 }
 
 /// Accept only what Git writes for an idle linked worktree: removal deletes this
 /// directory too, and Git's status does not look at it. Anything else is a lock,
 /// an operation in progress, private configuration, or someone's own file.
-fn only_idle_metadata(git_dir: &Path) -> Result<bool> {
+fn only_idle_metadata(git_dir: &Path) -> bool {
     const IDLE: &[&str] = &[
         "COMMIT_EDITMSG",
         "FETCH_HEAD",

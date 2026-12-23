@@ -291,6 +291,13 @@ pub(crate) fn present(path: &Path) -> io::Result<bool> {
     }
 }
 
+/// Tests that `dir` can be listed and that every name in it is `known`.
+pub(crate) fn holds_only(dir: &Path, known: impl Fn(&str) -> bool) -> bool {
+    fs::read_dir(dir).is_ok_and(|mut entries| {
+        entries.all(|entry| entry.is_ok_and(|entry| entry.file_name().to_str().is_some_and(&known)))
+    })
+}
+
 /// Refuse links at the final component and non-regular input on supported platforms.
 /// Callers that need a trusted route must check ancestor components separately.
 pub(crate) fn open_regular(path: &Path) -> io::Result<File> {
