@@ -19,12 +19,13 @@
 
 use crate::{
     Result,
-    compression::{self, eligible::Stamp, unpack::unpack},
+    compression::{self, eligible::Stamp, unpack::decode},
     fs::{RelativePath, is_canonical, open_append, present, read_regular},
     rules::versions::{is_made_with, plain},
     scan::{PathRecord, plural},
     vcs::git,
 };
+use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 use std::{
     borrow::Cow,
@@ -43,6 +44,9 @@ const SAVED: &str = "saved";
 
 /// `restore` reads the log into memory, so `clean` never lets it grow past this.
 const LIMIT: u64 = 64 << 20;
+
+/// Archives unpacked at once. Each may need 128 MiB of memory.
+const BATCH: usize = 16;
 
 /// Paths of one rebuild command listed before the rest are only counted.
 const LISTED: usize = 10;
@@ -371,33 +375,46 @@ impl Restore {
         })
     }
 
-    /// Unpack every archive, removing each once its file is durable, then print
+    /// Unpack the archives batch by batch, removing each once its file is durable, then print
     /// what is left to the user.
     ///
     /// # Errors
     /// Everything that went wrong, a line each; no problem stops the rest.
     pub(crate) fn apply(mut self, mut out: impl Write) -> Result<()> {
-        for path in &self.archived {
-            let removed = match extract(&compression::destination(&self.root.join(path))) {
-                Ok(removed) => removed,
-                Err(error) => {
-                    self.problems.push(format!("{path:?}: {error}"));
-                    continue;
+        for batch in self.archived.chunks(BATCH) {
+            let extracted = batch.par_iter().map(|path| {
+                let archive = compression::destination(&self.root.join(path));
+                extract(&archive).map(|unpacked| (path, archive, unpacked))
+            });
+            let mut unpacked = Vec::new();
+            for (path, result) in batch.iter().zip(extracted.collect::<Vec<_>>()) {
+                match result {
+                    Ok(file) => unpacked.push(file),
+                    Err(error) => self.problems.push(format!("{path:?}: {error}")),
                 }
-            };
-            if let Err(error) = removed {
-                let problem = format!("{path:?} is unpacked, but its archive stays: {error}");
-                self.problems.push(problem);
             }
-            // Even if its archive stays: what lies there from now on is the user's.
-            let record = Record::Restored {
+            let synced = compression::sync_dirs(unpacked.iter().map(|(_, archive, _)| &**archive));
+            for (path, archive, unpacked) in &unpacked {
+                let removed = match &synced {
+                    Ok(()) => remove(archive, unpacked),
+                    Err(error) => Err(error.to_string().into()),
+                };
+                if let Err(error) = removed {
+                    let problem = format!("{path:?} is unpacked, but its archive stays: {error}");
+                    self.problems.push(problem);
+                }
+            }
+            // Even if an archive stays: what lies there from now on is the user's.
+            let records = unpacked.iter().map(|(path, ..)| Record::Restored {
                 path: path.as_path().into(),
-            };
-            if let Err(error) = append(&self.root, [record].into_iter()) {
-                let problem = format!("{path:?} is unpacked, but {error}");
+            });
+            if let Err(error) = append(&self.root, records) {
+                let problem = format!("unpacked files are not recorded: {error}");
                 self.problems.push(problem);
             }
-            writeln!(out, "UNPACKED  {path:?}")?;
+            for (path, ..) in &unpacked {
+                writeln!(out, "UNPACKED  {path:?}")?;
+            }
         }
         out.write_all(&self.left)?;
         if !self.problems.is_empty() {
@@ -410,26 +427,34 @@ impl Restore {
     }
 }
 
-/// Unpack `archive`, then remove it. The inner error says why it stays, such as
-/// that another file replaced it meanwhile.
-fn extract(archive: &Path) -> Result<Result<()>> {
-    let stamp = || -> Result<_> {
-        if !is_canonical(archive)? {
-            return Err("the archive was renamed or is behind a link".into());
-        }
-        Ok(Stamp::read(archive)?)
-    };
-    let before = stamp()?;
-    let (_, complete) = unpack(archive)?;
-    Ok(stamp().and_then(|now| {
-        if now != before {
-            return Err("it changed meanwhile".into());
-        }
-        if now.is_none() || !complete {
-            return Err("it has links, permissions or attributes that would be lost".into());
-        }
-        Ok(fs::remove_file(archive)?)
-    }))
+/// The stamp of an archive before it was unpacked, and whether its file has all of
+/// its metadata.
+type Unpacked = (Option<Stamp>, bool);
+
+fn archive_stamp(archive: &Path) -> Result<Option<Stamp>> {
+    if !is_canonical(archive)? {
+        return Err("the archive was renamed or is behind a link".into());
+    }
+    Ok(Stamp::read(archive)?)
+}
+
+fn extract(archive: &Path) -> Result<Unpacked> {
+    let before = archive_stamp(archive)?;
+    let (_, complete) = decode(archive)?;
+    Ok((before, complete))
+}
+
+/// Remove an archive whose file is durable, unless another replaced it meanwhile
+/// or it is more than its contents.
+fn remove(archive: &Path, (before, complete): &Unpacked) -> Result<()> {
+    let now = archive_stamp(archive)?;
+    if now != *before {
+        return Err("it changed meanwhile".into());
+    }
+    if now.is_none() || !complete {
+        return Err("it has links, permissions or attributes that would be lost".into());
+    }
+    Ok(fs::remove_file(archive)?)
 }
 
 /// The commands that install the versions in `list` as `output` again. `None` if a

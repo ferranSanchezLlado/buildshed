@@ -88,7 +88,7 @@ pub(crate) struct Packed {
 
 /// An archive that has its name, beside its source.
 pub(crate) struct Published {
-    path: PathBuf,
+    pub(crate) path: PathBuf,
     source: File,
     original: fs::Metadata,
     archive: File,
@@ -233,9 +233,9 @@ fn unchanged(path: &Path, archive: &File, packed: &fs::Metadata) -> io::Result<b
             == crate::fs::Identity::from_metadata(&archive.metadata()?))
 }
 
-/// Make the names in the directories of `files` durable.
-pub(crate) fn sync_dirs<'a>(files: impl Iterator<Item = &'a Published>) -> io::Result<()> {
-    let dirs: BTreeSet<_> = files.map(|file| parent_dir(&file.path)).collect();
+/// Make the names of `files` durable, by syncing each of their directories once.
+pub(crate) fn sync_dirs<'a>(files: impl Iterator<Item = &'a Path>) -> io::Result<()> {
+    let dirs: BTreeSet<_> = files.map(parent_dir).collect();
     dirs.into_par_iter().try_for_each(sys::sync_parent_dir)
 }
 

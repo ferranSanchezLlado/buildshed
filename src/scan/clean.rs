@@ -346,8 +346,13 @@ impl Plan {
             }
         }
         let mut done = Vec::new();
-        let sync =
-            || compression::sync_dirs(published.iter().filter_map(|(_, file)| file.as_ref()));
+        let sync = || {
+            compression::sync_dirs(
+                published
+                    .iter()
+                    .filter_map(|(_, file)| Some(&*file.as_ref()?.path)),
+            )
+        };
         if let Err(error) = sync() {
             return (done, Err(format!("syncing archives: {error}").into()));
         }

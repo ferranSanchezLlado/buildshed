@@ -5,10 +5,17 @@
 use std::path::{Path, PathBuf};
 use tempfile::NamedTempFile;
 
-/// Decode `archive` into the adjacent path obtained by removing its `.zst` suffix.
-/// The destination is published atomically and durably, and is never replaced.
-/// Returns the restored path, and whether it has all metadata of the archive.
+/// [`decode`] one archive, durably.
 pub(crate) fn unpack(archive: &Path) -> crate::Result<(PathBuf, bool)> {
+    let (restored, complete) = decode(archive)?;
+    super::sync_dirs([&*restored].into_iter())?;
+    Ok((restored, complete))
+}
+
+/// Decode `archive` into the adjacent path obtained by removing its `.zst` suffix.
+/// The destination is published atomically, and is never replaced. Its bytes are
+/// durable, but its name only after [`super::sync_dirs`]. Returns the restored path, and whether it has all metadata of the archive.
+pub(crate) fn decode(archive: &Path) -> crate::Result<(PathBuf, bool)> {
     let dest = destination(archive)?;
     let source = crate::fs::open_regular(archive)?;
     if crate::fs::present(&dest)? {
@@ -25,7 +32,6 @@ pub(crate) fn unpack(archive: &Path) -> crate::Result<(PathBuf, bool)> {
     let complete = super::sys::copy_metadata(&source, temp.as_file())?;
     temp.as_file().sync_all()?;
     super::sys::publish(temp, &dest)?;
-    super::sys::sync_parent_dir(super::parent_dir(&dest))?;
     Ok((dest, complete))
 }
 
