@@ -110,7 +110,7 @@ pub(crate) fn recognize(ctx: &Context<'_>) -> crate::Result<Option<Match>> {
             if file(output, "data.mdb")
                 && file(output, "lock.mdb")
                 && file(parent, "package.json")
-                && file(parent, ".parcelrc") =>
+                && (file(parent, ".parcelrc") || package_has_dependency(parent, "parcel")) =>
         {
             return Ok(Some(Match::build("rerun the Parcel build")));
         }
@@ -517,7 +517,7 @@ mod tests {
     }
 
     #[test]
-    fn parcel_cache_requires_project_config_and_both_lmdb_markers() {
+    fn parcel_cache_requires_its_project_and_both_lmdb_markers() {
         let project = tempfile::tempdir().unwrap();
         let parent = project.path();
         let output = parent.join(".parcel-cache");
@@ -532,11 +532,13 @@ mod tests {
             scope: parent,
         };
         assert_eq!(recognize(&ctx).unwrap(), None);
+        let expected = Some(Match::build("rerun the Parcel build"));
+        let parcel = r#"{"devDependencies":{"parcel":"^2"}}"#;
+        fs::write(parent.join("package.json"), parcel).unwrap();
+        assert_eq!(recognize(&ctx).unwrap(), expected);
+        fs::write(parent.join("package.json"), "{}").unwrap();
         fs::write(parent.join(".parcelrc"), "{}").unwrap();
-        assert_eq!(
-            recognize(&ctx).unwrap(),
-            Some(Match::build("rerun the Parcel build"))
-        );
+        assert_eq!(recognize(&ctx).unwrap(), expected);
         fs::remove_file(output.join("lock.mdb")).unwrap();
         assert_eq!(recognize(&ctx).unwrap(), None);
     }

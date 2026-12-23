@@ -73,6 +73,30 @@ dependency, only `.next/cache/webpack` can match.
 `output: "standalone"` builds, with Turbopack and webpack. After cleaning,
 `next build` recreated `.next/`.
 
+### Workspaces, stores and other frameworks
+
+[Build outputs](build-caches.md) lists the evidence for each.
+
+**Checked on real projects**, each cleaned and then restored with the printed command,
+in some cases with `--ignore-scripts` added. Every installed version came back, and each
+build wrote as many files as before, except where noted:
+
+| Tool | Project |
+|---|---|
+| Yarn 3 cache, Next.js static export | tailwind-nextjs-starter-blog (1,083 archives, 168 MiB) |
+| Yarn 4 unplugged packages | clipanion |
+| npm and Yarn Classic workspaces | modernweb-dev/web (18 members, 59 MiB), metro. Yarn 3.8.7 and 4.12.0 in a small workspace |
+| pnpm 9.15.9, 10.33.4 and 11.29.1 store | defu |
+| Rush 5.183, moon 2.6.10 | A project of one package |
+| Nitro | nuxt/hackernews, SolidStart's basic template |
+| VitePress, Docusaurus | vscode-theme-vitesse, Docusaurus's classic example |
+| Storybook, React Router | intro-storybook-react-template, React Router's default template |
+| Gatsby | gatsby-starter-blog, which needs `npm ci --legacy-peer-deps`. The new `.cache/` had one file fewer |
+| wireit, Serverless 3 | wireit itself, aws-node-simple-http-endpoint |
+
+With a pnpm store in the project, `node_modules/` is hard links into it. Sizes count
+such a file once for each output, so both together free about half of what is shown.
+
 ### TypeScript: follow the cache setting, not the output directory
 
 For example, a `tsconfig.json` can put incremental state somewhere other than

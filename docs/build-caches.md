@@ -54,6 +54,12 @@
 | Next.js static export | `node` | `out/` | `.next/export-detail.json` names this very directory, and `.next/` itself qualifies |
 | VitePress | `node` | `.vitepress/dist/` | A VitePress configuration beside it, plus its `hashmap.json`, `404.html` and `assets/` |
 | Docusaurus | `node` | `build/` | `docusaurus.config.*`, and a `404.html` that names Docusaurus as its generator |
+| Storybook | `node` | `storybook-static/` | `.storybook/main.*`, plus its `index.json`, `iframe.html` and `sb-manager/` |
+| Gatsby | `node` | `.cache/` | `gatsby-config.*`, plus Gatsby's saved state and LMDB cache. `public/` stays, because Gatsby keeps files that were put there |
+| React Router | `node` | `build/` | `react-router.config.*`, plus the route manifest in `client/assets/` |
+| moon | `node` | `.moon/cache/` | `.moon/workspace.yml` or `.pkl`, plus the `CACHEDIR.TAG` that moon signs |
+| wireit | `node` | `.wireit/` | `package.json`, plus the `fingerprint` of a script |
+| Serverless Framework 3 | `node` | `.serverless/` | `serverless.*`, plus the packaged service's state and CloudFormation template |
 | CocoaPods | `cocoapods` | `Pods/` | `Podfile`, and a `Pods/Manifest.lock` byte-for-byte equal to `Podfile.lock`. Edits made inside installed pods are lost, as with `node_modules/` |
 | Pixi | `pixi` | One `.pixi/envs/<name>/` | `pixi.lock`, and a `conda-meta/pixi` recording this name and the manifest beside `.pixi`. Global tools in `~/.pixi/envs`, moved projects and `.pixi/config.toml` stay. Packages added by hand with `pip` are lost, as with a virtualenv |
 | PlatformIO | `platformio` | `.pio/build/` | `platformio.ini` beside `.pio`, plus the `project.checksum` that makes PlatformIO itself wipe the directory. `.pio/libdeps/` and a custom `build_dir` stay |
@@ -85,8 +91,8 @@
 | `sphinx` | Built HTML documentation and its doctrees |
 | `rustup`, `vscode` | Rust toolchains and VS Code downloads inside a project |
 | `mix`, `rebar3` | Elixir and Erlang compiled apps, and Hex packages in `deps/` |
-| `node` | `node_modules/` (npm, pnpm, Bun, Deno, and Yarn including `nodeLinker: pnpm` since 4.17), project npm caches, Turborepo, Angular, Parcel, Next.js, Vite and bundler caches |
-| `php` | Composer `vendor/`, the PHPUnit cache and Symfony's |
+| `node` | `node_modules/` (npm, pnpm, Bun, Deno, and Yarn including `nodeLinker: pnpm` since 4.17), project npm and Yarn caches and pnpm stores, project npm caches, Turborepo, Angular, Parcel, Next.js, Vite and bundler caches, and the outputs of web frameworks and monorepo tools above |
+| `php` | Composer `vendor/` and the PHPUnit cache, Composer `vendor/`, the PHPUnit cache and Symfony's |
 | `python` | Virtualenvs, `__pycache__/`, pytest, mypy and Ruff caches, pip wheel caches, tox and nox environments |
 | `r` | `*.Rcheck/` |
 | `ruby` | Installed bundles, Jekyll and Bootsnap caches |

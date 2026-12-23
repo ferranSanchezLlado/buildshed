@@ -505,6 +505,81 @@ const RULES: &[(&str, Rule)] = &[
             "vitepress build",
         ),
     ),
+    (
+        "node",
+        Rule::build(
+            "storybook-static",
+            &[
+                ".storybook/main.ts",
+                ".storybook/main.js",
+                ".storybook/main.mjs",
+                ".storybook/main.cjs",
+                ".storybook/main.mts",
+            ],
+            &["index.json={\"v\":", "iframe.html", "sb-manager/"],
+            "storybook build",
+        ),
+    ),
+    (
+        "node",
+        Rule::cache(
+            ".cache",
+            &["gatsby-config.ts", "gatsby-config.js", "gatsby-config.mjs"],
+            &["redux/redux.rest.state", "caches-lmdb/data.mdb"],
+            "gatsby build",
+        ),
+    ),
+    (
+        "node",
+        Rule::build(
+            "build",
+            &[
+                "react-router.config.ts",
+                "react-router.config.js",
+                "react-router.config.mjs",
+            ],
+            &["client/assets/*.js=window.__reactRouterManifest="],
+            "react-router build",
+        ),
+    ),
+    (
+        "node",
+        Rule::cache(
+            ".moon/cache",
+            &[".moon/workspace.yml", ".moon/workspace.pkl"],
+            &[
+                "CACHEDIR.TAG=Signature: 8a477f597d28d172789f06886806bc55\n# This file is a cache directory tag created by moon.",
+            ],
+            "rerun the moon tasks",
+        ),
+    ),
+    (
+        "node",
+        Rule::cache(
+            ".wireit",
+            &["package.json"],
+            &["*/fingerprint={\"fullyTracked\":"],
+            "rerun the wireit scripts",
+        ),
+    ),
+    (
+        "node",
+        Rule::build(
+            ".serverless",
+            &[
+                "serverless.yml",
+                "serverless.yaml",
+                "serverless.ts",
+                "serverless.js",
+                "serverless.json",
+            ],
+            &[
+                "serverless-state.json={\n  \"service\": {",
+                "cloudformation-template-update-stack.json",
+            ],
+            "serverless package",
+        ),
+    ),
     // A pnpm store inside the project: pnpm 11 and later, 10, 8 and 9.
     (
         "node",
@@ -965,7 +1040,7 @@ fn read_json(path: &Path, limit: u64) -> Option<serde_json::Value> {
 /// stands for every name that ends in `SUFFIX`.
 fn marker(dir: &Path, name: &str) -> bool {
     if let Some((above, rest)) = name.split_once('*') {
-        let (suffix, below) = rest.split_at(rest.find('/').unwrap_or(rest.len()));
+        let (suffix, below) = rest.split_at(rest.find(['/', '=']).unwrap_or(rest.len()));
         return std::fs::read_dir(dir.join(above)).is_ok_and(|entries| {
             entries.flatten().any(|entry| {
                 let found = entry.file_name();

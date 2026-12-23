@@ -142,6 +142,50 @@ const OUTPUTS: &[(&str, &str, &[&str])] = &[
         "website/docusaurus.config.js",
         &["404.html=<!doctype html><meta name=generator content=\"Docusaurus v3.10.2\">"],
     ),
+    (
+        "storybook-static",
+        ".storybook/main.ts",
+        &[
+            "index.json={\"v\":5,\"entries\":{}}",
+            "iframe.html",
+            "sb-manager/runtime.js",
+        ],
+    ),
+    (
+        ".cache",
+        "gatsby-config.js",
+        &["redux/redux.rest.state", "caches-lmdb/data.mdb"],
+    ),
+    (
+        "build",
+        "react-router.config.ts",
+        &[
+            "client/assets/entry.client-CQYaXL0H.js=import",
+            "client/assets/manifest-1f2e3d4c.js=window.__reactRouterManifest={",
+            "server/index.js",
+        ],
+    ),
+    (
+        ".moon/cache",
+        ".moon/workspace.yml",
+        &[
+            "CACHEDIR.TAG=Signature: 8a477f597d28d172789f06886806bc55\n# This file is a cache directory tag created by moon.\n",
+        ],
+    ),
+    (
+        ".wireit",
+        "package.json",
+        &["6275696c64/fingerprint={\"fullyTracked\":true,"],
+    ),
+    (
+        ".serverless",
+        "serverless.yml",
+        &[
+            "serverless-state.json={\n  \"service\": {\n",
+            "cloudformation-template-update-stack.json",
+            "api.zip",
+        ],
+    ),
 ];
 
 #[test]

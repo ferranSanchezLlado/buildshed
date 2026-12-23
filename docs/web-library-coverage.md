@@ -114,7 +114,7 @@ The following tools provide concrete cache layouts beyond the ranked cohorts. Ea
 
 | Candidate | Required project and output markers | Scope and upstream evidence |
 |---|---|---|
-| `.parcel-cache` | Adjacent `package.json` and `.parcelrc`; cache contains `data.mdb` and `lock.mdb`. | Shared JS and CSS cache. Keep `dist`, CSS and source maps. [Parcel default options](https://github.com/parcel-bundler/parcel/blob/v2/packages/core/core/src/resolveOptions.js), [LMDB cache implementation](https://github.com/parcel-bundler/parcel/blob/v2/packages/core/cache/src/LMDBCache.js), [LMDB directory filenames](https://github.com/LMDB/lmdb/blob/mdb.master/libraries/liblmdb/mdb.c). |
+| `.parcel-cache` | Adjacent `package.json`, and `.parcelrc` or a dependency on `parcel`; cache contains `data.mdb` and `lock.mdb`. | Shared JS and CSS cache. Keep `dist`, CSS and source maps. [Parcel default options](https://github.com/parcel-bundler/parcel/blob/v2/packages/core/core/src/resolveOptions.js), [LMDB cache implementation](https://github.com/parcel-bundler/parcel/blob/v2/packages/core/cache/src/LMDBCache.js), [LMDB directory filenames](https://github.com/LMDB/lmdb/blob/mdb.master/libraries/liblmdb/mdb.c). |
 | `.next/cache/webpack` | Project `package.json`, one of `next.config.js`, `.mjs`, or `.ts`, `.next/BUILD_ID`, and cache `client-production/index.pack`. Used when the [whole `.next/`](web-caches.md) does not match. |
 | `.phpunit.cache` | Adjacent `composer.json` and `phpunit.xml` or `phpunit.xml.dist`; cache contains `test-results`. |
 | `.jekyll-cache` | Adjacent `_config.yml`, and a `Gemfile` there or above; cache contains `.gitignore` and the `Jekyll/Cache/Jekyll--Cache` directory. |
