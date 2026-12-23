@@ -180,7 +180,9 @@ pub(crate) fn scan(root: &Path, options: &Options, selection: Selection<'_>) -> 
     };
     match selection {
         Selection::All => (),
-        Selection::Paths(paths) => plan = plan.select(paths, given_root.as_deref())?,
+        Selection::Paths(paths) => {
+            plan = plan.select(paths, given_root.as_deref(), &preview.protected)?
+        }
         Selection::Reclaim(bytes) => plan.reclaim(bytes)?,
     }
     Reporter::new(std::io::stdout().lock(), options.json, options.verbose).preview(

@@ -5,6 +5,7 @@ use crate::{
     Result,
     compression::eligible::Stamp,
     fs::{Identity, RelativePath},
+    protection::Protection,
     rules,
     vcs::worktrees::Measured,
 };
@@ -148,7 +149,12 @@ impl Plan {
     /// `given_root` is the root as spelled on the command line, made absolute
     /// without resolving links; an absolute path may start with it or with the
     /// canonical root.
-    pub(super) fn select(mut self, paths: &[PathBuf], given_root: Option<&Path>) -> Result<Self> {
+    pub(super) fn select(
+        mut self,
+        paths: &[PathBuf],
+        given_root: Option<&Path>,
+        protected: &[(PathBuf, Protection)],
+    ) -> Result<Self> {
         let roots = [Some(self.scope.root.as_path()), given_root];
         let spelled = paths
             .iter()
@@ -162,15 +168,17 @@ impl Plan {
         self.order_candidates();
         self.candidates
             .retain(|item| unmatched.remove(item.path(&self.scope.root).as_os_str()));
-        if let Some((path, _)) = paths
+        if let Some((path, spelled)) = paths
             .iter()
             .zip(&spelled)
             .find(|(_, spelled)| unmatched.contains(spelled.as_os_str()))
         {
+            if let Some((_, reason)) = protected.iter().find(|(path, _)| path == spelled) {
+                return Err(format!("{path:?} stays: {reason}").into());
+            }
             return Err(format!(
                 "not a candidate in this preview: {path:?}; use a path as \
-                 `buildshed DIR` prints it (relative to DIR, or absolute beneath it); \
-                 `-v` lists protected paths"
+                 `buildshed DIR -v` prints it (relative to DIR, or absolute beneath it)"
             )
             .into());
         }

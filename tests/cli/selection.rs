@@ -162,5 +162,7 @@ fn keep_marker_still_protects_a_selected_candidate() {
     fs::write(root.join("target/.buildshedkeep"), "").unwrap();
     let output = run("clean", root, &["--candidate", "target"]);
     assert!(!output.status.success());
+    let error = String::from_utf8(output.stderr).unwrap();
+    assert_eq!(error, "error: \"target\" stays: keep marker\n");
     assert!(root.join("target/release/app").exists());
 }
