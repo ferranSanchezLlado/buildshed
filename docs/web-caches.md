@@ -155,9 +155,6 @@ above the directory you asked it to scan.
 config. Buildshed selected only the configured file. After cleanup, `tsc -p .`
 recreated it byte-for-byte; the old file, source, and config were unchanged.
 
-Package identities can be checked in the [npm registry](https://registry.npmjs.org/),
-for example [babel-loader](https://registry.npmjs.org/babel-loader).
-
 ## A project-local npm download cache
 
 Buildshed cleans an npm download cache only when the project's `.npmrc` points to a project-local directory. It leaves the global cache and the project's cache index alone.
