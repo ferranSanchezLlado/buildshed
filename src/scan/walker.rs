@@ -125,7 +125,7 @@ pub(super) fn discover(
         scope,
         tools,
         review,
-        verified: VerifiedWorktrees::default(),
+        verified: VerifiedWorktrees::for_discovery(),
     };
     let root = &scope.root;
     let mut findings = Vec::new();

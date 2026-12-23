@@ -38,7 +38,7 @@ pub(crate) use git::{
 use ignore::IgnoreProcess;
 use index::{TrackedPaths, git_tracked};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     ffi::{OsStr, OsString},
     io,
     path::{Path, PathBuf},
@@ -63,6 +63,8 @@ pub(crate) const OTHER_VCS: [&str; 9] = [
 #[derive(Default)]
 pub(crate) struct VerifiedWorktrees {
     worktrees: Mutex<HashMap<PathBuf, Arc<Mutex<Worktree>>>>,
+    /// Directories without a marker in [`OTHER_VCS`], remembered during discovery only.
+    unmarked: Option<Mutex<HashSet<PathBuf>>>,
 }
 
 /// What is known about one worktree, and its running ignore stream.
@@ -101,6 +103,14 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 impl VerifiedWorktrees {
+    /// For discovery, which may remember more because cleanup checks everything again.
+    pub(crate) fn for_discovery() -> Self {
+        Self {
+            unmarked: Some(Mutex::default()),
+            ..Self::default()
+        }
+    }
+
     /// Drop what is known about the worktree at `root` and stop its ignore
     /// stream, once every path beneath it was visited.
     pub(crate) fn forget(&self, root: &Path) {
@@ -132,10 +142,14 @@ impl VerifiedWorktrees {
         mut check_ignore: bool,
     ) -> Result<Option<Protection>> {
         for ancestor in path.ancestors().skip(1) {
-            for marker in OTHER_VCS {
-                if present(&ancestor.join(marker))? {
-                    return Ok(Some(Protection::NonGitRepository));
+            let unmarked = self.unmarked.as_ref();
+            if !unmarked.is_some_and(|known| lock(known).contains(ancestor)) {
+                for marker in OTHER_VCS {
+                    if present(&ancestor.join(marker))? {
+                        return Ok(Some(Protection::NonGitRepository));
+                    }
                 }
+                unmarked.map(|known| lock(known).insert(ancestor.to_owned()));
             }
             if !present(&ancestor.join(".git"))? {
                 continue;
