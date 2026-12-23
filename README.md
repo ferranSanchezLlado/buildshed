@@ -194,7 +194,7 @@ in the session from the quick start:
 $ buildshed clean projects --compress=7 --yes
 COMPRESS    114.4 MiB  "logs/server.log"  [level 7]
 0 candidates, 0 B
-1 compression candidate
+1 compression candidate, 114.4 MiB
 1 protected (use -v to list)
 COMPRESSED  114.4 MiB  "logs/server.log"  [saved]
 Compressed 1 file (114.4 MiB saved).

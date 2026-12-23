@@ -97,6 +97,12 @@ impl Plan {
             .sum()
     }
 
+    /// Total logical bytes of the files to compress.
+    pub(super) fn compression_bytes(&self) -> u128 {
+        let sizes = self.compressions.iter().map(|item| item.stamp.bytes);
+        sizes.map(u128::from).sum()
+    }
+
     /// Sort into apply order, keeping discovery order within each kind.
     pub(super) fn order_candidates(&mut self) {
         self.candidates.sort_by_key(Candidate::apply_order);

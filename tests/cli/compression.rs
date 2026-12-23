@@ -203,7 +203,7 @@ fn by_default_files_from_1_mib_are_compressed_unless_a_link_points_to_them() {
 REVIEW       50.0 MiB  \"big.log\"  [a symbolic link points to it]
 COMPRESS      6.0 MiB  4 files like \"a.log\"  [level 3]
 0 candidates, 0 B
-4 compression candidates
+4 compression candidates, 6.0 MiB
 4 grouped (use -v to list)
 ";
     assert!(report.starts_with(preview), "{report}");

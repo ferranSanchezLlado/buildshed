@@ -67,13 +67,16 @@ impl Plan {
     /// What to ask before applying this plan: what it deletes and compresses.
     pub(crate) fn question(&self) -> String {
         let outputs = plural(self.candidates.len(), "output", "outputs");
-        let mut question = format!("Delete {outputs} ({})", Size(self.bytes()));
-        if !self.compressions.is_empty() {
-            let files = plural(self.compressions.len(), "file", "files");
-            question.push_str(&format!(" and compress {files}"));
+        let delete = format!("Delete {outputs} ({})", Size(self.bytes()));
+        if self.compressions.is_empty() {
+            return format!("{delete}?");
         }
-        question.push('?');
-        question
+        let files = plural(self.compressions.len(), "file", "files");
+        let files = format!("{files} ({})", Size(self.compression_bytes()));
+        if self.candidates.is_empty() {
+            return format!("Compress {files}?");
+        }
+        format!("{delete} and compress {files}?")
     }
 
     /// Everything this plan is about to change, for the log.

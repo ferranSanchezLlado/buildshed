@@ -169,6 +169,8 @@ pub(super) enum Event<'a> {
         bytes: u128,
         #[serde(skip_serializing_if = "Option::is_none")]
         compression_candidates: Option<usize>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        compression_bytes: Option<u128>,
         protected: usize,
     },
     Deleted {
@@ -263,13 +265,15 @@ impl fmt::Display for Event<'_> {
                 candidates,
                 bytes,
                 compression_candidates,
+                compression_bytes,
                 protected: _,
             } => {
                 let candidates = plural(*candidates, "candidate", "candidates");
                 write!(f, "{candidates}, {}", Size(*bytes))?;
                 if let Some(count) = compression_candidates {
                     let count = plural(*count, "compression candidate", "compression candidates");
-                    write!(f, "\n{count}")?;
+                    let bytes = Size(compression_bytes.unwrap_or_default());
+                    write!(f, "\n{count}, {bytes}")?;
                 }
                 Ok(())
             }
@@ -465,6 +469,7 @@ impl<W: Write> Reporter<W> {
             candidates: plan.candidates.len(),
             bytes: plan.bytes(),
             compression_candidates: plan.compression_enabled.then_some(plan.compressions.len()),
+            compression_bytes: plan.compression_enabled.then(|| plan.compression_bytes()),
             protected,
         })?;
         let excludes = plan.compressions.iter().filter(|c| c.exclude.is_some());
@@ -735,7 +740,7 @@ mod tests {
                 "\n",
                 r#"{"v":1,"type":"candidate","path":{"text":"b.o"},"bytes":1,"hint":"compiler object"}"#,
                 "\n",
-                r#"{"v":1,"type":"summary","candidates":2,"bytes":18446744073709551616,"compression_candidates":0,"protected":1}"#,
+                r#"{"v":1,"type":"summary","candidates":2,"bytes":18446744073709551616,"compression_candidates":0,"compression_bytes":0,"protected":1}"#,
                 "\n",
             )
         );
