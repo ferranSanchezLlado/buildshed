@@ -110,6 +110,84 @@ fn restore_undoes_several_runs_in_a_moved_tree() {
 }
 
 #[test]
+fn one_project_is_restored_from_the_log_above_it() {
+    let tmp = tempdir().unwrap();
+    let base = tmp.path().canonicalize().unwrap();
+    let (old, root) = (base.join("old"), base.join("new"));
+    repo(&old.join("app"));
+    write(&old.join("app/.gitignore"), "*.csv*\n");
+    git(&old.join("app"), &["add", "."]);
+    git(&old.join("app"), &["commit", "-m", "ignore"]);
+    linked(&old.join("app"), &old.join("wt"), "topic");
+    for name in ["app/a.csv", "app2/b.csv"] {
+        write(&old.join(name), data());
+    }
+    cargo_project(&old.join("app2"));
+    run_ok("clean", &old, COMPRESS);
+    assert!(!old.join("wt").exists());
+    fs::rename(&old, &root).unwrap();
+
+    let (app, app2) = (root.join("app"), root.join("app2"));
+    #[cfg(unix)]
+    let app = {
+        // The log above is that of the project, not that of a link to it.
+        std::os::unix::fs::symlink(&app, base.join("link")).unwrap();
+        base.join("link")
+    };
+    let output = restore(&app);
+    let (stdout, stderr) = (text(&output.stdout), text(&output.stderr));
+    assert!(output.status.success(), "{stderr}");
+    assert!(stderr.starts_with(&format!("Using the log in {root:?}")));
+    let path = Path::new("app").join("a.csv");
+    let unpacked = format!("UNPACK    {path:?}\nUNPACKED  {path:?}\n");
+    // The worktree lay outside, but its repository did not.
+    let rest = stdout.strip_prefix(&unpacked).expect(stdout);
+    assert!(rest.starts_with("WORKTREE  git -C '") && rest.lines().count() == 1);
+    assert_eq!(fs::read(root.join("app/a.csv")).unwrap(), data());
+    assert!(app2.join("b.csv.zst").exists() && !app.join(".buildshed").exists());
+    assert!(fs::read_to_string(log(&root)).unwrap().contains("restored"));
+
+    let check = ok(bin().args(["restore", "--check"]).arg(&app2));
+    assert!(check.contains("Checked 1 archive "), "{check}");
+    let report = ok(bin().args(["restore", "--yes"]).arg(&app2));
+    assert!(report.contains("UNPACKED") && report.contains("cargo build"));
+    assert!(!report.contains("WORKTREE"), "{report}");
+}
+
+#[test]
+fn restore_names_every_other_log_that_has_something_left() {
+    let tmp = tempdir().unwrap();
+    let base = tmp.path().canonicalize().unwrap();
+    let (root, app) = (base.join("old"), base.join("old/group/app"));
+    write(&app.join("a.csv"), data());
+    run_ok("clean", &app, COMPRESS);
+    let refused = restore(&root);
+    assert!(!refused.status.success());
+    assert!(text(&refused.stderr).contains(&format!("one by one: [{app:?}]")));
+
+    cargo_project(&app);
+    write(&root.join("b.csv"), data());
+    run_ok("clean", &root, COMPRESS);
+    let report = |args: &[&str], dir: &Path| ok(bin().arg("restore").args(args).arg(dir));
+    let other =
+        |dir: &Path, why| format!("OTHER LOG buildshed restore '{}'  [{why}]\n", dir.display());
+    let below = other(&app, "has its own log");
+    assert!(report(&["--check"], &root).ends_with(&below));
+    assert!(report(&["--yes"], &root).ends_with(&below));
+    assert!(app.join("a.csv.zst").exists());
+    let above = other(&root, "also covers this directory");
+    let last = report(&["--yes"], &app);
+    assert!(
+        last.contains("UNPACKED") && last.ends_with(&above),
+        "{last}"
+    );
+    cargo_project(&app);
+    for dir in [&root, &app] {
+        assert_eq!(report(&[], dir), "Nothing to restore.\n");
+    }
+}
+
+#[test]
 fn a_worktree_that_stayed_is_connected_again_after_a_move() {
     let tmp = tempdir().unwrap();
     let base = tmp.path().canonicalize().unwrap();

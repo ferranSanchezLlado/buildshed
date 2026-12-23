@@ -157,6 +157,7 @@ During `clean`, `DELETED` and `COMPRESSED` lines report each change.
 | Review files of 1 GiB or more | `buildshed ~/projects --large 1GiB` |
 | Compress files of 1 MiB or more with zstd (level 1–10, default 3) | `buildshed clean ~/projects --compress=7` |
 | Unpack what `clean` compressed and list what to rebuild | `buildshed restore ~/projects` |
+| Restore only one project of a cleaned directory | `buildshed restore ~/projects/api` |
 | Test every archive without unpacking it, such as after a copy | `buildshed restore --check ~/projects` |
 | Unpack single archives beside themselves | `buildshed unpack logs/*.zst` |
 | Print a shell completion script (bash, zsh, fish, …) | `buildshed completions zsh` |
@@ -242,9 +243,14 @@ once no buildshed is running.
 
 `clean DIR` first records what it is about to change in `DIR/.buildshed/log.jsonl`,
 which Git ignores, and changes nothing if it cannot. `restore DIR` reads that log,
-also after the tree has moved, so clean the directory you will archive and restore
-that same directory: it does not read the logs of directories above or below it.
+also after the tree has moved.
 
+- **One project.** Without a log of its own, `restore DIR/app` uses the nearest one above, and
+  restores only what lies in `app`, plus the worktrees of its repositories. It says which
+  log that is, and refuses one that belongs to another user (not checked on Windows).
+- **Other logs.** If you cleaned both `DIR/app` and `DIR`, each has a log. `restore` uses one
+  and names the others that have something left, as `OTHER LOG` with the command to run. It
+  looks up to three levels below `DIR`; deeper logs you have to know of.
 - **Installed versions.** A project that asks for `flask` gets another version each year,
   so `clean` first saves what every virtualenv held, and every `node_modules/` that npm
   installed without a lockfile, to `DIR/.buildshed/saved/`. `restore` prints the commands that

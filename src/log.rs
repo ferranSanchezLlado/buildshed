@@ -17,6 +17,10 @@
 //! `clean` also records the linked worktrees that stay: once the tree has moved,
 //! only the log knows which repository each belongs to.
 //!
+//! `restore DIR` reads the log of DIR, or else the nearest above it, and then only what
+//! that says of DIR. It names other logs that have something left there: all above, and
+//! those a few levels below, since a full walk could take longer than the rest.
+//!
 //! The log travels with its tree, so it is untrusted: a changed path must lie
 //! beneath the root without passing through a link, and commands are printed for
 //! the user, never run.
@@ -29,6 +33,7 @@ use crate::{
         unpack::{decode, test},
     },
     fs::{RelativePath, is_canonical, open_append, present, read_regular},
+    protection::metadata_name,
     rules::versions::{is_made_with, plain},
     scan::{PathRecord, plural},
     vcs::{git, worktrees::disconnected},
@@ -52,6 +57,9 @@ const SAVED: &str = "saved";
 
 /// `restore` reads the log into memory, so `clean` never lets it grow past this.
 const LIMIT: u64 = 64 << 20;
+
+/// `restore` looks for other logs this many levels below, enough for `client/project/sub`.
+const DEPTH: usize = 3;
 
 /// Archives unpacked at once. Each may need 128 MiB of memory.
 const BATCH: usize = 16;
@@ -213,6 +221,44 @@ pub(crate) fn append<'a>(root: &Path, records: impl Iterator<Item = Record<'a>>)
     write().map_err(|error| format!("cannot record it in {path:?}: {error}").into())
 }
 
+fn has_log(dir: &Path) -> bool {
+    present(&dir.join(DIR).join(LOG)).unwrap_or(false)
+}
+
+/// Whether the log of `above` belongs to the owner of `dir`. Anyone may write to a
+/// directory such as `/tmp`, and must not decide what happens to the trees in it.
+#[cfg(unix)]
+fn same_owner(above: &Path, dir: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    let owner = |path: &Path| path.symlink_metadata().map(|metadata| metadata.uid()).ok();
+    owner(&above.join(DIR).join(LOG)) == owner(dir)
+}
+
+#[cfg(not(unix))]
+fn same_owner(_: &Path, _: &Path) -> bool {
+    true
+}
+
+/// The directories up to `depth` levels below `dir` that hold a log.
+fn logs_below(dir: &Path, depth: usize) -> Vec<PathBuf> {
+    let mut found = Vec::new();
+    for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
+        let is_dir = entry.file_type().is_ok_and(|kind| kind.is_dir());
+        if !is_dir || metadata_name(&entry.file_name()) {
+            continue;
+        }
+        let path = entry.path();
+        if depth > 1 {
+            found.extend(logs_below(&path, depth - 1));
+        }
+        if has_log(&path) {
+            found.push(path);
+        }
+    }
+    found.sort_unstable();
+    found
+}
+
 /// The last change of each kind to each path.
 #[derive(Default)]
 struct Changes {
@@ -275,10 +321,22 @@ impl Changes {
         }
         Some(())
     }
+
+    /// Keep only what lies in `scope`. A worktree also belongs to its repository, as in
+    /// `clean`, so it stays if either lies there.
+    fn restrict(&mut self, scope: &Path) {
+        self.compressed.retain(|path, _| path.starts_with(scope));
+        self.deleted.retain(|path, _| path.starts_with(scope));
+        let within = |path: &Path, owner: &Path| [path, owner].iter().any(|p| p.starts_with(scope));
+        self.worktrees
+            .retain(|path, (owner, ..)| within(path, owner));
+        self.linked.retain(|path, owner| within(path, owner));
+    }
 }
 
 /// What the log of a tree leaves to do, compared with the disk.
 pub(crate) struct Restore {
+    /// Where the log lies.
     root: PathBuf,
     /// Files, relative to the root, that exist only as their archive.
     pub(crate) archived: Vec<PathBuf>,
@@ -290,24 +348,69 @@ pub(crate) struct Restore {
     lists: Vec<PathBuf>,
     /// What is left to the user, as printed.
     pub(crate) left: Vec<u8>,
+    /// Other logs with something left to do, as printed.
+    pub(crate) others: Vec<u8>,
     /// Paths that cannot be checked, and why.
     problems: Vec<String>,
 }
 
 impl Restore {
-    /// Read the log of `given`. Lines that are not valid records are counted on
-    /// stderr and otherwise ignored.
+    /// Read what the log of `given`, or else the nearest above it, says of `given`,
+    /// and look for other logs.
     pub(crate) fn read(given: &Path) -> Result<Self> {
-        let root = given
+        let dir = given
             .canonicalize()
             .map_err(|error| format!("cannot restore {given:?}: {error}"))?;
+        let below = logs_below(&dir, DEPTH);
+        let mut above = dir.ancestors().filter(|dir| has_log(dir));
+        let Some(root) = above.next() else {
+            let mut error = format!("no log of `clean` in {dir:?} or above it");
+            if !below.is_empty() {
+                error += &format!("; restore these one by one: {below:?}");
+            }
+            return Err(error.into());
+        };
+        if root != dir {
+            if !same_owner(root, &dir) {
+                let error = format!("the log in {root:?} belongs to another user than {dir:?}");
+                return Err((error + "; to trust it, restore that directory").into());
+            }
+            eprintln!("Using the log in {root:?}, only for {dir:?}");
+        }
+        let mut restore = Self::load(root, &dir, given)?;
+        let above = above.filter(|root| same_owner(root, &dir));
+        let above = above.map(|root| (root, &*dir, "also covers this directory"));
+        let below = below.iter().map(|dir| (&**dir, &**dir, "has its own log"));
+        for (root, dir, why) in above.chain(below) {
+            // One that cannot be read may have something left, too.
+            if Self::load(root, dir, dir).is_ok_and(|other| other.is_done()) {
+                continue;
+            }
+            let shown = quoted(root.as_os_str()).unwrap_or_else(|| format!("{root:?}"));
+            writeln!(
+                restore.others,
+                "OTHER LOG buildshed restore {shown}  [{why}]"
+            )?;
+        }
+        Ok(restore)
+    }
+
+    /// Whether nothing is left to do.
+    fn is_done(&self) -> bool {
+        self.archived.is_empty()
+            && self.missing.is_empty()
+            && self.left.is_empty()
+            && self.problems.is_empty()
+    }
+
+    /// Read what the log of `root` says of `dir`, which the user spells as `given`. Lines
+    /// that are not valid records are counted on stderr and otherwise ignored.
+    fn load(root: &Path, dir: &Path, given: &Path) -> Result<Self> {
         let path = root.join(DIR).join(LOG);
         let log = Some(&path)
             .filter(|path| is_canonical(path).unwrap_or(false))
             .and_then(|path| read_regular(path, LIMIT))
-            .ok_or_else(|| {
-                format!("cannot read {path:?}; restore the directory that `clean` was given")
-            })?;
+            .ok_or_else(|| format!("cannot read {path:?}"))?;
         let mut changes = Changes::default();
         let lines = log.split(|&byte| byte == b'\n').filter(|l| !l.is_empty());
         let ignored = lines.filter(|line| changes.add(line).is_none()).count();
@@ -315,6 +418,7 @@ impl Restore {
             let lines = plural(ignored, "invalid line", "invalid lines");
             eprintln!("warning: ignored {lines} in {path:?}");
         }
+        changes.restrict(dir.strip_prefix(root)?);
 
         let mut problems = Vec::new();
         let mut exists = |relative: &Path| match present(&root.join(relative)) {
@@ -350,6 +454,9 @@ impl Restore {
         }
         // Commands spell the root as the user did: Git rejects `\\?\` paths.
         let shown = std::path::absolute(given)?;
+        let is_root = |dir: &&Path| dir.canonicalize().is_ok_and(|dir| dir == root);
+        // Not above `given` if that is a link into the tree.
+        let shown = shown.ancestors().find(is_root).unwrap_or(root);
         // Joining an empty owner would leave a trailing separator.
         let shown_owner = |owner| shown.join(owner).components().collect::<PathBuf>();
         for (path, (owner, branch, commit)) in changes.worktrees {
@@ -434,12 +541,13 @@ impl Restore {
             }
         }
         Ok(Self {
-            root,
+            root: root.to_owned(),
             archived,
             sizes,
             missing,
             lists,
             left,
+            others: Vec::new(),
             problems,
         })
     }
@@ -487,10 +595,10 @@ impl Restore {
         }
         self.report_missing(&mut out)?;
         out.write_all(&self.left)?;
-        if self.problems.is_empty() && self.archived.is_empty() && self.left.is_empty() {
+        if self.is_done() && self.others.is_empty() {
             writeln!(out, "Nothing to restore.")?;
         }
-        self.finish()
+        self.finish(out)
     }
 
     /// Unpack every archive without keeping the result, read every list of
@@ -534,7 +642,7 @@ impl Restore {
             let lists = plural(self.lists.len(), "list of versions", "lists of versions");
             writeln!(out, "Checked {archives} and {lists}, nothing wrong.")?;
         }
-        self.finish()
+        self.finish(out)
     }
 
     fn report_missing(&mut self, out: &mut impl Write) -> io::Result<()> {
@@ -546,7 +654,8 @@ impl Restore {
         Ok(())
     }
 
-    fn finish(self) -> Result<()> {
+    fn finish(self, mut out: impl Write) -> Result<()> {
+        out.write_all(&self.others)?;
         if !self.problems.is_empty() {
             return Err(self.problems.join("\nerror: ").into());
         }
@@ -654,6 +763,20 @@ mod tests {
             changes.add(line);
         }
         assert_eq!(changes.compressed, [(odd.to_owned(), None)].into());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_log_above_counts_only_if_it_has_the_same_owner() {
+        use std::os::unix::fs::MetadataExt;
+        let temp = tempfile::tempdir().unwrap();
+        let root = &temp.path().canonicalize().unwrap();
+        append(root, std::iter::empty()).unwrap();
+        assert!(same_owner(root, root));
+        // Another user's, unless the tests run as root.
+        let system = Path::new("/");
+        let other = system.metadata().unwrap().uid() != root.metadata().unwrap().uid();
+        assert_eq!(same_owner(root, system), !other);
     }
 
     #[test]

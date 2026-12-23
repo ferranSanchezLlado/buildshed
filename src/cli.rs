@@ -64,6 +64,7 @@ fn restore(root: &Path, yes: bool) -> Result<()> {
     let question = format!("Unpack {files} and remove the archives?");
     if !restore.archived.is_empty() && !agreed(yes, &question)? {
         stdout.write_all(&restore.left)?;
+        stdout.write_all(&restore.others)?;
         return Ok(());
     }
     restore
@@ -136,7 +137,7 @@ enum Action {
     },
     /// Unpack what `clean` compressed in DIR, then list what is left to rebuild.
     Restore {
-        /// The directory that `clean` was given.
+        /// The directory that `clean` was given, or one inside it.
         #[arg(default_value = ".", value_name = "DIR")]
         root: PathBuf,
         /// Skip the confirmation prompt.
