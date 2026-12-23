@@ -146,6 +146,27 @@ fn an_npm_install_without_a_lockfile_goes_only_if_its_record_is_current() {
         install(&root.join("web"), &format!("{PACKAGES},{change}"));
         assert!(candidates(&root).is_empty(), "{change}");
     }
+    // `ms` has its own, so nothing asks for the other.
+    write(&modules.join("ms/node_modules/@a/b/index.js"), "x");
+    let nested = r#""node_modules/ms/node_modules/@a/b":{"resolved":"https://x.org/b1"}"#;
+    install(&root.join("web"), &format!("{PACKAGES},{nested}"));
+    assert!(candidates(&root).is_empty());
+    fs::remove_dir_all(&modules).unwrap();
+    #[cfg(unix)]
+    for (target, record) in [
+        ("../package.json", ""),
+        (
+            "../lib",
+            r#","lib":{},"node_modules/link":{"resolved":"lib","link":true}"#,
+        ),
+    ] {
+        fs::create_dir_all(root.join("web/lib")).unwrap();
+        fs::create_dir(&modules).unwrap();
+        std::os::unix::fs::symlink(target, modules.join("link")).unwrap();
+        install(&root.join("web"), &format!("{PACKAGES}{record}"));
+        assert!(candidates(&root).is_empty(), "{target}");
+        fs::remove_dir_all(&modules).unwrap();
+    }
     for unlisted in ["other/index.js", ".pnpm_patches/ms/index.js", "notes.txt"] {
         write(&modules.join(unlisted), "");
         install(&root.join("web"), PACKAGES);
@@ -209,6 +230,8 @@ fn a_local_package_must_lie_in_the_project() {
         std::os::unix::fs::symlink(root.join(target), web.join("node_modules/c")).unwrap();
         let link = r#""node_modules/c":{"resolved":"packages/c","link":true},"packages/c":{}"#;
         install(&web, &format!("{PACKAGES},{link}"));
+        let manifest = r#"{"dependencies":{"ms":"*","c":"file:packages/c"}}"#;
+        write(&web.join("package.json"), manifest);
         assert_eq!(candidates(&root).len(), expected, "{target}");
     }
 }

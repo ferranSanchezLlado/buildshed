@@ -265,9 +265,12 @@ fn hidden_lock_is_current(project: &Path, output: &Path) -> Option<()> {
             let entry = entry.ok()?;
             let (path, kind) = (entry.path(), entry.file_type().ok()?);
             if kind.is_symlink() {
-                seen.insert(relative(project, &path)?);
-                let target = path.canonicalize().ok()?;
-                if target.is_dir() && !seen.contains(&relative(project, &target)?) {
+                let (name, target) = (relative(project, &path)?, path.canonicalize().ok()?);
+                if packages.get(&name)?["link"] != true || !target.is_dir() {
+                    return None;
+                }
+                seen.insert(name);
+                if !seen.contains(&relative(project, &target)?) {
                     rest.push(target);
                 }
             } else if kind.is_dir() && !entry.file_name().as_encoded_bytes().starts_with(b".") {
@@ -281,7 +284,7 @@ fn hidden_lock_is_current(project: &Path, output: &Path) -> Option<()> {
         }
     }
     let manifest = read_json(&project.join("package.json"), 1024 * 1024)?;
-    let mut named = HashMap::from([("", vec![&manifest])]);
+    let (mut asked, mut rest) = (vec![("", &manifest)], HashMap::new());
     for (path, package) in packages {
         let kept = match package["resolved"].as_str() {
             // The archive may lie in an output, and go with it.
@@ -293,25 +296,41 @@ fn hidden_lock_is_current(project: &Path, output: &Path) -> Option<()> {
             return None;
         }
         // npm links the workspaces without being asked.
-        let name = path.rsplit_once("node_modules/").map(|(_, name)| name);
-        let name = name.filter(|_| package["link"] != true).unwrap_or_default();
-        named.entry(name).or_default().push(package);
+        let workspace = package["link"] == true && !manifest["workspaces"].is_null();
+        if workspace || !path.contains("node_modules/") {
+            asked.push((path, package));
+        } else {
+            rest.insert(path, package);
+        }
     }
-    let mut asked = vec![""];
-    while let Some(name) = asked.pop() {
-        for package in named.remove(name).unwrap_or_default() {
-            for kind in DEPENDENCIES {
-                let names = package[kind].as_object().into_iter().flatten();
-                let names = names.map(|(name, _)| name.as_str());
+    while let Some((path, package)) = asked.pop() {
+        for kind in DEPENDENCIES {
+            for name in package[kind]
+                .as_object()
+                .into_iter()
+                .flat_map(|names| names.keys())
+            {
                 // npm does not install an optional peer by itself.
-                asked.extend(names.filter(|name| {
-                    kind != "peerDependencies"
-                        || package["peerDependenciesMeta"][name]["optional"] != true
-                }));
+                if kind == "peerDependencies"
+                    && package["peerDependenciesMeta"][name]["optional"] == true
+                {
+                    continue;
+                }
+                // The one that Node finds, not another version elsewhere.
+                let mut found = Path::new(path).ancestors().filter_map(|dir| {
+                    let dir = dir.to_str().filter(|dir| !dir.is_empty());
+                    let dir = dir.map(|dir| format!("{dir}/")).unwrap_or_default();
+                    packages.get_key_value(&format!("{dir}node_modules/{name}"))
+                });
+                if let Some((path, package)) = found.next()
+                    && rest.remove(path).is_some()
+                {
+                    asked.push((path, package));
+                }
             }
         }
     }
-    named.is_empty().then_some(())
+    rest.is_empty().then_some(())
 }
 
 /// `path` as lockfiles spell it, or `None` outside `project`.
