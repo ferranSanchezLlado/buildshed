@@ -38,12 +38,18 @@ use crate::{
 };
 use rayon::prelude::*;
 
-/// Most outputs or compressed files that share one view of their repositories.
+/// Most outputs that share one view of their repositories.
 const BATCH: usize = 16;
 
 /// A batch ends once it holds this many bytes, so that its view is no older
 /// than the time it takes to delete about one large output.
 const BATCH_BYTES: u64 = 64 << 20;
+
+/// Compression asks Git only once a batch is packed, so larger batches cost no safety,
+/// and they share Git and the syncs and keep every thread busy. The size bounds the
+/// temporary space.
+const PACK_BATCH: usize = 64;
+const PACK_BATCH_BYTES: u64 = 256 << 20;
 
 /// On APFS, four threads delete about twice as fast as one; twelve only use
 /// more processor time.
@@ -55,15 +61,16 @@ type Compressed<'a> = (&'a CompressionCandidate, Option<u64>);
 /// What an output was made with, and the name of its list of versions.
 type Origin = (Option<String>, Option<String>);
 
-/// The length of the next batch of items with these `sizes`.
-fn batch_len(sizes: impl ExactSizeIterator<Item = u64>) -> usize {
+/// The length of the next batch of items with these `sizes`: at most `items`, and
+/// none after `limit` bytes are reached.
+fn batch_len(sizes: impl ExactSizeIterator<Item = u64>, items: usize, limit: u64) -> usize {
     let count = sizes.len();
     let mut bytes = 0_u64;
-    let full = sizes.take(BATCH).position(|size| {
+    let full = sizes.take(items).position(|size| {
         bytes = bytes.saturating_add(size);
-        bytes >= BATCH_BYTES
+        bytes >= limit
     });
-    full.map_or(count.min(BATCH), |last| last + 1)
+    full.map_or(count.min(items), |last| last + 1)
 }
 
 impl Plan {
@@ -157,7 +164,7 @@ impl Plan {
                 Candidate::Worktree(_) => u64::MAX,
                 _ => item.bytes(),
             });
-            let (batch, tail) = rest.split_at(batch_len(sizes));
+            let (batch, tail) = rest.split_at(batch_len(sizes, BATCH, BATCH_BYTES));
             rest = tail;
             let verified = self.ask_git(batch);
             for item in batch {
@@ -200,7 +207,8 @@ impl Plan {
         let mut rest = self.compressions.as_slice();
         while !rest.is_empty() {
             let sizes = rest.iter().map(|item| item.stamp.bytes);
-            let (batch, tail) = rest.split_at(batch_len(sizes));
+            let length = batch_len(sizes, PACK_BATCH, PACK_BATCH_BYTES);
+            let (batch, tail) = rest.split_at(length);
             rest = tail;
             let (done, result) = self.compress(batch);
             for (item, archive_bytes) in done {
