@@ -7,7 +7,7 @@
 //! ```text
 //! path ─▶ each ancestor with .git, nearest first
 //!           │
-//!           ├─ tracked?  load the index once, if it fits the budget, and look
+//!           ├─ tracked?  read the index once, if its format is known, and look
 //!           │            up ASCII paths in memory; anything else is a live
 //!           │            `git ls-files` query
 //!           │
@@ -26,14 +26,17 @@ mod index;
 pub(crate) mod worktrees;
 
 use crate::protection::Protection;
-use crate::{Result, fs::present};
+use crate::{
+    Result,
+    fs::{present, read_regular},
+};
 pub(crate) use exclude::exclude;
 use git::git_command;
 pub(crate) use git::{
     canonical_absolute_path, git, git_marker, git_outputs, git_path, git_read, opaque_checkout,
 };
 use ignore::IgnoreProcess;
-use index::{INDEX_LIMIT, TrackedPaths, git_tracked};
+use index::{TrackedPaths, git_tracked};
 use std::{
     collections::HashMap,
     ffi::{OsStr, OsString},
@@ -171,9 +174,12 @@ impl VerifiedWorktrees {
     ) -> Result<Option<Protection>> {
         let worktree = self.worktree(root);
         let Worktree { index, ignore } = &mut *lock(&worktree);
-        // Git starts up while the index is loaded.
-        if check_ignore && ignore.is_none() {
+        // Git starts up while the index is read.
+        if ignore.is_none() {
             *ignore = Some(IgnoreProcess::start(root)?);
+        }
+        if let IndexCache::Unverified = index {
+            *index = IndexCache::load(root, ignore)?;
         }
         if index.tracks(root, relative)? {
             return Ok(Some(Protection::TrackedFiles));
@@ -183,17 +189,19 @@ impl VerifiedWorktrees {
 }
 
 impl IndexCache {
-    /// Whether the worktree at `root` tracks `relative` or anything beneath it.
-    fn tracks(&mut self, root: &Path, relative: &OsStr) -> Result<bool> {
-        if let Self::Unverified = self {
-            let paths = std::thread::scope(|scope| {
-                let verified = scope.spawn(|| verify(root));
-                let paths = TrackedPaths::read(root, INDEX_LIMIT);
-                verified.join().map_err(|_| "Git query worker panicked")??;
-                crate::Result::Ok(paths)
-            })?;
-            *self = paths.map_or(Self::Unavailable, Self::Ready);
+    /// Read the index of the worktree at `root` once Git confirms the repository.
+    fn load(root: &Path, ignore: &mut Option<IgnoreProcess>) -> Result<Self> {
+        if let Some(paths) = own_index(root).and_then(|index| TrackedPaths::read(&index)) {
+            // Any answer will do.
+            query(ignore, root, OsStr::new("."))?;
+            return Ok(Self::Ready(paths));
         }
+        let index = verify(root)?;
+        Ok(TrackedPaths::read(&index).map_or(Self::Unavailable, Self::Ready))
+    }
+
+    /// Whether the worktree at `root` tracks `relative` or anything beneath it.
+    fn tracks(&self, root: &Path, relative: &OsStr) -> Result<bool> {
         // Leave non-ASCII pathspecs to Git, including platform-specific normalization.
         let key = relative.as_encoded_bytes();
         match self {
@@ -203,8 +211,24 @@ impl IndexCache {
     }
 }
 
-/// Confirm that `root` is the top level of a worktree with a readable index.
-fn verify(root: &Path) -> Result<()> {
+/// The index of an ordinary repository at `root`, for which nothing in `.git` names
+/// another worktree or directory. Because [`git_command`] keeps Git from looking
+/// further up, it can then only accept this very worktree and index, or fail.
+fn own_index(root: &Path) -> Option<PathBuf> {
+    // Git for Windows may not recognize the spelling of a canonical path.
+    if cfg!(windows) || std::env::join_paths(root.parent()).is_err() {
+        return None;
+    }
+    let git_dir = root.join(".git");
+    let config = read_regular(&git_dir.join("config"), 1024 * 1024)?.to_ascii_lowercase();
+    let elsewhere = config.windows(8).any(|text| text == b"worktree")
+        || present(&git_dir.join("commondir")).unwrap_or(true);
+    (!elsewhere).then(|| git_dir.join("index"))
+}
+
+/// Confirm that `root` is the top level of a worktree, and return its index, which
+/// is readable or was never written.
+fn verify(root: &Path) -> Result<PathBuf> {
     let output = git(
         root,
         &[
@@ -240,7 +264,7 @@ fn verify(root: &Path) -> Result<()> {
             return Err(format!("the Git index is missing: {index:?}").into());
         }
     }
-    Ok(())
+    Ok(index.to_owned())
 }
 
 /// Whether there is an index. One that cannot be opened is an error: Git then
@@ -407,8 +431,7 @@ mod tests {
         }
         run_git(root, &["add", "--force", "--", "."]);
 
-        assert!(TrackedPaths::read(root, 4).is_none());
-        let index = TrackedPaths::read(root, INDEX_LIMIT).unwrap();
+        let index = TrackedPaths::read(&root.join(".git/index")).unwrap();
         for (key, expected) in [
             ("out", true),
             ("OUT/DEEP", true),
@@ -427,6 +450,88 @@ mod tests {
                 "{key}"
             );
         }
+    }
+
+    #[test]
+    fn every_index_format_is_read_as_git_reads_it_or_not_at_all() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        for args in [&["init"][..], &["init", "--object-format=sha256", "other"]] {
+            run_git(root, args);
+        }
+        for repo in [root.to_owned(), root.join("other")] {
+            for index in 0..40 {
+                let name = ["a", "dir-b", "é", "later"][index % 4];
+                fs::create_dir_all(repo.join(name)).unwrap();
+                fs::write(repo.join(name).join("x".repeat(index * 5 + 1)), "").unwrap();
+            }
+        }
+        let read = |repo: &Path| TrackedPaths::read(&repo.join(".git/index"));
+        let agrees = |expected: usize| {
+            let index = read(root).unwrap();
+            let listed = git(root, &["ls-files", "-z"], None).unwrap().stdout;
+            let mut names = listed
+                .split(|&byte| byte == 0)
+                .filter(|name| !name.is_empty());
+            assert!(names.all(|name| index.contains(name)));
+            assert_eq!(index.len(), expected);
+        };
+        run_git(root, &["add", "--force", "--", "a", "dir-b", "é"]);
+        // The length field of an entry ends at 4095.
+        let long = ["n"; 2100].join("/");
+        let entry = format!("100644,e69de29bb2d1d6434b8b29ae775ad8c2e48c5391,{long}");
+        run_git(root, &["update-index", "--add", "--cacheinfo", &entry]);
+        agrees(31);
+        for version in ["4", "2"] {
+            run_git(root, &["update-index", "--index-version", version]);
+            agrees(31);
+        }
+        // An intended addition has a second field of flags.
+        run_git(root, &["add", "--force", "--intent-to-add", "--", "later"]);
+        agrees(41);
+        run_git(root, &["update-index", "--index-version", "4"]);
+        agrees(41);
+        let bytes = fs::read(root.join(".git/index")).unwrap();
+        for length in [0, 11, 12, 70, bytes.len() / 2, bytes.len() - 1] {
+            fs::write(root.join("cut"), &bytes[..length]).unwrap();
+            assert!(TrackedPaths::read(&root.join("cut")).is_none(), "{length}");
+        }
+        run_git(root, &["update-index", "--split-index"]);
+        run_git(&root.join("other"), &["add", "--force", "--", "a"]);
+        for repo in [root.to_owned(), root.join("other")] {
+            assert!(read(&repo).is_none(), "{repo:?}");
+            let repo = repo.canonicalize().unwrap();
+            let protection = VerifiedWorktrees::default().protection(&repo.join("a"));
+            assert_eq!(protection.unwrap(), Some(Protection::TrackedFiles));
+        }
+    }
+
+    #[test]
+    fn a_repository_that_git_cannot_place_at_its_root_protects() {
+        let dir = tempfile::tempdir().unwrap();
+        let outer = dir.path().canonicalize().unwrap();
+        let inner = outer.join("inner");
+        for (root, args) in [(&outer, &["init"][..]), (&outer, &["init", "inner"])] {
+            run_git(root, args);
+        }
+        for root in [&outer, &inner] {
+            fs::write(root.join(".gitignore"), "out/\n").unwrap();
+            run_git(root, &["add", "--", ".gitignore"]);
+        }
+        fs::create_dir(inner.join("out")).unwrap();
+        let check = || VerifiedWorktrees::default().protection(&inner.join("out"));
+        assert_eq!(check().unwrap(), None);
+        // Git would otherwise fall back to the outer repository, which ignores `out`, too.
+        let head = inner.join(".git/HEAD");
+        let text = fs::read(&head).unwrap();
+        fs::write(&head, "").unwrap();
+        assert!(check().is_err());
+        fs::write(&head, text).unwrap();
+        run_git(
+            &inner,
+            &["config", "core.worktree", outer.to_str().unwrap()],
+        );
+        assert!(check().is_err());
     }
 
     #[test]
@@ -487,7 +592,7 @@ mod tests {
         let root = dir.path().canonicalize().unwrap();
         run_git(&root, &["init"]);
         fs::write(root.join(".gitignore"), "*\n!keep\n").unwrap();
-        let index = TrackedPaths::read(&root, INDEX_LIMIT).unwrap();
+        let index = TrackedPaths::default();
         let discovery = VerifiedWorktrees::default();
         // This Git command exits immediately without speaking the ignore protocol.
         let process = IgnoreProcess::spawn(git_command(&root, &["version"])).unwrap();

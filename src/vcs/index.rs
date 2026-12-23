@@ -1,52 +1,97 @@
-//! Memory-bounded lookup of paths listed in a Git index.
+//! Lookup of the paths listed in a Git index.
 use super::git_read;
-use crate::Result;
+use crate::{Result, fs::read_regular};
 use std::{
     ffi::{OsStr, OsString},
     ops::Range,
     path::Path,
 };
 
-/// Memory budget for one worktree's cached index: over 500,000 typical paths.
-/// Beyond it every query starts a Git process that reads the whole index.
-pub(super) const INDEX_LIMIT: usize = 64 * 1024 * 1024;
+/// The largest index that is read. For others, every query starts a Git process
+/// that reads it.
+const INDEX_LIMIT: u64 = 128 * 1024 * 1024;
 
 /// Tracked paths, ASCII-lowercased and sorted, packed into one buffer.
+#[derive(Default)]
 pub(super) struct TrackedPaths {
-    names: Box<[u8]>,
-    paths: Box<[Range<usize>]>,
+    names: Vec<u8>,
+    paths: Vec<Range<usize>>,
 }
 
 impl TrackedPaths {
-    /// Read and sort the tracked paths if their storage fits within `limit`.
-    pub(super) fn read(root: &Path, limit: usize) -> Option<Self> {
-        let args = ["ls-files", "--cached", "--deduplicate", "-z"];
-        let (status, Some(mut names)) = git_read(root, &args, None, limit).ok()? else {
-            return None;
-        };
-        if !status.success() {
-            return None;
-        }
-
-        let count = names.iter().filter(|&&byte| byte == 0).count();
-        if names.len() + count * size_of::<Range<usize>>() > limit {
-            return None;
-        }
+    /// Read the index file at `path`, unless it is in a format that is not known here.
+    pub(super) fn read(path: &Path) -> Option<Self> {
+        let mut tracked = Self::parse(&read_regular(path, INDEX_LIMIT)?)?;
+        let Self { names, paths } = &mut tracked;
         names.make_ascii_lowercase();
-        let mut paths = Vec::with_capacity(count);
-        let mut start = 0;
-        for name in names.split_inclusive(|&byte| byte == 0) {
-            if name.len() <= 1 || name.last() != Some(&0) {
+        paths.sort_unstable_by(|a, b| names[a.clone()].cmp(&names[b.clone()]));
+        Some(tracked)
+    }
+
+    /// Decode versions 2 to 4 of `gitformat-index`, with SHA-1 names. Everything up to
+    /// the checksum must add up, and no extension may change what the entries mean.
+    fn parse(index: &[u8]) -> Option<Self> {
+        let number = |at: usize| Some(u32::from_be_bytes(*index.get(at..)?.first_chunk()?));
+        let version = number(4)?;
+        if !index.starts_with(b"DIRC") || !(2..=4).contains(&version) {
+            return None;
+        }
+        let end = index.len().checked_sub(20)?;
+        let Self {
+            mut names,
+            mut paths,
+        } = Self::default();
+        let mut at = 12;
+        for _ in 0..number(8)? {
+            let flags = u16::from_be_bytes(*index.get(at + 60..)?.first_chunk()?);
+            let extended = flags & 0x4000 != 0;
+            let mut name = at + if extended { 64 } else { 62 };
+            let start = names.len();
+            if version == 4 {
+                // Shares all but the last `cut` bytes of the name before it.
+                let mut cut = 0;
+                loop {
+                    let byte = *index.get(name)?;
+                    name += 1;
+                    cut += usize::from(byte & 0x7f);
+                    if byte < 0x80 {
+                        break;
+                    }
+                    cut = (cut + 1).checked_mul(0x80)?;
+                }
+                let before = paths.last().cloned().unwrap_or(0..0);
+                let kept = before.len().checked_sub(cut)?;
+                names.extend_from_within(before.start..before.start + kept);
+            }
+            let rest = index.get(name..end)?;
+            let length = rest.iter().position(|&byte| byte == 0)?;
+            names.extend_from_slice(&rest[..length]);
+            let path = start..names.len();
+            if path.is_empty() || path.len().min(0xfff) != usize::from(flags & 0xfff) {
                 return None;
             }
-            paths.push(start..start + name.len() - 1);
-            start += name.len();
+            paths.push(path);
+            name += length;
+            // Before version 4, zeros fill an entry up to a multiple of 8 bytes.
+            at = if version == 4 {
+                name + 1
+            } else {
+                at + ((name - at + 8) & !7)
+            };
         }
-        paths.sort_unstable_by(|a, b| names[a.clone()].cmp(&names[b.clone()]));
-        Some(Self {
-            names: names.into_boxed_slice(),
-            paths: paths.into_boxed_slice(),
-        })
+        while at < end {
+            // Git cannot read an index without knowing an extension in lowercase.
+            if !index[at].is_ascii_uppercase() {
+                return None;
+            }
+            at = at.checked_add(8)?.checked_add(number(at + 4)? as usize)?;
+        }
+        (at == end).then_some(Self { names, paths })
+    }
+
+    #[cfg(test)]
+    pub(super) fn len(&self) -> usize {
+        self.paths.len()
     }
 
     /// Test whether `key` exactly matches a tracked path or is its directory prefix.

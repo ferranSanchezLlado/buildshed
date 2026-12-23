@@ -77,6 +77,10 @@ pub(crate) fn git_outputs(root: &Path, args: &[&str], expected: &[u8]) -> crate:
 /// Build a Git command with safe, deterministic environment defaults.
 pub(super) fn git_command(root: &Path, args: &[&str]) -> Command {
     let mut cmd = bare_command(git_program());
+    // Every `root` is a top level. Git must not fall back to a repository above it.
+    if let Ok(above) = std::env::join_paths(root.parent()) {
+        cmd.env("GIT_CEILING_DIRECTORIES", above);
+    }
     cmd.current_dir(root)
         .args([
             "--no-optional-locks",
