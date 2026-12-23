@@ -10,7 +10,8 @@
 //!                                                   ▼
 //!          verify: decode and compare every byte with the open source, then fsync
 //!
-//! publish  caller validates ─▶ rename without replacing anything ─▶ caller syncs directory
+//! publish  caller validates ─▶ archive unchanged since then ─▶ rename without
+//!          replacing anything ─▶ caller syncs directory
 //!
 //! finish   caller validates ─▶ archive and source paths still name the files we
 //!          hold open ─▶ unlink source ─▶ caller syncs directory
@@ -75,6 +76,8 @@ pub(crate) struct Packed {
     source: File,
     original: fs::Metadata,
     archive: NamedTempFile,
+    /// Read before the archive was verified, so that any later change shows.
+    packed: fs::Metadata,
 }
 
 /// An archive that has its name, beside its source.
@@ -140,6 +143,7 @@ pub(crate) fn pack(
         source,
         original,
         archive: compressed,
+        packed,
     }))
 }
 
@@ -147,13 +151,16 @@ impl Packed {
     /// Give the archive its name, without replacing anything. Not durable before
     /// [`sync_dirs`]. The caller must have confirmed that the source is still eligible.
     pub(crate) fn publish(self) -> crate::Result<Published> {
-        let packed = self.archive.as_file().metadata()?;
+        let (temp, file) = (self.archive.path(), self.archive.as_file());
+        if !unchanged(temp, file, &self.packed)? {
+            return Err(format!("archive changed before it got its name: {temp:?}").into());
+        }
         Ok(Published {
             archive: sys::publish(self.archive, &destination(&self.path))?,
             path: self.path,
             source: self.source,
             original: self.original,
-            packed,
+            packed: self.packed,
         })
     }
 }
@@ -164,13 +171,7 @@ impl Published {
     pub(crate) fn finish(&self) -> crate::Result<u64> {
         let (path, dest) = (&self.path, destination(&self.path));
         // Do not discard the source if its verified archive was replaced meanwhile.
-        let current = fs::symlink_metadata(&dest)?;
-        if !current.is_file()
-            || current.len() != self.packed.len()
-            || current.modified()? != self.packed.modified()?
-            || crate::fs::Identity::from_metadata(&current)
-                != crate::fs::Identity::from_metadata(&self.archive.metadata()?)
-        {
+        if !unchanged(&dest, &self.archive, &self.packed)? {
             return Err(format!("published archive changed: {dest:?}").into());
         }
         let source_path_metadata = fs::symlink_metadata(path)?;
@@ -189,6 +190,16 @@ impl Published {
         fs::remove_file(path)?;
         Ok(self.packed.len())
     }
+}
+
+/// Whether `path` still names the open `archive`, as it was when `packed` was read.
+fn unchanged(path: &Path, archive: &File, packed: &fs::Metadata) -> io::Result<bool> {
+    let current = fs::symlink_metadata(path)?;
+    Ok(current.is_file()
+        && current.len() == packed.len()
+        && current.modified()? == packed.modified()?
+        && crate::fs::Identity::from_metadata(&current)
+            == crate::fs::Identity::from_metadata(&archive.metadata()?))
 }
 
 /// Make the names in the directories of `files` durable.
@@ -244,6 +255,25 @@ mod tests {
     fn temp_prefix_is_reserved() {
         assert!(reserved(Path::new(".buildshed-compress-temp")));
         assert!(reserved(Path::new("report.ZST")));
+    }
+
+    #[test]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+    fn an_archive_damaged_after_its_verification_does_not_replace_its_source() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("source");
+        fs::write(&path, vec![b'x'; 200_000]).unwrap();
+        let stamp = eligible::Stamp::read(&path).unwrap().unwrap();
+        let pack = || pack(&path, 3, &stamp).unwrap().unwrap();
+
+        let packed = pack();
+        packed.archive.as_file().set_len(9).unwrap();
+        assert!(packed.publish().is_err());
+        assert!(!destination(&path).exists());
+        let published = pack().publish().unwrap();
+        published.archive.set_len(9).unwrap();
+        assert!(published.finish().is_err());
+        assert!(path.exists());
     }
 
     #[test]
