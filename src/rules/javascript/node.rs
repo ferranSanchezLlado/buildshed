@@ -1,17 +1,18 @@
 //! Node.js dependency installs and selected bundler caches.
 use crate::protection::Protection;
 use crate::rules::{
-    Context, Match, all, any, directory, file, holds, layout, lower_hex, owner, read_json,
-    read_text,
+    Context, Match, all, any, directory, file, holds, layout, lower_hex, owner, plain_relative,
+    read_json, read_text,
 };
 use std::{
     collections::HashSet,
     ffi::OsStr,
     fs, io,
     path::{MAIN_SEPARATOR, Path},
+    time::Duration,
 };
 
-const STATE_LIMIT: u64 = 32 * 1024 * 1024;
+pub(crate) const STATE_LIMIT: u64 = 32 * 1024 * 1024;
 
 // These packages use the conventional `find-cache-dir` location
 // `node_modules/.cache/<package>`. Keep this an explicit allowlist: the
@@ -57,6 +58,13 @@ const INSTALLS: &[(&str, &[&str], &str)] = &[
         "deno install --frozen",
     ),
 ];
+
+/// npm's own record of what it installed, inside `node_modules`.
+pub(crate) const HIDDEN_LOCK: &str = ".package-lock.json";
+
+/// The hint for an install without a lockfile, which goes only because `clean`
+/// saves [`HIDDEN_LOCK`] first.
+pub(crate) const UNLOCKED: &str = "npm install, with the versions that clean saves";
 
 /// The lockfile of a workspace, the state file in the root's `node_modules` that also
 /// names those of its members, and the command that restores them all.
@@ -205,7 +213,74 @@ pub(crate) fn recognize(ctx: &Context<'_>) -> crate::Result<Option<Match>> {
         return Ok(Some(install(hint, output).first()));
     }
     let bun = file(parent, "bun.lock") && directory(output, ".bun/node_modules");
-    Ok((bun && bun_install(output)?).then(|| Match::cache("bun install --frozen-lockfile")))
+    if bun && bun_install(output)? {
+        return Ok(Some(Match::cache("bun install --frozen-lockfile")));
+    }
+    let locked = INSTALLS.iter().any(|(lockfile, ..)| file(parent, lockfile))
+        || any(parent, &["bun.lock", "bun.lockb"]);
+    let recorded = !locked && hidden_lock_is_current(parent, output).is_some();
+    Ok(recorded.then(|| Match::cache(UNLOCKED)))
+}
+
+/// Requires what npm itself does before it trusts [`HIDDEN_LOCK`] (`assertNoNewer`
+/// in `@npmcli/arborist`): no package is missing, unlisted, or newer than that file.
+/// Local packages must also lie in the project, where they stay.
+fn hidden_lock_is_current(project: &Path, output: &Path) -> Option<()> {
+    let path = output.join(HIDDEN_LOCK);
+    let lock = read_json(&path, STATE_LIMIT)?;
+    let packages = lock["packages"].as_object()?;
+    // npm allows for this much jitter.
+    let written = fs::metadata(&path).ok()?.modified().ok()? + Duration::from_millis(10);
+    let mut seen = HashSet::new();
+    let mut rest = vec![output.to_owned()];
+    while let Some(dir) = rest.pop() {
+        let name = relative(project, &dir)?;
+        let last = dir.file_name()?.to_str()?;
+        let container = last == "node_modules" || last.starts_with('@');
+        if fs::metadata(&dir).ok()?.modified().ok()? > written
+            || !container && !packages.contains_key(&name)
+        {
+            return None;
+        }
+        seen.insert(name);
+        let inner = if container {
+            dir
+        } else {
+            dir.join("node_modules")
+        };
+        if !inner.exists() {
+            continue;
+        }
+        for entry in fs::read_dir(inner).ok()? {
+            let entry = entry.ok()?;
+            let (path, kind) = (entry.path(), entry.file_type().ok()?);
+            if kind.is_symlink() {
+                seen.insert(relative(project, &path)?);
+                let target = path.canonicalize().ok()?;
+                if target.is_dir() && !seen.contains(&relative(project, &target)?) {
+                    rest.push(target);
+                }
+            } else if kind.is_dir() && !entry.file_name().as_encoded_bytes().starts_with(b".") {
+                rest.push(path);
+            }
+        }
+    }
+    let kept = |package: &serde_json::Value| {
+        let archive = package["resolved"]
+            .as_str()
+            .and_then(|url| url.strip_prefix("file:"));
+        archive.is_none_or(|path| plain_relative(Path::new(path)) && file(project, path))
+    };
+    let mut packages = packages.iter();
+    packages
+        .all(|(name, package)| seen.contains(name) && kept(package))
+        .then_some(())
+}
+
+/// `path` as npm's lockfiles spell it, or `None` outside `project`.
+fn relative(project: &Path, path: &Path) -> Option<String> {
+    let path = path.strip_prefix(project).ok()?.to_str()?;
+    Some(path.replace(MAIN_SEPARATOR, "/"))
 }
 
 /// The `node_modules` directory `modules`, or an output that holds it.

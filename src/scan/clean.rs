@@ -90,7 +90,7 @@ impl Plan {
                 return Ok((None, None));
             };
             let path = item.path.as_path();
-            let (made_with, list) = versions::origin(&root.join(path))
+            let (made_with, list) = versions::origin(&root.join(path), item.removal.hint())
                 .map_err(|error| format!("cannot list the versions in {path:?}: {error}"))?;
             let saved = list.map(|(kind, list)| log::save(root, path, kind, &list));
             Ok((made_with, saved.transpose()?))

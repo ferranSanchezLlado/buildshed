@@ -30,6 +30,22 @@ An unfinished `pnpm patch` keeps `node_modules`. `bun patch` leaves nothing to
 tell it by, so run `bun patch --commit` before the edits are older than
 `--older-than`, or add a `.buildshedkeep`.
 
+### An npm install without a lockfile
+
+Then only `node_modules/.package-lock.json`, npm's own record, knows the installed
+versions. `clean` copies it to `.buildshed/saved/` before it deletes `node_modules/`,
+which is a candidate only if:
+
+- no lockfile of any package manager lies beside it;
+- npm itself would still trust the record: every package directory is in it, none is
+  missing, and none is newer than it. A tool that has created `node_modules/.cache` since
+  the install made it out of date, so that install stays;
+- local packages, linked or from an archive, lie inside the project.
+
+`restore` prints the way back: the copy becomes `package-lock.json`, then
+`npm install --package-lock=true`. Not `npm ci`, which refuses the copy (`EUSAGE`) if a
+package has optional parts for other platforms: the record lists only this platform's.
+
 ### Turborepo and Angular
 
 | Candidate | Evidence | Stays |

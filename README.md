@@ -243,9 +243,11 @@ also after the tree has moved, so clean the directory you will archive and resto
 that same directory: it does not read the logs of directories above or below it.
 
 - **Installed versions.** A project that asks for `flask` gets another version each year,
-  so `clean` first saves what every virtualenv held to `DIR/.buildshed/saved/`. `restore`
-  prints the commands that install exactly that. Local and editable packages are only
-  comments in the list; see [virtualenvs](docs/python-caches.md#the-versions-it-held).
+  so `clean` first saves what every virtualenv held, and every `node_modules/` that npm
+  installed without a lockfile, to `DIR/.buildshed/saved/`. `restore` prints the commands that
+  install exactly that. Local and editable Python packages are only comments in the list. More on
+  [virtualenvs](docs/python-caches.md#the-versions-it-held) and
+  [npm](docs/web-caches.md#an-npm-install-without-a-lockfile).
 - **Archives.** An archive is removed once its file is unpacked and on disk. A file
   that exists is never replaced: if its archive exists too, both stay and are listed
   as `KEPT`. An archive that has gained links, permissions or attributes the file

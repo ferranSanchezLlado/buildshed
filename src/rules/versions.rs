@@ -1,25 +1,33 @@
 //! What an output that `clean` deletes was made with: the exact versions in a
-//! virtualenv, which nothing else may record.
+//! virtualenv or npm install, which nothing else may record.
 //!
 //! All of it is untrusted text. In a list, whatever is not plainly a version or a
 //! web address becomes a comment, with quotes and escapes, so nothing in it can
 //! start a second line or an option, or name a variable for `pip` to fill in.
 
-use super::{digits, directory, file, read_json, read_text};
-use crate::{Result, fs::present};
+use super::{digits, directory, file, javascript::node, read_json, read_text};
+use crate::{
+    Result,
+    fs::{present, read_regular},
+};
 use std::{collections::BTreeSet, fs, path::Path};
 
 /// What an output was made with, such as `Python 3.11.4`, and the extension
 /// and contents of a file that lists the versions installed in it.
 pub(crate) type Origin = (Option<String>, Option<(&'static str, Vec<u8>)>);
 
-/// Read the origin of `output`.
+/// Read the origin of `output`, whose rule gave `hint`.
 ///
 /// # Errors
 /// The versions installed in it cannot be read, so it must stay.
-pub(crate) fn origin(output: &Path) -> Result<Origin> {
+pub(crate) fn origin(output: &Path, hint: &str) -> Result<Origin> {
     if file(output, "pyvenv.cfg") {
         return virtualenv(output);
+    }
+    if hint == node::UNLOCKED {
+        let lock = read_regular(&output.join(node::HIDDEN_LOCK), node::STATE_LIMIT);
+        let lock = lock.ok_or("cannot read npm's list of packages")?;
+        return Ok((None, Some(("json", lock))));
     }
     Ok((None, None))
 }

@@ -417,12 +417,23 @@ fn extract(archive: &Path) -> Result<Result<()>> {
 }
 
 /// The commands that install the versions in `list` as `output` again. `None` if a
-/// path cannot be quoted, or for tox and nox, which use only an environment that
-/// they made.
+/// path cannot be quoted, a lockfile would be overwritten, or for tox and nox, which
+/// use only an environment that they made.
 fn reinstall(output: &Path, list: &Path, made_with: Option<&str>) -> Option<[String; 2]> {
     let project = output.parent()?;
     let quoted = |path: &Path| quoted(path.as_os_str());
-    let list = quoted(list)?;
+    let (list_path, list) = (list, quoted(list)?);
+    if list_path.extension()? == "json" {
+        let lock = project.join("package-lock.json");
+        // Not `npm ci`: npm's record lacks the optional packages of other platforms.
+        return (!present(&lock).ok()?).then_some([
+            format!("cp {list} {}", quoted(&lock)?),
+            format!(
+                "npm --prefix {} install --package-lock=true",
+                quoted(project)?
+            ),
+        ]);
+    }
     if matches!(project.file_name()?.to_str()?, ".tox" | ".nox") {
         return None;
     }

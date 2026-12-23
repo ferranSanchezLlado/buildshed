@@ -1,7 +1,11 @@
 //! The installed versions that `clean` saves before it deletes an environment.
 
-use crate::common::{bin, clean, ok, run, write};
-use std::{fs, path::Path};
+use crate::common::{bin, candidates, clean, ok, run, write};
+use std::{
+    fs,
+    path::Path,
+    time::{Duration, SystemTime},
+};
 use tempfile::tempdir;
 
 fn virtualenv(project: &Path) {
@@ -9,6 +13,17 @@ fn virtualenv(project: &Path) {
     let config = "home = /usr/bin\nversion_info = 3.11.4.final.0\n";
     write(&project.join(".venv/pyvenv.cfg"), config);
 }
+
+/// An npm install without a lockfile, which records `packages`.
+fn install(project: &Path, packages: &str) {
+    write(&project.join("package.json"), "{}");
+    write(&project.join("node_modules/ms/index.js"), "x");
+    write(&project.join("node_modules/@a/b/index.js"), "x");
+    let lock = format!(r#"{{"packages":{{{packages}}}}}"#);
+    write(&project.join("node_modules/.package-lock.json"), lock);
+}
+
+const PACKAGES: &str = r#""node_modules/ms":{"version":"2.0.0"},"node_modules/@a/b":{}"#;
 
 #[test]
 fn a_moved_tree_restores_the_versions_of_a_virtualenv() {
@@ -80,6 +95,72 @@ fn a_moved_tree_restores_the_versions_of_a_virtualenv() {
              -r '{root}/.buildshed/saved/2-ml-.venv.txt'\n"
         );
         assert_eq!(report, expected);
+    }
+}
+
+#[test]
+fn an_npm_install_without_a_lockfile_goes_only_if_its_record_is_current() {
+    let tmp = tempdir().unwrap();
+    let root = tmp.path().canonicalize().unwrap();
+    let modules = root.join("web/node_modules");
+    let unlisted = r#""node_modules/ms":{}"#;
+    let missing = format!(r#"{PACKAGES},"node_modules/gone":{{}}"#);
+    let archive = format!(r#"{PACKAGES},"node_modules/ms":{{"resolved":"file:gone.tgz"}}"#);
+    for packages in [unlisted, &missing, &archive] {
+        install(&root.join("web"), packages);
+        assert!(candidates(&root).is_empty(), "{packages}");
+    }
+    install(&root.join("web"), PACKAGES);
+    write(&root.join("web/yarn.lock"), "");
+    assert!(candidates(&root).is_empty());
+    fs::remove_file(root.join("web/yarn.lock")).unwrap();
+    assert_eq!(candidates(&root).len(), 1);
+    let lock = modules.join(".package-lock.json");
+    let set_time = |time| {
+        let file = fs::File::options().append(true).open(&lock).unwrap();
+        file.set_modified(time).unwrap();
+    };
+    set_time(SystemTime::now() - Duration::from_secs(60));
+    assert!(candidates(&root).is_empty());
+    set_time(SystemTime::now());
+
+    let expected = fs::read(&lock).unwrap();
+    clean(&root);
+    assert!(!modules.exists());
+    let saved = root.join(".buildshed/saved/1-web-node_modules.json");
+    assert_eq!(fs::read(saved).unwrap(), expected);
+    let report = ok(bin().arg("restore").arg(&root));
+    #[cfg(unix)]
+    {
+        let root = root.display();
+        let copy = format!(
+            "cp '{root}/.buildshed/saved/1-web-node_modules.json' '{root}/web/package-lock.json'"
+        );
+        assert!(report.contains(&copy), "{report}");
+        let install = format!("npm --prefix '{root}/web' install --package-lock=true\n");
+        assert!(report.ends_with(&install), "{report}");
+    }
+    assert!(report.starts_with("REINSTALL "), "{report}");
+    // A lockfile written since is not for a command to replace.
+    write(&root.join("web/package-lock.json"), "{}");
+    let report = ok(bin().arg("restore").arg(&root));
+    assert!(report.contains("[had the versions in "), "{report}");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_local_package_must_lie_in_the_project() {
+    let tmp = tempdir().unwrap();
+    let root = tmp.path().canonicalize().unwrap();
+    for (target, expected) in [("web/packages/c", 1), ("elsewhere/c", 0)] {
+        let _ = fs::remove_dir_all(root.join("web"));
+        fs::create_dir_all(root.join(target)).unwrap();
+        let web = root.join("web");
+        fs::create_dir_all(web.join("node_modules")).unwrap();
+        std::os::unix::fs::symlink(root.join(target), web.join("node_modules/c")).unwrap();
+        let link = r#""node_modules/c":{"resolved":"packages/c","link":true},"packages/c":{}"#;
+        install(&web, &format!("{PACKAGES},{link}"));
+        assert_eq!(candidates(&root).len(), expected, "{target}");
     }
 }
 
