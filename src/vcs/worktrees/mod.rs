@@ -91,7 +91,8 @@ pub(crate) enum Inspection {
 }
 
 pub(crate) use registration::{
-    Registration, belongs, checkout_root, checkouts, disconnected, linked_worktree, never_linked,
+    Registration, belongs, can_repair, checkout_root, checkouts, disconnected, linked_worktree,
+    never_linked,
 };
 pub(crate) use safety::untouched_clone;
 

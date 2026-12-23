@@ -37,7 +37,10 @@ use crate::{
     rules::versions::{is_made_with, plain},
     scan::{PathRecord, plural},
     shell,
-    vcs::{git, worktrees::disconnected},
+    vcs::{
+        git,
+        worktrees::{can_repair, disconnected},
+    },
 };
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize, de::IgnoredAny};
@@ -476,9 +479,9 @@ impl Restore {
 
     fn read_archives(&mut self, compressed: BTreeMap<PathBuf, Option<u64>>) -> Result<()> {
         for (path, bytes) in compressed {
-            if self.exists(&path).is_none() {
+            let Some(present) = self.exists(&path) else {
                 continue;
-            }
+            };
             // Not a directory of that name, or a link that leads nowhere.
             let unpacked = self.root.join(&path).is_file();
             match self.exists(&compression::destination(&path)) {
@@ -488,7 +491,12 @@ impl Restore {
                     self.archives.insert(path, bytes);
                 }
                 Some(true) => {
-                    self.archived.push(path.clone());
+                    if present {
+                        let why = "something else has this name, so its archive cannot be unpacked";
+                        self.lost.push(("BLOCKED", path.clone(), why));
+                    } else {
+                        self.archived.push(path.clone());
+                    }
                     self.archives.insert(path, bytes);
                 }
                 Some(false) if !unpacked && bytes.is_some() => {
@@ -539,7 +547,7 @@ impl Restore {
             }
         }
         for (path, owner) in broken {
-            if !shared.contains(owner) {
+            if !shared.contains(owner) && can_repair(&self.root.join(owner)) {
                 let command = shell::repair_worktree(&join(shown, owner), &shown.join(path));
                 writeln!(self.left, "WORKTREE  {command}")?;
             }

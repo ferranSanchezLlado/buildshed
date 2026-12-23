@@ -236,6 +236,14 @@ fn a_worktree_that_stayed_is_connected_again_after_a_move() {
         assert_eq!(repairs(&copy), [""; 0]);
         fs::rename(old.join("moved"), old.join("lib")).unwrap();
         fs::rename(&old, &root).unwrap();
+        // Nor while the repository also leads to what is not its own, logged or not.
+        let foreign = root.join("lib/.git/worktrees/foreign");
+        write(
+            &foreign.join("gitdir"),
+            root.join("lib/.git").to_str().unwrap(),
+        );
+        assert_eq!(repairs(&root), [""; 0]);
+        fs::remove_dir_all(foreign).unwrap();
         for command in repairs(&root) {
             ok(sh("sh").arg("-c").arg(command));
         }
@@ -314,7 +322,7 @@ fn a_lost_or_damaged_archive_is_noticed_and_a_check_changes_nothing() {
     let output = check();
     assert!(!output.status.success());
     let expected = "DAMAGED   \"back\"\nDAMAGED   \"cut\"\nOK        \"good\"\n\
-        DAMAGED   \"other\"\nOK        \"taken\"\nMISSING   \"lost\"\n";
+        DAMAGED   \"other\"\nOK        \"taken\"\nMISSING   \"lost\"\nBLOCKED   \"taken\"\n";
     let list = format!(
         "MISSING   {:?}\n",
         Path::new(".buildshed/saved/1-venv.txt")

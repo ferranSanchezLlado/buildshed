@@ -129,26 +129,47 @@ pub(crate) fn belongs(owner: &Path, checkout: &Path) -> bool {
     git_dir.is_some_and(|dir| dir.parent() == Some(&owner.join(".git/worktrees")))
 }
 
+/// Whether `link` leads to `expected`, or nowhere; `None` if elsewhere, or if that
+/// cannot be told.
+fn leads(link: &Path, expected: &Path) -> Option<bool> {
+    match link.canonicalize() {
+        Ok(found) => (found == expected.canonicalize().ok()?).then_some(true),
+        Err(error) => (error.kind() == io::ErrorKind::NotFound).then_some(false),
+    }
+}
+
 /// Whether a link between `owner` and its worktree leads nowhere, as after a move, and
 /// `git worktree repair` can mend it. `None` if one leads elsewhere, as in a copy to the
 /// original, or cannot be followed.
 pub(crate) fn disconnected(owner: &Path, checkout: &Path) -> Option<bool> {
     let marker = checkout.join(".git");
-    let links = || {
-        let git_dir = link(&marker, b"gitdir: ")?;
-        let registration = owner.join(".git/worktrees").join(git_dir.file_name()?);
-        let back = link(&registration.join("gitdir"), b"")?;
-        Some([(git_dir, registration), (back, marker.clone())])
-    };
-    let mut broken = false;
-    for (link, expected) in links().into_iter().flatten() {
-        match link.canonicalize() {
-            Ok(found) if found == expected.canonicalize().ok()? => {}
-            Err(error) if error.kind() == io::ErrorKind::NotFound => broken = true,
-            _ => return None,
-        }
+    if !present(&marker).ok()? {
+        return Some(false);
     }
-    Some(broken)
+    let git_dir = link(&marker, b"gitdir: ")?;
+    let registration = owner.join(".git/worktrees").join(git_dir.file_name()?);
+    let there = leads(&git_dir, &registration)?;
+    let back = registration.join("gitdir");
+    if !present(&back).ok()? {
+        return Some(false);
+    }
+    let back = leads(&link(&back, b"")?, &marker)?;
+    Some(!there || !back)
+}
+
+/// Whether `git worktree repair` in `owner` takes over no worktree of another repository:
+/// each registration leads to one that leads back, or a link between them leads nowhere.
+pub(crate) fn can_repair(owner: &Path) -> bool {
+    let own = |registration: &Path| {
+        let marker = link(&registration.join("gitdir"), b"")?;
+        if !present(&marker).ok()? {
+            return Some(());
+        }
+        leads(&link(&marker, b"gitdir: ")?, registration).map(|_| ())
+    };
+    fs::read_dir(owner.join(".git/worktrees")).is_ok_and(|mut entries| {
+        entries.all(|entry| entry.is_ok_and(|entry| own(&entry.path()).is_some()))
+    })
 }
 
 /// Verify a scan root whose `.git` is a file: a linked worktree of a main
