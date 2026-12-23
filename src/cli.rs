@@ -18,14 +18,25 @@ pub(crate) fn run() -> Result<()> {
     };
     match command {
         Action::Clean(clean) => clean.run(),
-        Action::Unpack { file } => {
-            let (restored, complete) =
-                unpack::unpack(&file).map_err(|error| format!("{file:?}: {error}"))?;
-            writeln!(std::io::stdout(), "UNPACKED  {restored:?}")?;
-            if !complete {
-                eprintln!("warning: it lacks permissions or attributes that its archive has");
+        Action::Unpack { files } => {
+            let mut problems = Vec::new();
+            for file in files {
+                match unpack::unpack(&file) {
+                    Ok((restored, complete)) => {
+                        writeln!(std::io::stdout(), "UNPACKED  {restored:?}")?;
+                        if !complete {
+                            eprintln!(
+                                "warning: it lacks permissions or attributes that its archive has"
+                            );
+                        }
+                    }
+                    Err(error) => problems.push(format!("{file:?}: {error}")),
+                }
             }
-            Ok(())
+            if problems.is_empty() {
+                return Ok(());
+            }
+            Err(problems.join("\nerror: ").into())
         }
         Action::Restore { root, yes } => restore(&root, yes),
         Action::Completions { shell } => {
@@ -114,10 +125,11 @@ struct Cli {
 enum Action {
     /// Preview, confirm, then delete verified outputs and stale worktrees.
     Clean(Clean),
-    /// Unpack one `.zst` archive beside itself; keeps it and never replaces a file.
+    /// Unpack `.zst` archives beside themselves; keeps them and never replaces a file.
     Unpack {
-        /// The archive, such as `server.log.zst`.
-        file: PathBuf,
+        /// The archives, such as `server.log.zst`.
+        #[arg(required = true, value_name = "FILE")]
+        files: Vec<PathBuf>,
     },
     /// Unpack what `clean` compressed in DIR, then list what is left to rebuild.
     Restore {

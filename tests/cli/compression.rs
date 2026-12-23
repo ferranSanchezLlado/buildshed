@@ -87,6 +87,10 @@ fn clean_compresses_only_verified_smaller_files_and_keeps_neighbors_safe() {
         zstd::stream::decode_all(fs::File::open(&compressed).unwrap()).unwrap(),
         original
     );
+    // A missing archive does not keep the others from being unpacked.
+    let mut unpack = buildshed("unpack", &root.join("missing.zst"), &[]);
+    assert!(!unpack.arg(&compressed).output().unwrap().status.success());
+    fs::remove_file(&source).unwrap();
     ok(buildshed("unpack", &compressed, &[]).env("PATH", ""));
     assert_eq!(fs::read(&source).unwrap(), original);
     assert!(compressed.is_file());
