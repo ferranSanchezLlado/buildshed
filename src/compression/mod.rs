@@ -5,7 +5,9 @@
 //! covers all its files.
 //!
 //! ```text
-//! pack     open source, match scan stamp ─▶ compress into a sibling temp file
+//! pack     open source, match scan stamp ─▶ samples hardly shrink? ▶ keep source
+//!                                                   ▼
+//!          compress into a sibling temp file
 //!                                                   │ under 5% saved, metadata lost? ▶ keep source
 //!                                                   ▼
 //!          verify: decode and compare every byte with the open source, then fsync
@@ -46,6 +48,10 @@ const TEMP_PREFIX: &str = ".buildshed-compress-";
 /// How far back a repeat is found, as a power of two: the most that `zstd -d` and
 /// other decoders accept without an option.
 const WINDOW_LOG: u32 = 27;
+
+/// How many samples of how many bytes tell whether a file is worth compressing.
+const SAMPLES: u64 = 64;
+const SAMPLE: usize = 16 * 1024;
 
 /// Keep temporary files, archives, and keep markers outside the compression plan.
 pub(crate) fn reserved(path: &Path) -> bool {
@@ -106,6 +112,9 @@ pub(crate) fn pack(
     if !sys::matches_stamp(&source, &original, stamp)? {
         return Err("opened source changed since scan".into());
     }
+    if incompressible(&mut source, original.len())? {
+        return Ok(None);
+    }
 
     let mut compressed = NamedTempFile::with_prefix_in(TEMP_PREFIX, parent_dir(path))?;
     if !sys::security_matches(&source, compressed.as_file())? {
@@ -145,6 +154,28 @@ pub(crate) fn pack(
         archive: compressed,
         packed,
     }))
+}
+
+/// Whether evenly spaced samples of `file` hardly shrink, so that compressing all of
+/// it would write a copy for nothing, as with media and packed archives. Data that
+/// does compress shows in the first sample. Not noticed: distant repeats of packed data.
+fn incompressible(file: &mut File, length: u64) -> io::Result<bool> {
+    if length < SAMPLES * SAMPLE as u64 {
+        return Ok(false);
+    }
+    let (mut sample, mut saved) = (vec![0; SAMPLE], 0);
+    for i in 0..SAMPLES {
+        file.seek(SeekFrom::Start(
+            (length - SAMPLE as u64) / (SAMPLES - 1) * i,
+        ))?;
+        file.read_exact(&mut sample)?;
+        saved += SAMPLE.saturating_sub(zstd::bulk::compress(&sample, 1)?.len());
+        if saved > SAMPLES as usize * SAMPLE / 200 {
+            file.rewind()?;
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 impl Packed {

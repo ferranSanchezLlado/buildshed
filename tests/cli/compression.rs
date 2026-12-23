@@ -115,6 +115,29 @@ fn an_archive_reuses_distant_repeats_and_states_its_size() {
 
 #[test]
 #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+fn a_compressible_part_anywhere_in_a_file_is_noticed() {
+    let tmp = tempdir().unwrap();
+    let noise = incompressible(&tmp.path().join("small"));
+    // Each MiB differs, so that only the zeros save anything.
+    let noise = (0..32_u8).flat_map(|i| noise.iter().map(move |&b| b.wrapping_mul(2 * i + 1) ^ i));
+    let noise = noise.collect::<Vec<_>>();
+    for (name, at) in [("start", 0), ("middle", 3_333_333), ("end", noise.len())] {
+        let bytes = [&noise[..at], &vec![0; 700_000], &noise[at..]].concat();
+        fs::write(tmp.path().join(name), bytes).unwrap();
+    }
+    fs::write(tmp.path().join("noise"), &noise).unwrap();
+    run_ok("clean", tmp.path(), COMPRESS);
+    for name in ["start", "middle", "end"] {
+        assert!(
+            tmp.path().join(name).with_extension("zst").exists(),
+            "{name}"
+        );
+    }
+    assert!(tmp.path().join("noise").exists());
+}
+
+#[test]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 fn hardly_compressible_files_and_existing_outputs_are_preserved() {
     let tmp = tempdir().unwrap();
     let root = tmp.path();
