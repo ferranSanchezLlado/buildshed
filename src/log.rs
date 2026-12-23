@@ -23,6 +23,7 @@ use crate::{
     fs::{RelativePath, is_canonical, open_append, present, read_regular},
     rules::versions::{is_made_with, plain},
     scan::{PathRecord, plural},
+    vcs::git,
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -53,7 +54,7 @@ pub(crate) enum Record<'a> {
     Deleted {
         path: PathRecord<'a>,
         hint: Cow<'a, str>,
-        /// The interpreter, with its version.
+        /// The compiler or interpreter, with its version.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         made_with: Option<Cow<'a, str>>,
         /// The name of its list in [`SAVED`].
@@ -72,6 +73,9 @@ pub(crate) enum Record<'a> {
         /// The repository that keeps the branch; empty for the root itself.
         owner: PathRecord<'a>,
         branch: Cow<'a, str>,
+        /// Where the branch was.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        commit: Option<Cow<'a, str>>,
     },
 }
 
@@ -189,8 +193,8 @@ struct Changes {
     compressed: BTreeSet<PathBuf>,
     /// The hint, `made_with` and `saved` of each output.
     deleted: BTreeMap<PathBuf, (String, Option<String>, Option<String>)>,
-    /// The owner and branch of each worktree.
-    worktrees: BTreeMap<PathBuf, (PathBuf, String)>,
+    /// The owner, branch and commit of each worktree.
+    worktrees: BTreeMap<PathBuf, (PathBuf, String, Option<String>)>,
 }
 
 impl Changes {
@@ -221,12 +225,14 @@ impl Changes {
                 path,
                 owner,
                 branch,
+                commit,
             } => {
                 let (path, owner) = (PathBuf::from(path), PathBuf::from(owner));
                 // It is only looked up and printed, so it may lie elsewhere.
                 let valid = (path.is_absolute() || inside(&path))
                     && (owner == Path::new("") || inside(&owner));
-                valid.then(|| self.worktrees.insert(path, (owner, branch.into())))?;
+                let commit = commit.filter(|id| plain(id, "")).map(Into::into);
+                valid.then(|| self.worktrees.insert(path, (owner, branch.into(), commit)))?;
             }
         }
         Some(())
@@ -291,10 +297,17 @@ impl Restore {
         }
         // Commands spell the root as the user did: Git rejects `\\?\` paths.
         let shown = std::path::absolute(given)?;
-        for (path, (owner, branch)) in changes.worktrees {
+        for (path, (owner, branch, commit)) in changes.worktrees {
             if exists(&path) != Some(false) {
                 continue;
             }
+            // Only of use if the branch has moved since, or is gone.
+            let moved = commit.filter(|commit| {
+                let reference = format!("refs/heads/{branch}");
+                let args = ["rev-parse", "--verify", "--quiet"];
+                let now = git(&root.join(&owner), &args, Some(reference.as_ref()));
+                now.map_or(true, |now| now.stdout.trim_ascii() != commit.as_bytes())
+            });
             // Joining an empty owner would leave a trailing separator.
             let owner = shown.join(owner).components().collect::<PathBuf>();
             let path = shown.join(path);
@@ -306,6 +319,9 @@ impl Restore {
                 _ => format!("add {path:?} by hand, from branch {branch:?} of {owner:?}"),
             };
             writeln!(left, "WORKTREE  {line}")?;
+            if let Some(commit) = moved {
+                writeln!(left, "          the branch was at {commit}")?;
+            }
         }
         let mut rebuild = BTreeMap::<_, Vec<_>>::new();
         for (path, (hint, made_with, saved)) in changes.deleted {

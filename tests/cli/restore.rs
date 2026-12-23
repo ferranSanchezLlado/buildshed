@@ -38,6 +38,8 @@ fn restore_undoes_several_runs_in_a_moved_tree() {
     fs::write(old.join("keep/.buildshedkeep"), "").unwrap();
     cargo_project(&old.join("api"));
     cargo_project(&old.join("cli"));
+    let answer = r#"{"outputs":{"1":{"stdout":"rustc 1.97.1 (a 2026-01-01)\nbinary: rustc"}}}"#;
+    write(&old.join("api/target/.rustc_info.json"), answer);
     node_output(&old.join("web"), 100);
     let lib = old.join("lib");
     repo(&lib);
@@ -75,7 +77,7 @@ fn restore_undoes_several_runs_in_a_moved_tree() {
     let (command, rebuild) = left.split_once('\n').unwrap();
     let line = |parts: [&str; 2]| format!("          {:?}\n", parts.iter().collect::<PathBuf>());
     let expected = [
-        "REBUILD   \"cargo build [--release]\"\n",
+        "REBUILD   \"cargo build [--release]\"  [last made with rustc 1.97.1]\n",
         &line(["api", "target"]),
         "REBUILD   \"npm ci\"\n",
         &line(["web", "node_modules"]),
@@ -90,6 +92,15 @@ fn restore_undoes_several_runs_in_a_moved_tree() {
         let command = command.strip_prefix("WORKTREE  ").unwrap();
         ok(std::process::Command::new("sh").arg("-c").arg(command));
         assert!(root.join("wt/topic/tracked").exists());
+        // Its commit is worth a line only once the branch has moved.
+        let commit = git(&root.join("lib"), &["rev-parse", "topic"]);
+        git(&root.join("lib"), &["worktree", "remove", "../wt/topic"]);
+        git(&root.join("lib"), &["branch", "-D", "topic"]);
+        let report = ok(bin().arg("restore").arg(&root));
+        let line = format!("'topic'\n          the branch was at {commit}");
+        assert!(report.contains(&line), "{report}");
+        git(&root.join("lib"), &["branch", "topic", commit.trim()]);
+        ok(std::process::Command::new("sh").arg("-c").arg(command));
         let report = ok(bin().arg("restore").arg(&root));
         assert!(!report.contains("WORKTREE"), "{report}");
         assert!(report.contains("\"wt/topic/target\""), "{report}");

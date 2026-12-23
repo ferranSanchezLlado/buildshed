@@ -212,7 +212,7 @@ WORKTREE  git -C '/home/me/projects' worktree add -- '/home/me/projects/.worktre
 REINSTALL "ml/.venv"  [the versions it had]
           python3.11 -m venv '/home/me/projects/ml/.venv'
           '/home/me/projects/ml/.venv/bin/python' -m pip install --no-deps -r '/home/me/projects/.buildshed/saved/1-ml-.venv.txt'
-REBUILD   "cargo build [--release]"
+REBUILD   "cargo build [--release]"  [last made with rustc 1.97.1]
           "api/target"
 REBUILD   "npm ci"
           "web/node_modules"
@@ -255,7 +255,8 @@ that same directory: it does not read the logs of directories above or below it.
   on, and `restore` ends with the errors and a non-zero status.
 - **Commands.** `restore` prints commands and never runs them, also if you answer no. They
   come from the log, so read them first if the tree came from someone else. A worktree
-  whose path or branch a terminal would not show as it is gets no command.
+  whose path or branch a terminal would not show as it is gets no command. If the
+  branch has moved since, the line below names the commit it was at.
 - **Worktrees.** Outputs of a removed worktree are listed once it exists again, so
   run `restore` again after adding it. Those cleaned by scanning the worktree itself
   are not: that log went with it.

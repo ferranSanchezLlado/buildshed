@@ -111,6 +111,7 @@ impl Plan {
                         path,
                         owner: display_path(root, item.owner()).into(),
                         branch: item.branch().into(),
+                        commit: item.commit().map(Into::into),
                     };
                 }
             };

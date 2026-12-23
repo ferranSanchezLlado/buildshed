@@ -179,6 +179,11 @@ impl Measured {
         &self.candidate.branch
     }
 
+    /// The commit that the branch is at.
+    pub(crate) fn commit(&self) -> Option<&str> {
+        std::str::from_utf8(&self.candidate.head).ok()
+    }
+
     /// Revalidate both eligibility and the age cutoff just before invoking Git.
     pub(crate) fn remove(&self, root: &Path, cutoff: Cutoff) -> Result<()> {
         let current = match fresh_registration(self.owner(), self.path())? {

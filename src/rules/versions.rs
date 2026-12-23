@@ -1,5 +1,5 @@
 //! What an output that `clean` deletes was made with: the exact versions in a
-//! virtualenv or npm install, which nothing else may record.
+//! virtualenv or npm install, which nothing else may record, and the compiler.
 //!
 //! All of it is untrusted text. In a list, whatever is not plainly a version or a
 //! web address becomes a comment, with quotes and escapes, so nothing in it can
@@ -12,8 +12,8 @@ use crate::{
 };
 use std::{collections::BTreeSet, fs, path::Path};
 
-/// What an output was made with, such as `Python 3.11.4`, and the extension
-/// and contents of a file that lists the versions installed in it.
+/// What an output was made with, such as `Python 3.11.4` or `rustc 1.97.1`, and
+/// the extension and contents of a file that lists the versions installed in it.
 pub(crate) type Origin = (Option<String>, Option<(&'static str, Vec<u8>)>);
 
 /// Read the origin of `output`, whose rule gave `hint`.
@@ -29,16 +29,18 @@ pub(crate) fn origin(output: &Path, hint: &str) -> Result<Origin> {
         let lock = lock.ok_or("cannot read npm's list of packages")?;
         return Ok((None, Some(("json", lock))));
     }
-    Ok((None, None))
+    Ok((rustc(output), None))
 }
 
-/// Whether `text` is as short and plain as `Python 3.11.4`.
+/// Whether `text` is as short and plain as `Python 3.11.4` or `rustc 1.97.1-nightly`.
 pub(crate) fn is_made_with(text: &str) -> bool {
     text.split_once(' ').is_some_and(|(tool, version)| {
-        tool == "Python"
+        let (numbers, channel) = version.split_once('-').unwrap_or((version, "stable"));
+        matches!(tool, "Python" | "rustc")
             && version.len() < 24
-            && version.contains('.')
-            && version.split('.').all(digits)
+            && numbers.contains('.')
+            && numbers.split('.').all(digits)
+            && plain(channel, ".")
     })
 }
 
@@ -49,6 +51,15 @@ pub(crate) fn plain(text: &str, others: &str) -> bool {
         && text
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || others.contains(c))
+}
+
+/// Cargo keeps the answer to `rustc -vV`, which begins with the version.
+fn rustc(output: &Path) -> Option<String> {
+    let info = read_json(&output.join(".rustc_info.json"), 1024 * 1024)?;
+    let mut answers = info["outputs"].as_object()?.values();
+    let version = answers.find_map(|answer| answer["stdout"].as_str()?.strip_prefix("rustc "))?;
+    let made_with = format!("rustc {}", version.split_whitespace().next()?);
+    is_made_with(&made_with).then_some(made_with)
 }
 
 /// List a virtualenv as a requirements file.
