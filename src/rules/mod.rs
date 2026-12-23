@@ -426,7 +426,7 @@ const RULES: &[(&str, Rule)] = &[
     ("sbt", Rule::Check(jvm::sbt_subproject)),
     ("gradle", Rule::Check(jvm::gradle)),
     ("cmake", Rule::Check(native::cmake::conventional)),
-    ("dotnet", Rule::Fallible(platform::dotnet::obj)),
+    ("dotnet", Rule::Check(platform::dotnet::obj)),
     ("dotnet", Rule::Check(platform::dotnet::bin)),
     // SwiftPM: a build database marks a cache, before the build-output check.
     (
@@ -1069,7 +1069,7 @@ pub(crate) fn marker(dir: &Path, name: &str) -> bool {
     std::fs::read_dir(dir).is_ok_and(|entries| {
         entries.flatten().any(|entry| {
             let name = entry.file_name();
-            name.to_str().is_some_and(|name| name.ends_with(suffix)) && matches(&entry.path())
+            name.as_encoded_bytes().ends_with(suffix.as_bytes()) && matches(&entry.path())
         })
     })
 }

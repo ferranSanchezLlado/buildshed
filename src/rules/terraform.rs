@@ -8,7 +8,7 @@ use std::{
 
 use sha2::{Digest, Sha256};
 
-use super::{Context, Match, digits, file, holds, read_text};
+use super::{Context, Match, any, digits, file, holds, read_text};
 
 const LOCK_LIMIT: u64 = 1024 * 1024;
 /// Large enough for the AWS provider, which passes 750 MiB.
@@ -35,7 +35,7 @@ pub(super) fn recognize(ctx: &Context<'_>) -> Option<Match> {
         || !valid_component(provider)
         || !valid_version(version)
         || !file(root, ".terraform.lock.hcl")
-        || !has_config(root)
+        || !any(root, &["*.tf"])
     {
         return None;
     }
@@ -69,15 +69,6 @@ fn is_provider_executable(name: &str, expected: &str) -> bool {
             .strip_prefix(expected)
             .and_then(|suffix| suffix.strip_prefix("_x"))
             .is_some_and(digits)
-}
-
-/// Requires a Terraform configuration file directly in the project.
-fn has_config(root: &Path) -> bool {
-    holds(
-        root,
-        |path| path.extension().is_some_and(|ext| ext == "tf"),
-        0,
-    )
 }
 
 fn valid_component(s: &str) -> bool {

@@ -5,12 +5,11 @@
 //! `bin/`, so `bin/` has to be deleted before `obj/`.
 use crate::{
     fs::{EntryKind, EntryMetadata, list::list, read_regular},
-    rules::{Context, Match, directory, ends_with_ci, file, read_json, read_text},
+    rules::{Context, Match, directory, ends_with_ci, file, holds, read_json, read_text},
 };
 use std::{
     collections::HashSet,
     ffi::OsStr,
-    fs,
     io::{self, ErrorKind},
     path::{Path, PathBuf},
 };
@@ -63,16 +62,16 @@ const SHIPPED: &[&str] = &[
 
 /// Matches an `obj` directory holding restore assets beside a project file, or
 /// one project's directory in the `obj` of an artifacts layout.
-pub(crate) fn obj(ctx: &Context<'_>) -> crate::Result<Option<Match>> {
+pub(crate) fn obj(ctx: &Context<'_>) -> Option<Match> {
     let artifacts = ctx.project(&["obj"]);
     if ctx.name != "obj" && artifacts.is_none() || !file(ctx.output, "project.assets.json") {
-        return Ok(None);
+        return None;
     }
     let found = match artifacts {
         Some(artifacts) => artifacts_project(artifacts, ctx).is_some(),
-        None => beside_project(ctx.parent)?,
+        None => beside_project(ctx.parent),
     };
-    Ok(found.then(|| Match::build("dotnet restore, then dotnet build")))
+    found.then(|| Match::build("dotnet restore, then dotnet build"))
 }
 
 /// Matches a `bin` directory in which a build wrote every file, or one
@@ -80,7 +79,7 @@ pub(crate) fn obj(ctx: &Context<'_>) -> crate::Result<Option<Match>> {
 pub(crate) fn bin(ctx: &Context<'_>) -> Option<Match> {
     // The directory that holds `bin` and `obj`, and the path below each of them.
     let (base, below, project) = if ctx.name == "bin" {
-        if !directory(ctx.parent, "obj") || !beside_project(ctx.parent).ok()? {
+        if !directory(ctx.parent, "obj") || !beside_project(ctx.parent) {
             return None;
         }
         (ctx.parent, String::new(), None)
@@ -176,14 +175,8 @@ fn is_project(path: &Path) -> bool {
     matches!(extension, Some("csproj" | "fsproj" | "vbproj"))
 }
 
-fn beside_project(dir: &Path) -> io::Result<bool> {
-    for entry in fs::read_dir(dir)? {
-        let entry = entry?;
-        if is_project(&entry.path()) && entry.file_type()?.is_file() {
-            return Ok(true);
-        }
-    }
-    Ok(false)
+fn beside_project(dir: &Path) -> bool {
+    holds(dir, is_project, 0)
 }
 
 /// The project file that `artifacts/obj/<name>/` belongs to. Its restore record

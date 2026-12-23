@@ -1,8 +1,5 @@
 //! What the Unity editor derives from a project's assets.
-use super::{
-    Context, Match, all, directory, file, file::read_prefix, holds, jvm::is_android_release,
-    read_text,
-};
+use super::{Context, Match, all, file, file::read_prefix, holds, jvm::is_android_release};
 use crate::protection::Protection;
 use std::path::Path;
 
@@ -12,18 +9,19 @@ use std::path::Path;
 ///
 /// Android builds run Gradle inside it, and may leave a release there.
 pub(super) fn recognize(ctx: &Context<'_>) -> Option<Match> {
-    if ctx.name != "Library" || !all(ctx.parent, &["Assets/", "Packages/manifest.json"]) {
+    let project = [
+        "Assets/",
+        "Packages/manifest.json",
+        "ProjectSettings/ProjectVersion.txt=m_EditorVersion:",
+    ];
+    if ctx.name != "Library" || !all(ctx.parent, &project) {
         return None;
     }
-    let version = "ProjectSettings/ProjectVersion.txt";
-    let version = directory(ctx.parent, "ProjectSettings")
-        .then(|| read_text(&ctx.parent.join(version), 4096))??;
     let open = file(ctx.parent, "Temp/UnityLockfile");
-    (version.starts_with("m_EditorVersion:")
-        && (open
-            || ["ArtifactDB", "SourceAssetDB"]
-                .iter()
-                .all(|name| lmdb(&ctx.output.join(name)))))
+    (open
+        || ["ArtifactDB", "SourceAssetDB"]
+            .iter()
+            .all(|name| lmdb(&ctx.output.join(name))))
     .then(|| {
         let released = holds(&ctx.output.join("Bee"), is_android_release, u8::MAX);
         Match::cache("open the project in Unity, which imports every asset again (can take hours)")
