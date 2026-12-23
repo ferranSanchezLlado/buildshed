@@ -242,10 +242,10 @@ impl Plan {
         }
         for (git_dir, _) in &self.packs {
             match self.pack(git_dir) {
-                Ok(saved) => {
-                    let path = git_dir;
-                    report.emit(Event::Packed { path, saved })?;
-                }
+                Ok(saved) => report.emit(Event::Packed {
+                    path: git_dir,
+                    saved,
+                })?,
                 // Nothing is lost, and the next repository may be fine.
                 Err(error) => eprintln!("warning: {git_dir:?} stays as it is: {error}"),
             }
@@ -413,10 +413,8 @@ impl Plan {
         let git_dir = self.scope.root.join(git_dir);
         let owner = git_dir.parent().ok_or("missing repository")?;
         self.scope.revalidate()?;
-        let loose = match self.scope.reaches(owner)? {
-            true => loose(owner, self.scope.cutoff),
-            false => None,
-        };
+        let reached = self.scope.reaches(owner)?;
+        let loose = reached.then(|| loose(owner, self.scope.cutoff)).flatten();
         vcs::loose::pack(owner, loose.ok_or("it changed or is in use")?)
     }
 

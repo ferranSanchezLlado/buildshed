@@ -320,12 +320,12 @@ fn hidden_lock_is_current(project: &Path, output: &Path) -> Option<()> {
                     continue;
                 }
                 // The one that Node finds, not another version elsewhere.
-                let mut found = Path::new(path).ancestors().filter_map(|dir| {
+                let found = Path::new(path).ancestors().find_map(|dir| {
                     let dir = dir.to_str().filter(|dir| !dir.is_empty());
                     let dir = dir.map(|dir| format!("{dir}/")).unwrap_or_default();
                     packages.get_key_value(&format!("{dir}node_modules/{name}"))
                 });
-                if let Some((path, package)) = found.next()
+                if let Some((path, package)) = found
                     && rest.remove(path).is_some()
                 {
                     asked.push((path, package));
