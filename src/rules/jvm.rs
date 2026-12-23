@@ -4,6 +4,7 @@ use super::{
     read_text,
 };
 use crate::protection::Protection;
+use roxmltree::Node;
 use std::path::{Path, PathBuf};
 
 const POM_LIMIT: u64 = 128 * 1024;
@@ -109,28 +110,28 @@ pub(super) fn maven(ctx: &Context<'_>) -> Option<Match> {
     if !ctx.output.starts_with(ctx.scope) {
         return None;
     }
+    // Builds without incremental compilation leave no `maven-status/`, but the
+    // record of a jar.
+    let jar = if directory(ctx.output, "maven-status") {
+        None
+    } else {
+        let jar = ctx.output.join("maven-archiver/pom.properties");
+        Some(read_text(&jar, POM_LIMIT)?)
+    };
     let project = owner(ctx.parent, ctx.scope, &["pom.xml"])?;
-    if !directory(ctx.output, "maven-status") && packaged(project, ctx.output) != Some(true) {
-        return None;
-    }
-    let expected = project.join(maven_build_directory(project)?);
-    (expected == ctx.output).then(|| Match::build("use the project's Maven wrapper or mvn package"))
+    let (artifact, directory) = pom(project)?;
+    let packaged = |jar: String| {
+        let name = jar.lines().find_map(|l| l.strip_prefix("artifactId="));
+        name.is_some() && name == artifact.as_deref()
+    };
+    (project.join(directory) == ctx.output && jar.is_none_or(packaged))
+        .then(|| Match::build("use the project's Maven wrapper or mvn package"))
 }
 
-/// Whether Maven made a jar of this project in `output`. Builds without
-/// incremental compilation leave no `maven-status/`.
-fn packaged(project: &Path, output: &Path) -> Option<bool> {
-    let jar = read_text(&output.join("maven-archiver/pom.properties"), POM_LIMIT)?;
-    let name = jar
-        .lines()
-        .find_map(|line| line.strip_prefix("artifactId="))?;
-    let pom = read_text(&project.join("pom.xml"), POM_LIMIT)?;
-    Some(pom.contains(&format!("<artifactId>{name}</artifactId>")))
-}
-
-/// Reads `project.build.directory` from `pom.xml`, defaulting to `target`.
-/// Duplicates, interpolation and non-literal paths make it unknowable.
-fn maven_build_directory(project: &Path) -> Option<PathBuf> {
+/// Reads the project's own `artifactId` and `build.directory` from `pom.xml`, the
+/// latter defaulting to `target`. Duplicates, interpolation and non-literal paths
+/// make it unknowable.
+fn pom(project: &Path) -> Option<(Option<String>, PathBuf)> {
     let xml = read_text(&project.join("pom.xml"), POM_LIMIT)?;
     let doc = roxmltree::Document::parse(&xml).ok()?;
     let root = doc.root_element();
@@ -142,15 +143,13 @@ fn maven_build_directory(project: &Path) -> Option<PathBuf> {
     {
         return None;
     }
+    let artifact = children(root, "artifactId").next().and_then(|n| n.text());
+    let artifact = artifact.map(|name| name.trim().to_owned());
     let mut node = root;
     for tag in ["build", "directory"] {
-        let mut matches = node.children().filter(|n| {
-            n.is_element()
-                && n.tag_name().namespace() == root.tag_name().namespace()
-                && n.tag_name().name() == tag
-        });
+        let mut matches = children(node, tag);
         let Some(found) = matches.next() else {
-            return Some("target".into());
+            return Some((artifact, "target".into()));
         };
         if matches.next().is_some() {
             return None;
@@ -161,7 +160,16 @@ fn maven_build_directory(project: &Path) -> Option<PathBuf> {
         return None;
     }
     let raw = node.text()?.trim();
-    (!raw.contains('$') && plain_relative(Path::new(raw))).then(|| raw.into())
+    (!raw.contains('$') && plain_relative(Path::new(raw))).then(|| (artifact, raw.into()))
+}
+
+/// The elements `tag` right inside `node`.
+fn children<'a, 'i>(node: Node<'a, 'i>, tag: &str) -> impl Iterator<Item = Node<'a, 'i>> {
+    node.children().filter(move |n| {
+        n.is_element()
+            && n.tag_name().namespace() == node.tag_name().namespace()
+            && n.tag_name().name() == tag
+    })
 }
 
 #[cfg(test)]

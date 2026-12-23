@@ -41,7 +41,8 @@ fn plugin_build_and_comment_directory_do_not_configure_maven_output() {
 fn a_packaged_maven_project_needs_no_compiler_status() {
     let tmp = tempdir().unwrap();
     let project = tmp.path();
-    let pom = "<project><artifactId>jsoup</artifactId></project>";
+    let pom = "<project><artifactId>jsoup</artifactId><dependencies><dependency>\
+               <artifactId>other</artifactId></dependency></dependencies></project>";
     write(&project.join("pom.xml"), pom);
     let jar = project.join("target/maven-archiver/pom.properties");
     write(&jar, "artifactId=other\ngroupId=org.jsoup\n");
