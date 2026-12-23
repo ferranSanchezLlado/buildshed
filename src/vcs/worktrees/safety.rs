@@ -218,7 +218,8 @@ fn clean_status(checkout: &Path) -> Result<bool> {
             "--porcelain=v1",
             "-z",
             "--untracked-files=all",
-            "--ignored",
+            // An ignored directory is reported without looking inside.
+            "--ignored=matching",
             "--ignore-submodules=none",
         ],
         None,
