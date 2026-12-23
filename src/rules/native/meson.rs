@@ -1,5 +1,5 @@
 //! Meson build directories under any name, by what their introspection records.
-use crate::fs::{EntryMetadata, tree};
+use crate::fs::tree::{Measurement, download_size};
 use crate::protection::Protection;
 use crate::rules::{Context, Match, ancestors_in_scope, file, plain, read_json, read_text, remote};
 use sha2::{Digest, Sha256};
@@ -32,8 +32,8 @@ pub(crate) fn configured(ctx: &Context<'_>) -> Option<Match> {
 
 /// Matches `subprojects/<directory>` that Meson unpacked for a `.wrap` file beside it.
 ///
-/// Meson writes the hash of that file last, so whatever is newer was changed
-/// since. A wrap that redirects into the directory cannot be read without it.
+/// Meson writes the hash of that file last. A wrap that redirects into the
+/// directory cannot be read without it.
 pub(in crate::rules) fn subproject(ctx: &Context<'_>) -> Option<Match> {
     let stamp = ".meson-subproject-wrap-hash.txt";
     let project = ctx.project(&["subprojects"])?;
@@ -63,11 +63,7 @@ pub(in crate::rules) fn subproject(ctx: &Context<'_>) -> Option<Match> {
     if !unpacked {
         return None;
     }
-    let written = EntryMetadata::read(&stamp).ok()?.modified;
-    let unmodified = matches!(
-        tree::tree_size(ctx.output, tree::TreeKind::Contents),
-        Ok(tree::Measurement::Bytes(size)) if size.newest <= written
-    );
+    let unmodified = matches!(download_size(ctx.output, &stamp), Ok(Measurement::Bytes(_)));
     Some(
         Match::cache("meson subprojects download")
             .protected_if(!unmodified, Protection::ModifiedDependency),

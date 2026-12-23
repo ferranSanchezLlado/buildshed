@@ -1,12 +1,11 @@
 //! CMake build directories, by name or by what their cache records.
-use crate::fs::EntryMetadata;
 use crate::protection::Protection;
 use crate::rules::{
     Context, Match, any, file, holds, layout, plain, plain_relative, read_text, regular_relative,
     remote,
 };
 use crate::vcs::worktrees::untouched_clone;
-use std::{path::Path, time::SystemTime};
+use std::path::{Path, PathBuf};
 
 /// Matches `build` or `out` beside a `CMakeLists.txt`, holding CMake's cache or
 /// its generated install metadata.
@@ -69,8 +68,8 @@ pub(in crate::rules) fn configured(ctx: &Context<'_>) -> Option<Match> {
 pub(crate) enum Download {
     /// A Git clone without changes, or anything else its remote does not have.
     Clone,
-    /// An archive, unpacked by this time. Whatever is newer was changed since.
-    Archive(SystemTime),
+    /// An archive, unpacked before this stamp was written.
+    Archive(PathBuf),
 }
 
 /// Recognizes `_deps/<name>-src` by the records CMake keeps of its downloads.
@@ -104,11 +103,7 @@ pub(crate) fn download(source: &Path) -> Option<Download> {
             return Some(Download::Clone);
         }
         origin(build, &format!("{record}urlinfo.txt"), "url(s)=", source)?;
-        let unpacked = EntryMetadata::read(&build.join(unpacked)).ok()?;
-        unpacked
-            .kind
-            .is_file()
-            .then_some(Download::Archive(unpacked.modified))
+        file(build, unpacked).then(|| Download::Archive(build.join(unpacked)))
     })
 }
 

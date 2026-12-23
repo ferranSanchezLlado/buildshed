@@ -141,7 +141,14 @@ fn an_unpacked_dependency_goes_with_the_build_until_something_in_it_changes() {
     change(SystemTime::now() + Duration::from_secs(60));
     assert!(!offered());
     change(SystemTime::now() - Duration::from_secs(60));
-    assert!(offered());
+    assert_eq!(offered(), cfg!(windows));
+    // Once everything was copied, that is no longer known.
+    #[cfg(unix)]
+    {
+        crate::common::age(&root.join(SOURCE), 2);
+        crate::common::age(&stamp(root, "download"), 1);
+        assert!(offered());
+    }
     // From a local path, this may be the last copy.
     let record = stamp(root, "urlinfo.txt");
     let text = fs::read_to_string(&record).unwrap();

@@ -94,6 +94,51 @@ pub(crate) fn tree_size(dir: &Path, kind: TreeKind) -> io::Result<Measurement> {
     directory_size(dir, &metadata, kind)
 }
 
+/// Measures a download that was complete when its tool wrote `stamp`. Whatever is
+/// newer was changed since.
+pub(crate) fn download_size(dir: &Path, stamp: &Path) -> io::Result<Measurement> {
+    let measured = tree_size(dir, TreeKind::Contents)?;
+    Ok(match measured {
+        Bytes(size)
+            if size.newest > EntryMetadata::read(stamp)?.modified
+                || status_changed(dir, stamp).unwrap_or(true) =>
+        {
+            Protected(Protection::ModifiedDependency)
+        }
+        measured => measured,
+    })
+}
+
+/// Whether the status of anything in `dir` changed after `stamp` was written. This
+/// tells an edit that kept an older modification time, as with `cp -p`. To copy the
+/// whole tree or change its permissions renews the status of `stamp` too, and then
+/// that of the rest means nothing.
+#[cfg(unix)]
+fn status_changed(dir: &Path, stamp: &Path) -> io::Result<bool> {
+    use std::{fs::Metadata, os::unix::fs::MetadataExt};
+    fn any(dir: &Path, later: &impl Fn(&Metadata) -> bool) -> io::Result<bool> {
+        for entry in std::fs::read_dir(dir)? {
+            let entry = entry?;
+            let metadata = entry.metadata()?;
+            if later(&metadata) || metadata.is_dir() && any(&entry.path(), later)? {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+    let stamp = stamp.symlink_metadata()?;
+    // macOS adds an attribute to an empty file just after its creation.
+    let renewed = stamp.ctime() > stamp.mtime() + 1;
+    let written = (stamp.mtime(), stamp.mtime_nsec());
+    let later = |metadata: &Metadata| (metadata.ctime(), metadata.ctime_nsec()) > written;
+    Ok(!renewed && any(dir, &later)?)
+}
+
+#[cfg(not(unix))]
+fn status_changed(_: &Path, _: &Path) -> io::Result<bool> {
+    Ok(false)
+}
+
 /// Measures the entries of a listed directory in parallel.
 fn directory_size(dir: &Path, metadata: &EntryMetadata, kind: TreeKind) -> io::Result<Measurement> {
     let entries = match list(dir) {
@@ -224,15 +269,7 @@ fn entry_size(
                 TreeKind::Download if cloned => TreeKind::DownloadGit,
                 TreeKind::BuildOutput => match rules::native::cmake::download(&path) {
                     Some(Download::Clone) => TreeKind::Download,
-                    Some(Download::Archive(unpacked)) => {
-                        let measured = directory_size(&path, &metadata, TreeKind::Contents)?;
-                        return Ok(match measured {
-                            Bytes(size) if size.newest > unpacked => {
-                                Protected(Protection::ModifiedDependency)
-                            }
-                            measured => measured,
-                        });
-                    }
+                    Some(Download::Archive(stamp)) => return download_size(&path, &stamp),
                     None => kind,
                 },
                 _ => TreeKind::Contents,
