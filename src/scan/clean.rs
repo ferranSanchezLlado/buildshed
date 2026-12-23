@@ -17,7 +17,7 @@
 //! Only what Git says is shared, because starting Git is slow: a batch of outputs
 //! asks about all its members at once. Batches stay small so that little time
 //! passes before the last of them is deleted. A batch of files is compressed in
-//! parallel first, and only then asks Git.
+//! parallel first, and only then asks Git, then once more before the sources go.
 //!
 //! The first failure stops cleanup; earlier changes stand.
 
@@ -317,6 +317,8 @@ impl Plan {
         if let Err(error) = sync() {
             return (done, Err(format!("syncing archives: {error}").into()));
         }
+        // Asked again, as a file may have been added to Git during the slow sync.
+        let verified = VerifiedWorktrees::default();
         for (item, file) in &published {
             let finish = |file: &compression::Published| {
                 self.check_compression(item, &verified)?;
