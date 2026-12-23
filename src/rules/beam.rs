@@ -52,7 +52,7 @@ pub(super) fn hex_package(ctx: &Context<'_>) -> Option<Match> {
         |path: &Path| modified(path).ok() > fetched[0].max(fetched[1]) && !path.starts_with(&built);
     Some(Match::cache("mix deps.get").protected_if(
         holds(ctx.output, edited, u8::MAX),
-        Protection::UnexpectedEntry,
+        Protection::ModifiedDependency,
     ))
 }
 
