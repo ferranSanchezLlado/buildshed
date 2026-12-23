@@ -44,6 +44,11 @@ pub(super) fn eligible_stamp(path: &Path) -> io::Result<Option<Stamp>> {
     Ok(read_stamp(path).unwrap_or(None))
 }
 
+/// Make the bytes of `file` durable.
+pub(super) fn sync_before_publishing(file: &File) -> io::Result<()> {
+    file.sync_all()
+}
+
 /// No portable directory sync on Windows; publication relies on write-through.
 pub(super) fn sync_parent_dir(_: &Path) -> io::Result<()> {
     Ok(())

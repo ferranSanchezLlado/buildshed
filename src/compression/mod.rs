@@ -146,7 +146,7 @@ pub(crate) fn pack(
         return Ok(None);
     }
     verify(&mut source, compressed.as_file_mut())?;
-    compressed.as_file().sync_all()?;
+    sys::sync_before_publishing(compressed.as_file())?;
     Ok(Some(Packed {
         path: path.to_owned(),
         source,

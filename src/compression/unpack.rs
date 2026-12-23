@@ -30,7 +30,7 @@ pub(crate) fn decode(archive: &Path) -> crate::Result<(PathBuf, bool)> {
     zstd::stream::copy_decode(&source, temp.as_file())
         .map_err(|error| format!("not a valid zstd archive: {error}"))?;
     let complete = super::sys::copy_metadata(&source, temp.as_file())?;
-    temp.as_file().sync_all()?;
+    super::sys::sync_before_publishing(temp.as_file())?;
     super::sys::publish(temp, &dest)?;
     Ok((dest, complete))
 }

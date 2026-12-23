@@ -122,6 +122,25 @@ pub(super) fn publish(temp: NamedTempFile, dest: &Path) -> io::Result<File> {
     temp.persist_noclobber(dest).map_err(|error| error.error)
 }
 
+/// Write the bytes of `file` to the device, before anything that is written later.
+/// They are durable once [`sync_parent_dir`] returns, like the name of the file.
+#[cfg(target_vendor = "apple")]
+pub(super) fn sync_before_publishing(file: &File) -> io::Result<()> {
+    use std::os::fd::AsRawFd;
+    // SAFETY: the descriptor is open for the whole call.
+    if unsafe { libc::fcntl(file.as_raw_fd(), libc::F_BARRIERFSYNC) } == 0 {
+        return Ok(());
+    }
+    // Not every filesystem has barriers.
+    file.sync_all()
+}
+
+/// Make the bytes of `file` durable.
+#[cfg(not(target_vendor = "apple"))]
+pub(super) fn sync_before_publishing(file: &File) -> io::Result<()> {
+    file.sync_all()
+}
+
 /// Persist the names in a directory; propagate directory-open and sync errors.
 pub(super) fn sync_parent_dir(parent: &Path) -> io::Result<()> {
     File::open(parent)?.sync_all()
