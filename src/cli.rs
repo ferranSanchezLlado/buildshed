@@ -95,10 +95,10 @@ fn confirm(
 #[derive(Parser)]
 #[command(
     version,
-    about = "Preview rebuildable files. Run `buildshed clean` to delete them.",
+    about = "Prepare source trees for archival. Without a command, preview; nothing changes.",
     args_conflicts_with_subcommands = true,
     subcommand_precedence_over_arg = true,
-    after_help = "Examples:\n  buildshed                    Preview this directory\n  buildshed ~/projects         Preview another directory\n  buildshed clean ~/projects   Confirm, then delete verified outputs and stale worktrees"
+    after_help = "Examples:\n  buildshed                    Preview this directory\n  buildshed ~/projects         Preview another directory\n  buildshed clean ~/projects   Confirm, then delete verified outputs and stale worktrees\n  buildshed clean ~/projects --compress\n                               Also compress large files that cannot be rebuilt\n  buildshed restore ~/projects Unpack them, then list what to rebuild"
 )]
 struct Cli {
     #[command(subcommand)]
@@ -114,10 +114,14 @@ struct Cli {
 enum Action {
     /// Preview, confirm, then delete verified outputs and stale worktrees.
     Clean(Clean),
-    /// Restore a `.zst` archive beside itself; never replaces an existing file.
-    Unpack { file: PathBuf },
+    /// Unpack one `.zst` archive beside itself; keeps it and never replaces a file.
+    Unpack {
+        /// The archive, such as `server.log.zst`.
+        file: PathBuf,
+    },
     /// Unpack what `clean` compressed in DIR, then list what is left to rebuild.
     Restore {
+        /// The directory that `clean` was given.
         #[arg(default_value = ".", value_name = "DIR")]
         root: PathBuf,
         /// Skip the confirmation prompt.
@@ -174,7 +178,7 @@ struct ScanArgs {
     /// Keep anything modified within DUR (`12h`, `7d`, `2w`; `0` disables).
     #[arg(long, value_name = "DUR", default_value = "7d", value_parser = parse_duration)]
     older_than: Duration,
-    /// Only offer outputs of these tools (comma-separated or repeated).
+    /// Only delete outputs of these tools (comma-separated or repeated).
     #[arg(
         long,
         value_name = "TOOL",
@@ -182,7 +186,8 @@ struct ScanArgs {
         value_parser = clap::builder::PossibleValuesParser::new(crate::rules::TOOLS),
         hide_possible_values = true,
         long_help = format!(
-            "Only offer outputs of these tools (comma-separated or repeated).\n\nTools: {}",
+            "Only delete outputs of these tools (comma-separated or repeated). Large files are \
+             still listed and, with --compress, compressed.\n\nTools: {}",
             crate::rules::TOOLS.join(", ")
         )
     )]
