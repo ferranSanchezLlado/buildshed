@@ -2,8 +2,7 @@
 //!
 //! MSBuild lists every file that it wrote for a project in `obj/`, and deletes
 //! those files itself in `dotnet clean`. That list is the only evidence for
-//! `bin/`, so `bin/` has to be judged and deleted before `obj/`; path order,
-//! in which candidates are applied, does that.
+//! `bin/`, so `bin/` has to be deleted before `obj/`.
 use crate::{
     fs::{EntryKind, EntryMetadata, list::list, read_regular},
     rules::{Context, Match, directory, ends_with_ci, file, read_json, read_text},
@@ -124,7 +123,7 @@ pub(crate) fn bin(ctx: &Context<'_>) -> Option<Match> {
             && unedited(path, found, &name, sources).unwrap_or(found.modified <= built)
     };
     (!outputs.is_empty() && outputs.iter().all(rebuilt))
-        .then(|| Match::cache("dotnet build [-c Release]"))
+        .then(|| Match::cache("dotnet build [-c Release]").first())
 }
 
 /// Whether the file at `path`, `name` in `bin`, still equals the file of the

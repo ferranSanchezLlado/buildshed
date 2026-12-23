@@ -125,8 +125,7 @@ impl Plan {
                 .expect("the current output covers the remaining bytes");
             items.swap(i, last);
             items.truncate(i + 1);
-            // Back to path order: a `bin/` must go before the `obj/` that explains it.
-            items.sort_by(|a, b| a.path(root).cmp(b.path(root)));
+            self.order_candidates();
             return Ok(());
         }
         Err(format!(

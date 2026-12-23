@@ -91,8 +91,8 @@
 | `sphinx` | Built HTML documentation and its doctrees |
 | `rustup`, `vscode` | Rust toolchains and VS Code downloads inside a project |
 | `mix`, `rebar3` | Elixir and Erlang compiled apps, and Hex packages in `deps/` |
-| `node` | `node_modules/` (npm, pnpm, Bun, Deno, and Yarn including `nodeLinker: pnpm` since 4.17), project npm and Yarn caches and pnpm stores, project npm caches, Turborepo, Angular, Parcel, Next.js, Vite and bundler caches, and the outputs of web frameworks and monorepo tools above |
-| `php` | Composer `vendor/` and the PHPUnit cache, Composer `vendor/`, the PHPUnit cache and Symfony's |
+| `node` | `node_modules/` (npm, pnpm, Bun, Deno, and Yarn including `nodeLinker: pnpm` since 4.17), project npm and Yarn caches and pnpm stores, Turborepo, Angular, Parcel, Next.js, Vite and bundler caches, and the outputs of web frameworks and monorepo tools above |
+| `php` | Composer `vendor/`, the PHPUnit cache and Symfony's |
 | `python` | Virtualenvs, `__pycache__/`, pytest, mypy and Ruff caches, pip wheel caches, tox and nox environments |
 | `r` | `*.Rcheck/` |
 | `ruby` | Installed bundles, Jekyll and Bootsnap caches |
