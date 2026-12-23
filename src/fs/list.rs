@@ -4,11 +4,11 @@
 //! visited, so open handles do not grow with depth.
 //!
 //! macOS returns names and metadata together from `getattrlistbulk`, which
-//! avoids one path lookup per file. For a mount point that call describes the
-//! covered directory, so directories are always read again by path: that is
-//! what reveals a filesystem boundary. Only APFS is trusted with the call: for
-//! filesystems without it, the kernel substitutes a version that silently leaves
-//! out entries it cannot read. Everything else is read entry by entry.
+//! avoids one path lookup per entry. For a mount point that call describes the
+//! covered directory, but says so; it is read again by path, which reveals the
+//! filesystem boundary. Only APFS is trusted with the call: for filesystems
+//! without it, the kernel substitutes a version that silently leaves out
+//! entries it cannot read. Everything else is read entry by entry.
 
 use super::EntryMetadata;
 use rayon::prelude::*;
@@ -113,6 +113,7 @@ mod bulk {
 
     // Object types from <sys/vnode.h>.
     const VREG: u32 = 1;
+    const VDIR: u32 = 2;
     const VLNK: u32 = 5;
 
     /// From <sys/attr.h>; missing in `libc`.
@@ -150,7 +151,7 @@ mod bulk {
             reserved: 0,
             commonattr: libc::ATTR_CMN_RETURNED_ATTRS | ATTR_CMN_ERROR | COMMON,
             volattr: 0,
-            dirattr: 0,
+            dirattr: libc::ATTR_DIR_MOUNTSTATUS,
             fileattr: libc::ATTR_FILE_DATALENGTH,
             forkattr: 0,
         };
@@ -207,13 +208,13 @@ mod bulk {
     }
 
     /// Decode one entry; `None` means the record is malformed. Metadata is
-    /// left out for a directory and whenever an attribute is missing.
+    /// left out for a mount point and whenever an attribute is missing.
     fn parse(entry: &[u8]) -> Option<(std::ffi::OsString, Option<EntryMetadata>)> {
         let mut fields = Record(entry);
         let _length = fields.u32()?;
         // `attribute_set_t`: the attributes this entry actually returned.
-        let [common, _, _, file, _] = [(); 5].map(|()| fields.u32());
-        let (common, file) = (common?, file?);
+        let [common, _, dir, file, _] = [(); 5].map(|()| fields.u32());
+        let (common, dir, file) = (common?, dir?, file?);
         let failed = common & ATTR_CMN_ERROR != 0 && fields.u32()? != 0;
         if common & libc::ATTR_CMN_NAME == 0 {
             return None;
@@ -233,6 +234,9 @@ mod bulk {
         let kind = match kind {
             VREG if file & libc::ATTR_FILE_DATALENGTH != 0 => {
                 EntryKind::File(fields.i64()?.cast_unsigned())
+            }
+            VDIR if dir & libc::ATTR_DIR_MOUNTSTATUS != 0 && fields.u32()? == 0 => {
+                EntryKind::Directory
             }
             VLNK => EntryKind::Symlink,
             _ => return Some((name, None)),
