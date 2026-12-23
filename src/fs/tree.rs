@@ -173,16 +173,10 @@ fn directory_size(dir: &Path, metadata: &EntryMetadata, kind: TreeKind) -> io::R
 /// FetchContent to download them, and scikit-build to probe the linker. The
 /// first bytes of the file must say so. Dune copies those of the project.
 fn generated_manifest(dir: &Path, name: &OsStr) -> bool {
-    use std::io::Read;
     if dir.ancestors().any(dune_context) {
         return true;
     }
-    let start = || {
-        let mut start = Vec::new();
-        crate::fs::open_regular(&dir.join(name))
-            .and_then(|file| file.take(2048).read_to_end(&mut start))
-            .map_or(Vec::new(), |_| start)
-    };
+    let start = || rules::file::read_prefix(&dir.join(name), 2048).unwrap_or_default();
     if name == "Makefile" {
         return start().starts_with(b"# CMAKE generated file: DO NOT EDIT!");
     }

@@ -133,7 +133,7 @@ fn ninja_deps(path: &Path) -> bool {
 }
 
 /// Reads up to `max` leading bytes of a regular file.
-pub(super) fn read_prefix(path: &Path, max: usize) -> Option<Vec<u8>> {
+pub(crate) fn read_prefix(path: &Path, max: usize) -> Option<Vec<u8>> {
     let mut bytes = Vec::new();
     crate::fs::open_regular(path)
         .ok()?

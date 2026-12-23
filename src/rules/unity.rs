@@ -1,7 +1,10 @@
 //! What the Unity editor derives from a project's assets.
-use super::{Context, Match, all, directory, file, holds, jvm::is_android_release, read_text};
-use crate::{fs::open_regular, protection::Protection};
-use std::{io::Read, path::Path};
+use super::{
+    Context, Match, all, directory, file, file::read_prefix, holds, jvm::is_android_release,
+    read_text,
+};
+use crate::protection::Protection;
+use std::path::Path;
 
 /// Matches a project's `Library`, by the asset databases of Unity 2019.3 and
 /// later. Kept while the editor has the project open; on Windows, the databases
@@ -31,9 +34,8 @@ pub(super) fn recognize(ctx: &Context<'_>) -> Option<Match> {
 
 /// Tests for the first page of an LMDB database: its magic follows the page header.
 fn lmdb(path: &Path) -> bool {
-    let mut start = [0; 20];
-    open_regular(path).is_ok_and(|mut file| file.read_exact(&mut start).is_ok())
-        && start[16..] == 0xBEEF_C0DE_u32.to_le_bytes()
+    read_prefix(path, 20)
+        .is_some_and(|start| start.get(16..) == Some(&0xBEEF_C0DE_u32.to_le_bytes()[..]))
 }
 
 #[cfg(test)]

@@ -1078,11 +1078,7 @@ pub(crate) fn marker(dir: &Path, name: &str) -> bool {
 
 /// Tests whether the regular file at `path` begins with `text`.
 fn begins_with(path: &Path, text: &[u8]) -> bool {
-    use std::io::Read;
-    let mut start = Vec::new();
-    crate::fs::open_regular(path)
-        .and_then(|file| file.take(text.len() as u64).read_to_end(&mut start))
-        .is_ok_and(|_| start == text)
+    file::read_prefix(path, text.len()).is_some_and(|start| start == text)
 }
 
 /// Returns true if any [`marker`] exists beneath `dir`.
