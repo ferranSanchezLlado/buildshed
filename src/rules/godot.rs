@@ -1,32 +1,29 @@
 //! Assets that the Godot 4 editor imported.
-use super::{Context, Match, file, lower_hex, read_text};
-use std::path::Path;
+use super::{Context, Match, begins_with, file, lower_hex};
+use crate::fs::list::{Entry, list};
 
 /// Matches `.godot/imported`, never the rest of `.godot`, which holds export
 /// credentials and the state of the editor.
 ///
 /// Godot names each file `<asset>-<MD5 of its path>.<extension>`, and records in
-/// an `.md5` beside it what it was made from. Any other file keeps the directory.
+/// an `.md5` beside it what it was made from. Any other entry keeps the directory.
 pub(super) fn recognize(ctx: &Context<'_>) -> Option<Match> {
     let project = ctx.project(&[".godot"])?;
-    (ctx.name == "imported" && file(project, "project.godot") && imported(ctx.output)?)
-        .then(|| Match::build("godot --headless --import"))
-}
-
-fn imported(output: &Path) -> Option<bool> {
-    let mut recorded = false;
-    for entry in std::fs::read_dir(output).ok()? {
-        let name = entry.ok()?.file_name().into_string().ok()?;
-        let (hash, extension) = name.rsplit_once('-')?.1.split_once('.')?;
-        if !lower_hex(hash.as_bytes(), 32) {
-            return None;
-        }
-        recorded = recorded
-            || extension == "md5"
-                && read_text(&output.join(&name), 1024)
-                    .is_some_and(|text| text.starts_with("source_md5=\""));
+    if ctx.name != "imported" || !file(project, "project.godot") {
+        return None;
     }
-    Some(recorded)
+    let imported = |entry: &Entry| {
+        let name = entry.name.to_str()?;
+        let (asset, rest) = name.rsplit_once('-')?;
+        let (hash, _) = rest.split_once('.')?;
+        let record = ctx.output.join(format!("{asset}-{hash}.md5"));
+        let is_file = entry.metadata.as_ref().ok()?.kind.is_file();
+        Some(is_file && lower_hex(hash.as_bytes(), 32) && begins_with(&record, b"source_md5=\""))
+    };
+    let entries = list(ctx.output).ok()?;
+    (!entries.is_empty() && entries.iter().all(|entry| imported(entry) == Some(true))).then(|| {
+        Match::build("godot --headless --import (before Godot 4.3: open the project in the editor)")
+    })
 }
 
 #[cfg(test)]
@@ -51,7 +48,13 @@ mod tests {
         fs::write(asset.with_added_extension("md5"), "source_md5=\"bd9f\"\n").unwrap();
         assert!(found(&output));
         assert!(!found(&state));
-        fs::write(output.join("hand-painted.png"), "").unwrap();
+        let unrelated = format!("backup-{}.zip", "0".repeat(32));
+        for foreign in ["hand-painted.png", &unrelated] {
+            fs::write(output.join(foreign), "").unwrap();
+            assert!(!found(&output), "{foreign}");
+            fs::remove_file(output.join(foreign)).unwrap();
+        }
+        fs::create_dir(asset.with_added_extension("d")).unwrap();
         assert!(!found(&output));
     }
 }
