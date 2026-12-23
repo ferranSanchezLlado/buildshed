@@ -169,7 +169,9 @@ fn generated_manifest(dir: &Path, name: &OsStr) -> bool {
 /// Dune deletes whatever else it finds there, but nothing elsewhere in `_build`.
 fn dune_context(dir: &Path) -> bool {
     (dir.ends_with("_build/default") || dir.ends_with("_build/install"))
-        && dir.parent().is_some_and(|build| rules::file(build, ".db"))
+        && dir
+            .parent()
+            .is_some_and(|build| rules::marker(build, ".db=DUNE-"))
 }
 
 /// Whether `dir/name` is what Dune writes to stop Git and Mercurial from looking

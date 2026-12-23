@@ -38,3 +38,16 @@ fn dune_copies_and_guards_do_not_protect_its_build_but_other_projects_do() {
     }
     assert_eq!(candidates(root), [Path::new("_build")]);
 }
+
+#[test]
+fn a_project_in_a_directory_named_like_dunes_is_protected() {
+    let temp = tempfile::tempdir().unwrap();
+    let project = temp.path().join("_build/default");
+    let build = project.join("build");
+    write(&project.join("CMakeLists.txt"), "");
+    write(&build.join("CMakeCache.txt"), "");
+    write(&temp.path().join("_build/.db"), "SQLite format 3\0");
+    assert_eq!(candidates(temp.path()), [Path::new("_build/default/build")]);
+    write(&build.join("mine/CMakeLists.txt"), "project(mine)");
+    assert!(candidates(temp.path()).is_empty());
+}

@@ -1038,7 +1038,7 @@ fn read_json(path: &Path, limit: u64) -> Option<serde_json::Value> {
 /// Tests for a regular file beneath `dir`, or a directory when `name` ends in `/`.
 /// In `NAME=TEXT` the file must also begin with `TEXT`; a component `*SUFFIX`
 /// stands for every name that ends in `SUFFIX`.
-fn marker(dir: &Path, name: &str) -> bool {
+pub(crate) fn marker(dir: &Path, name: &str) -> bool {
     let end = name.find(['/', '=']).unwrap_or(name.len());
     let (component, rest) = name.split_at(end);
     let matches = |path: &Path| {
