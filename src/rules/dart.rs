@@ -1,7 +1,8 @@
 //! Dart and Flutter package state, Flutter and build-runner output, and test caches.
 use super::{
-    Context, Match, any, directory, ends_with_ci, file, holds, jvm::is_android_release, layout,
-    lower_hex,
+    Context, Match, any, directory, ends_with_ci, file, holds,
+    jvm::{is_android_release, lies_in},
+    layout, lower_hex,
 };
 use crate::{fs::read_regular, protection::Protection};
 use std::{ffi::OsStr, path::Path};
@@ -59,9 +60,7 @@ fn is_build_id(path: &Path) -> bool {
 /// Apple or desktop release, an archive for a store, and the symbols that read
 /// crash reports. A release for the web leaves nothing of the kind.
 fn is_release(path: &Path, output: &Path) -> bool {
-    let dirs = path.parent().and_then(|dir| dir.strip_prefix(output).ok());
-    let named = |name: &OsStr| {
-        let name = name.to_string_lossy().to_ascii_lowercase();
+    let named = |name: &str| {
         name.starts_with("release")
             || [".xcarchive", ".dsym", "release"]
                 .iter()
@@ -72,7 +71,7 @@ fn is_release(path: &Path, output: &Path) -> bool {
     is_android_release(path)
         || ends_with_ci(file, ".ipa")
         || ends_with_ci(file, ".symbols") && !ends_with_ci(file, ".js.symbols")
-        || dirs.is_some_and(|dirs| dirs.iter().any(named))
+        || lies_in(path, output, named)
 }
 
 /// Checks for a Flutter test kernel cache file in the expected build subdirectory.

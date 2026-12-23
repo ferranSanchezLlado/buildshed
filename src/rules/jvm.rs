@@ -54,7 +54,13 @@ pub(super) fn gradle(ctx: &Context<'_>) -> Option<Match> {
             || any(ctx.parent, &["*.gradle", "*.gradle.kts"])
                 && owner(ctx.parent, ctx.scope, GRADLE_SETTINGS).is_some()))
     .then(|| {
-        let released = holds(&ctx.output.join("outputs"), is_android_release, 4);
+        // Kotlin/Native links into `bin/iosArm64/releaseFramework` and the like.
+        let symbols = |path: &Path| {
+            lies_in(path, ctx.output, |dir| dir.starts_with("release"))
+                && lies_in(path, ctx.output, |dir| dir.ends_with(".dsym"))
+        };
+        let released = holds(&ctx.output.join("outputs"), is_android_release, 4)
+            || holds(&ctx.output.join("bin"), symbols, 4);
         Match::build("use the project's Gradle build task")
             .protected_if(released, Protection::ReleaseBuild)
     })
@@ -81,6 +87,15 @@ pub(super) fn is_android_release(path: &Path) -> bool {
         || ends_with_ci(name, ".apk")
         || ends_with_ci(name, ".aab"))
         && !debug
+}
+
+/// Tests the names of the directories from `output` to `path`, in lower case.
+pub(super) fn lies_in(path: &Path, output: &Path, named: impl Fn(&str) -> bool) -> bool {
+    let dirs = path.parent().and_then(|dir| dir.strip_prefix(output).ok());
+    dirs.is_some_and(|dirs| {
+        dirs.iter()
+            .any(|dir| named(&dir.to_string_lossy().to_ascii_lowercase()))
+    })
 }
 
 /// Matches an sbt meta-build's `project/target` beside `build.properties`,
@@ -184,6 +199,15 @@ mod tests {
         fs::create_dir_all(output.join("intermediates")).unwrap();
         fs::write(project.path().join("build.gradle"), "").unwrap();
         for (path, expected) in [
+            (
+                "../bin/iosArm64/debugFramework/App.framework.dSYM/Contents/Info.plist",
+                None,
+            ),
+            (
+                "../bin/iosArm64/releaseFramework/App.framework.dSYM/Contents/Info.plist",
+                Some(Protection::ReleaseBuild),
+            ),
+            ("../bin/linuxX64/releaseExecutable/app.kexe", None),
             ("apk/debug/app-debug.apk", None),
             (
                 "apk/androidTest/free/debug/app-free-debug-androidTest.apk",
@@ -224,7 +248,7 @@ mod tests {
                 .unwrap()
                 .unwrap();
             assert_eq!(found.rule.protection, expected, "{path:?}");
-            fs::remove_dir_all(output.join("outputs")).unwrap();
+            fs::remove_file(&path).unwrap();
         }
     }
 }
