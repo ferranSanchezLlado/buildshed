@@ -1,7 +1,7 @@
 //! Meson build directories under any name, by what their introspection records.
 use crate::fs::{EntryMetadata, tree};
 use crate::protection::Protection;
-use crate::rules::{Context, Match, ancestors_in_scope, file, plain, read_json, read_text};
+use crate::rules::{Context, Match, ancestors_in_scope, file, plain, read_json, read_text, remote};
 use sha2::{Digest, Sha256};
 use std::path::Path;
 
@@ -52,19 +52,26 @@ pub(in crate::rules) fn subproject(ctx: &Context<'_>) -> Option<Match> {
         if wrap.contains("[wrap-redirect]") && wrap.contains(&format!("{}/", ctx.name)) {
             return None;
         }
+        let downloaded = |line: &str| {
+            line.split_once('=')
+                .is_some_and(|(key, url)| key.trim() == "source_url" && remote(url.trim()))
+        };
         unpacked |= wrap.contains("[wrap-file]")
-            && wrap.contains("source_url")
+            && wrap.lines().any(downloaded)
             && hash.trim_end() == format!("{:x}", Sha256::digest(&wrap));
+    }
+    if !unpacked {
+        return None;
     }
     let written = EntryMetadata::read(&stamp).ok()?.modified;
     let unmodified = matches!(
         tree::tree_size(ctx.output, tree::TreeKind::Contents),
         Ok(tree::Measurement::Bytes(size)) if size.newest <= written
     );
-    unpacked.then(|| {
+    Some(
         Match::cache("meson subprojects download")
-            .protected_if(!unmodified, Protection::ModifiedDependency)
-    })
+            .protected_if(!unmodified, Protection::ModifiedDependency),
+    )
 }
 
 #[cfg(test)]
@@ -159,5 +166,16 @@ mod tests {
         let redirect = "[wrap-redirect]\nfilename = glib-2.90.0/subprojects/pcre2.wrap\n";
         fs::write(subprojects.join("pcre2.wrap"), redirect).unwrap();
         assert_eq!(found(), None);
+        fs::remove_file(subprojects.join("pcre2.wrap")).unwrap();
+        for (url, matches) in [
+            ("ftp://example.com/a", true),
+            ("file:///home/me/a", false),
+            ("/home/me/a", false),
+        ] {
+            let wrap = wrap.replace("https://example.com/a", url);
+            fs::write(subprojects.join("glib.wrap"), &wrap).unwrap();
+            fs::write(&stamp, format!("{:x}", Sha256::digest(&wrap))).unwrap();
+            assert_eq!(found().is_some(), matches, "{url}");
+        }
     }
 }

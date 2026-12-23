@@ -955,6 +955,15 @@ fn plain(path: &Path) -> &Path {
         .map_or(path, Path::new)
 }
 
+/// Whether a tool downloads `url` from elsewhere, not from a local path, whose
+/// copy here may be the last.
+fn remote(url: &str) -> bool {
+    let local = url
+        .get(..5)
+        .is_some_and(|scheme| scheme.eq_ignore_ascii_case("file:"));
+    url.contains("://") && !local || url.starts_with("git@")
+}
+
 /// Yields `start` and its ancestors while they remain within `scope`, inclusive.
 fn ancestors_in_scope<'a>(start: &'a Path, scope: &Path) -> impl Iterator<Item = &'a Path> {
     start

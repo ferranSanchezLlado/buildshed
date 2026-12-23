@@ -3,6 +3,7 @@ use crate::fs::EntryMetadata;
 use crate::protection::Protection;
 use crate::rules::{
     Context, Match, any, file, holds, layout, plain, plain_relative, read_text, regular_relative,
+    remote,
 };
 use crate::vcs::worktrees::untouched_clone;
 use std::{path::Path, time::SystemTime};
@@ -120,9 +121,7 @@ fn origin(build: &Path, record: &str, key: &str, source: &Path) -> Option<String
     let text = read_text(&build.join(record), 64 * 1024)?;
     let value = |key| text.lines().find_map(|line| line.strip_prefix(key));
     let origin = value(key)?;
-    let remote =
-        origin.contains("://") && !origin.starts_with("file:") || origin.starts_with("git@");
-    (remote && Path::new(value("source_dir=")?) == plain(source)).then(|| origin.to_owned())
+    (remote(origin) && Path::new(value("source_dir=")?) == plain(source)).then(|| origin.to_owned())
 }
 
 #[cfg(test)]
