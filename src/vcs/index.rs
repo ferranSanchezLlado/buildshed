@@ -37,10 +37,7 @@ impl TrackedPaths {
             return None;
         }
         let end = index.len().checked_sub(20)?;
-        let Self {
-            mut names,
-            mut paths,
-        } = Self::default();
+        let (mut names, mut paths) = (Vec::new(), Vec::<Range<usize>>::new());
         let mut at = 12;
         for _ in 0..number(8)? {
             let flags = u16::from_be_bytes(*index.get(at + 60..)?.first_chunk()?);
@@ -96,12 +93,7 @@ impl TrackedPaths {
 
     /// Test whether `key` exactly matches a tracked path or is its directory prefix.
     pub(super) fn contains(&self, key: &[u8]) -> bool {
-        if self.paths.is_empty() {
-            return false;
-        }
-        let mut folded = Vec::with_capacity(key.len() + 1);
-        folded.extend_from_slice(key);
-        folded.make_ascii_lowercase();
+        let mut folded = key.to_ascii_lowercase();
         if self
             .paths
             .binary_search_by(|path| self.names[path.clone()].cmp(&folded))
