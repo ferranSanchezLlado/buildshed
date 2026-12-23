@@ -77,7 +77,7 @@
 |---|---|
 | `autoconf` | `autom4te.cache/` |
 | `bazel`, `buck2`, `cabal`, `cmake`, `dune`, `elm`, `fpm`, `gleam`, `lean`, `leiningen`, `meson`, `mill`, `purescript`, `rescript`, `shadow-cljs`, `stack`, `waf`, `xcode`, `xmake`, `msbuild`, `zig` | The build outputs above, and Lean toolchains |
-| `cargo` | `target/`, a configured target directory, or the intermediate cache of a split build. Without an ordinary build, also a tagged target directory within `target/`, such as `llvm-cov-target/` or that of `cargo fuzz coverage` |
+| `cargo` | `target/`, a configured target directory, or the intermediate cache of a split build. Without an ordinary build, also a tagged target directory within `target/`, such as `llvm-cov-target/` or that of `cargo fuzz coverage`, which only the same tool brings back |
 | `cdk`, `cocoapods`, `pixi`, `platformio`, `vcpkg` | The outputs above |
 | `dart` | `.dart_tool/`, also of workspace members, Flutter `build/`, build_runner and Flutter test caches |
 | `dotnet` | Restored `obj/`, and `bin/` |

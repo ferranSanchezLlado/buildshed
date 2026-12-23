@@ -1,6 +1,8 @@
 //! Output directories relocated by the project's own tool configuration.
 
-use crate::common::{buildshed, candidate_paths, candidates, cargo_project, jsonl, ok, write};
+use crate::common::{
+    buildshed, candidate_paths, candidates, cargo_project, jsonl, ok, run_ok, write,
+};
 use std::{fs, path::Path};
 use tempfile::tempdir;
 
@@ -54,6 +56,7 @@ fn a_target_directory_of_its_own_within_target_needs_cargos_tag() {
     assert!(candidates(root).is_empty());
     cargo_created(&root.join(coverage));
     assert_eq!(candidates(root), [coverage]);
+    assert!(run_ok("scan", root, &[]).contains("cargo llvm-cov"));
     // An ordinary build takes all of it.
     write(&root.join("target/.rustc_info.json"), "{}");
     assert_eq!(candidates(root), [Path::new("target")]);

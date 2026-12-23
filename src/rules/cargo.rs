@@ -24,6 +24,7 @@ pub(super) fn recognize(ctx: &Context<'_>) -> Option<Match> {
     let project = owner(ctx.parent, ctx.scope, &["Cargo.toml"])?;
     let build = config(project)?.build;
     let target = output_dir(project, build.target_dir.as_deref().unwrap_or("target"))?;
+    let mut hint = "cargo build [--release]";
     let expected = if let Some(build_dir) = build.build_dir {
         // A stray .rustc_info.json alone is not evidence of a split cache.
         // Cargo 1.100 no longer writes `deps/` or `.fingerprint/` here.
@@ -48,9 +49,15 @@ pub(super) fn recognize(ctx: &Context<'_>) -> Option<Match> {
         {
             return None;
         }
-        if nested { ctx.output.into() } else { target }
+        if nested {
+            hint =
+                "rerun the Cargo tool that made it, such as cargo llvm-cov or cargo fuzz coverage";
+            ctx.output.into()
+        } else {
+            target
+        }
     };
-    (expected == ctx.output).then(|| Match::build("cargo build [--release]"))
+    (expected == ctx.output).then(|| Match::build(hint))
 }
 
 /// Detects Cargo's own bookkeeping: rustc metadata or one complete profile.
