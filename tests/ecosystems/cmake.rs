@@ -96,6 +96,27 @@ fn a_cloned_dependency_goes_with_the_build_only_if_nothing_else_is_in_it() {
     }
     write(&record, text);
     assert!(offered());
+    // What only this clone has, beside its history. The last case leaves its directory.
+    let git_dir = root.join(SOURCE).join(".git");
+    for (path, text) in [
+        ("hooks/pre-commit", "#!/bin/sh\n"),
+        ("info/exclude", "# mine\n*.local\n"),
+        ("info/attributes", "*.c diff=mine\n"),
+        ("modules/sub/HEAD", ""),
+    ] {
+        let (path, before) = (git_dir.join(path), fs::read(git_dir.join(path)).ok());
+        write(&path, text);
+        assert!(!offered(), "{path:?}");
+        match before {
+            Some(before) => write(&path, before),
+            None => fs::remove_file(&path).unwrap(),
+        }
+    }
+    fs::remove_dir_all(git_dir.join("modules")).unwrap();
+    git(&git_dir.join("objects"), &["init", "--bare", "mine"]);
+    assert!(!offered());
+    fs::remove_dir_all(git_dir.join("objects/mine")).unwrap();
+    assert!(offered());
     // A checkout that CMake knows nothing of.
     git(&root.join(BUILD), &["init", "mine"]);
     assert!(!offered());

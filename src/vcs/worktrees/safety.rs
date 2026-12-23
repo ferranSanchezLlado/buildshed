@@ -23,13 +23,12 @@ pub(super) fn is_safe(candidate: &Candidate) -> Result<bool> {
 }
 
 /// Return whether `checkout` is a clone of `repository` that holds nothing else:
-/// no change, no submodule, no linked worktree, and nothing its remote did not have.
+/// no change, no submodule, no linked worktree, no hook or exclude rule, and nothing
+/// its remote did not have.
 pub(crate) fn untouched_clone(checkout: &Path, repository: &str) -> Result<bool> {
     let git_dir = checkout.join(".git");
     // Checked first: without a repository here, Git would answer for one above.
-    if !git_marker(checkout)?.is_some_and(|marker| marker.is_dir())
-        || present(&git_dir.join("worktrees"))?
-    {
+    if !git_marker(checkout)?.is_some_and(|marker| marker.is_dir()) || !as_cloned(&git_dir)? {
         return Ok(false);
     }
     // Commits, stashes and resets all leave an entry, and none is older than the clone's.
@@ -62,6 +61,43 @@ pub(crate) fn untouched_clone(checkout: &Path, repository: &str) -> Result<bool>
         )?)
 }
 
+/// Accept only what Git writes for a clone that is not in use, and from its templates.
+fn as_cloned(git_dir: &Path) -> Result<bool> {
+    const CLONED: &[&str] = &[
+        "FETCH_HEAD",
+        "HEAD",
+        "branches",
+        "config",
+        "description",
+        "hooks",
+        "index",
+        "info",
+        "logs",
+        "objects",
+        "packed-refs",
+        "refs",
+        "shallow",
+    ];
+    let (hooks, info) = (git_dir.join("hooks"), git_dir.join("info"));
+    let exclude = info.join("exclude");
+    let rule = |line: &str| !line.trim().is_empty() && !line.starts_with('#');
+    // Some systems install Git without its templates.
+    Ok(holds_only(git_dir, |name| CLONED.contains(&name))?
+        && (!present(&hooks)? || holds_only(&hooks, |name| name.ends_with(".sample"))?)
+        && (!present(&info)? || holds_only(&info, |name| matches!(name, "exclude" | "refs"))?)
+        && (!present(&exclude)? || !std::fs::read_to_string(exclude)?.lines().any(rule)))
+}
+
+/// Whether every entry of `dir` has an `expected` name.
+fn holds_only(dir: &Path, expected: impl Fn(&str) -> bool) -> Result<bool> {
+    for entry in std::fs::read_dir(dir)? {
+        if !entry?.file_name().to_str().is_some_and(&expected) {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
 /// Accept only what Git writes for an idle linked worktree: removal deletes this
 /// directory too, and Git's status does not look at it. Anything else is a lock,
 /// an operation in progress, private configuration, or someone's own file.
@@ -77,13 +113,7 @@ fn only_idle_metadata(git_dir: &Path) -> Result<bool> {
         "logs",
         "refs",
     ];
-    for entry in std::fs::read_dir(git_dir)? {
-        let name = entry?.file_name();
-        if !IDLE.iter().any(|known| name == *known) {
-            return Ok(false);
-        }
-    }
-    Ok(true)
+    holds_only(git_dir, |name| IDLE.contains(&name))
 }
 
 /// Reject a checkout with sparse checkout enabled in its configuration.

@@ -222,7 +222,6 @@ fn entry_size(
             let path = dir.join(name);
             let kind = match kind {
                 TreeKind::Download if cloned => TreeKind::DownloadGit,
-                TreeKind::LinkedCheckoutRoot | TreeKind::Download => TreeKind::Contents,
                 TreeKind::BuildOutput => match rules::native::cmake::download(&path) {
                     Some(Download::Clone) => TreeKind::Download,
                     Some(Download::Archive(unpacked)) => {
@@ -236,7 +235,7 @@ fn entry_size(
                     }
                     None => kind,
                 },
-                kind => kind,
+                _ => TreeKind::Contents,
             };
             return directory_size(&path, &metadata, kind);
         }
