@@ -354,7 +354,7 @@ fn an_archive_that_git_would_show_is_added_to_the_exclude_file() {
 }
 
 #[test]
-#[cfg(unix)]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 fn a_linked_exclude_file_is_not_changed_and_keeps_the_source() {
     let tmp = tempdir().unwrap();
     let root = tmp.path().join("root");
@@ -362,19 +362,33 @@ fn a_linked_exclude_file_is_not_changed_and_keeps_the_source() {
     git(&root, &["init", "-q"]);
     fs::write(root.join(".gitignore"), "*.log\n").unwrap();
     seeded(&root.join("a.log"));
-    let (exclude, outside) = (root.join(".git/info/exclude"), tmp.path().join("outside"));
+    let (info, outside) = (root.join(".git/info"), tmp.path().join("outside"));
+    let exclude = info.join("exclude");
     fs::rename(&exclude, &outside).unwrap();
     let before = fs::read(&outside).unwrap();
-    for link in [
-        |from: &Path, to: &Path| std::os::unix::fs::symlink(from, to).unwrap(),
-        |from: &Path, to: &Path| fs::hard_link(from, to).unwrap(),
-    ] {
-        link(&outside, &exclude);
+    let kept = |outside: &Path| {
         let report = run_ok("clean", &root, COMPRESS);
         assert!(report.contains("NOT COMPRESSED  \"a.log\""), "{report}");
         assert!(root.join("a.log").exists() && !root.join("a.log.zst").exists());
-        assert_eq!(fs::read(&outside).unwrap(), before);
+        assert_eq!(fs::read(outside).unwrap(), before);
+    };
+    fs::hard_link(&outside, &exclude).unwrap();
+    kept(&outside);
+    fs::remove_file(&exclude).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::symlink;
+        symlink(&outside, &exclude).unwrap();
+        kept(&outside);
         fs::remove_file(&exclude).unwrap();
+        // The directory itself is a link.
+        let elsewhere = tmp.path().join("info");
+        fs::rename(&info, &elsewhere).unwrap();
+        fs::copy(&outside, elsewhere.join("exclude")).unwrap();
+        symlink(&elsewhere, &info).unwrap();
+        kept(&elsewhere.join("exclude"));
+        fs::remove_file(&info).unwrap();
+        fs::create_dir(&info).unwrap();
     }
     // An absent one is created.
     run_ok("clean", &root, COMPRESS);

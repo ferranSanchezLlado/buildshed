@@ -13,6 +13,10 @@ pub(crate) fn exclude(root: &Path, archives: impl Iterator<Item = PathBuf>) -> R
     let output = git(root, &["rev-parse", "--git-path", "info/exclude"], None)?;
     let file = output.stdout.strip_suffix(b"\n").and_then(git_path);
     let file = root.join(file.ok_or("Git does not name the file")?);
+    let info = file.parent().unwrap_or(root);
+    if !info.symlink_metadata()?.is_dir() {
+        return Err(format!("{info:?} is a link").into());
+    }
     // The last line may lack its end.
     let mut lines = vec![b'\n'];
     for archive in archives {
@@ -31,6 +35,6 @@ pub(crate) fn exclude(root: &Path, archives: impl Iterator<Item = PathBuf>) -> R
     // Half a line could match a whole directory.
     written.inspect_err(|_| _ = out.set_len(length))?;
     #[cfg(unix)]
-    std::fs::File::open(file.parent().unwrap_or(root))?.sync_all()?;
+    std::fs::File::open(info)?.sync_all()?;
     Ok(())
 }

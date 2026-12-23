@@ -4,6 +4,7 @@
 //! that cannot round-trip.
 
 use super::eligible::Stamp;
+use crate::fs::handle_info as info;
 use std::{
     fs::{self, File},
     io,
@@ -17,9 +18,9 @@ use windows_sys::Win32::{
     Foundation::{HANDLE, NTSTATUS},
     Storage::FileSystem::{
         FILE_ATTRIBUTE_ARCHIVE, FILE_ATTRIBUTE_NORMAL, FILE_BASIC_INFO, FILE_FLAG_BACKUP_SEMANTICS,
-        FILE_FLAG_OPEN_REPARSE_POINT, FILE_ID_INFO, FILE_INFO_BY_HANDLE_CLASS, FILE_SHARE_DELETE,
-        FILE_SHARE_READ, FILE_SHARE_WRITE, FILE_STANDARD_INFO, FileBasicInfo, FileIdInfo,
-        FileStandardInfo, GetFileInformationByHandleEx,
+        FILE_FLAG_OPEN_REPARSE_POINT, FILE_ID_INFO, FILE_SHARE_DELETE, FILE_SHARE_READ,
+        FILE_SHARE_WRITE, FILE_STANDARD_INFO, FileBasicInfo, FileIdInfo, FileStandardInfo,
+        GetFileInformationByHandleEx,
     },
     System::IO::IO_STATUS_BLOCK,
 };
@@ -46,24 +47,6 @@ pub(super) fn eligible_stamp(path: &Path) -> io::Result<Option<Stamp>> {
 /// No portable directory sync on Windows; publication relies on write-through.
 pub(super) fn sync_parent_dir(_: &Path) -> io::Result<()> {
     Ok(())
-}
-
-/// Reads one fixed-size `GetFileInformationByHandleEx` structure.
-fn info<T>(handle: HANDLE, class: FILE_INFO_BY_HANDLE_CLASS) -> io::Result<T> {
-    let mut value = std::mem::MaybeUninit::<T>::uninit();
-    let ok = unsafe {
-        GetFileInformationByHandleEx(
-            handle,
-            class,
-            value.as_mut_ptr().cast(),
-            std::mem::size_of::<T>() as u32,
-        )
-    };
-    if ok == 0 {
-        return Err(io::Error::last_os_error());
-    }
-    // SAFETY: a successful call initialized the requested fixed-size structure.
-    Ok(unsafe { value.assume_init() })
 }
 
 /// Require a single unnamed stream. A fixed buffer is sufficient to detect

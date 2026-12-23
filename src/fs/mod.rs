@@ -326,7 +326,15 @@ pub(crate) fn open_append(path: &Path) -> io::Result<File> {
     }
     let file = File::options().create(true).append(true).open(path)?;
     #[cfg(unix)]
-    if file.metadata()?.nlink() != 1 {
+    let links = file.metadata()?.nlink();
+    #[cfg(windows)]
+    let links = {
+        use std::os::windows::io::AsRawHandle;
+        use windows_sys::Win32::Storage::FileSystem::{FILE_STANDARD_INFO, FileStandardInfo};
+        handle_info::<FILE_STANDARD_INFO>(file.as_raw_handle().cast(), FileStandardInfo)?
+            .NumberOfLinks
+    };
+    if links != 1 {
         return Err(io::Error::other("another file is hard-linked to it"));
     }
     Ok(file)
@@ -345,6 +353,29 @@ pub(crate) fn open_reparse_point(path: &Path) -> io::Result<File> {
         .share_mode(FILE_SHARE_READ | FILE_SHARE_DELETE)
         .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS)
         .open(path)
+}
+
+/// Reads one fixed-size `GetFileInformationByHandleEx` structure.
+#[cfg(windows)]
+pub(crate) fn handle_info<T>(
+    handle: windows_sys::Win32::Foundation::HANDLE,
+    class: windows_sys::Win32::Storage::FileSystem::FILE_INFO_BY_HANDLE_CLASS,
+) -> io::Result<T> {
+    use windows_sys::Win32::Storage::FileSystem::GetFileInformationByHandleEx;
+    let mut value = std::mem::MaybeUninit::<T>::uninit();
+    let ok = unsafe {
+        GetFileInformationByHandleEx(
+            handle,
+            class,
+            value.as_mut_ptr().cast(),
+            std::mem::size_of::<T>() as u32,
+        )
+    };
+    if ok == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: a successful call initialized the requested fixed-size structure.
+    Ok(unsafe { value.assume_init() })
 }
 
 /// Read a complete metadata file only if it fits the budget and its length stays stable.
