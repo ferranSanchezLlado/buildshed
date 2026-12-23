@@ -121,12 +121,13 @@ fn members_of_a_workspace_go_before_the_state_file_that_names_them() {
             Path::new("packages/a/node_modules"),
         );
         assert_eq!(candidates(root), [member, outer], "{state}");
-        if state != ".yarn-integrity" {
-            for by_hand in ["mine", "@types/mine", ".notes", ".pnpm_patches"] {
-                fs::create_dir(root.join(member).join(by_hand)).unwrap();
-                assert_eq!(candidates(root), [outer], "{by_hand}");
-                fs::remove_dir(root.join(member).join(by_hand)).unwrap();
-            }
+        let by_hand = [".notes", ".pnpm_patches", "mine", "@types/mine"];
+        // Yarn Classic does not name the packages.
+        let told = if state == ".yarn-integrity" { 2 } else { 4 };
+        for by_hand in &by_hand[..told] {
+            fs::create_dir(root.join(member).join(by_hand)).unwrap();
+            assert_eq!(candidates(root), [outer], "{by_hand}");
+            fs::remove_dir(root.join(member).join(by_hand)).unwrap();
         }
         clean(root);
         assert!(!root.join(outer).exists() && !root.join(member).exists());

@@ -328,9 +328,7 @@ fn member_install(ctx: &Context<'_>) -> Option<&'static str> {
     let path = ctx.output.strip_prefix(root).ok()?.to_str()?;
     let path = format!("\"{}", path.replace(MAIN_SEPARATOR, "/"));
     // Yarn Classic lists the directories, the others each package.
-    if state.contains(&format!("{path}\"")) {
-        return Some(hint);
-    }
+    let listed = state.contains(&format!("{path}\""));
     let packages: HashSet<_> = state
         .split(&format!("{path}/"))
         .skip(1)
@@ -344,13 +342,14 @@ fn member_install(ctx: &Context<'_>) -> Option<&'static str> {
     };
     let known = |name: &str| {
         HIDDEN.contains(&name)
+            || listed && !name.starts_with('.')
             || packages.contains(name)
             || name.starts_with('@')
                 && each(name, &|inner| {
                     packages.contains(format!("{name}/{inner}").as_str())
                 })
     };
-    (!packages.is_empty() && each("", &known)).then_some(hint)
+    ((listed || !packages.is_empty()) && each("", &known)).then_some(hint)
 }
 
 /// Tests for the `common/temp` that `rush install` filled for this very `project`,
