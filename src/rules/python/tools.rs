@@ -2,6 +2,7 @@
 //! virtualenv is insufficient.
 use crate::{
     fs::read_regular,
+    protection::Protection,
     rules::{Context, Match, any, file, read_json},
 };
 use md5::{Digest, Md5};
@@ -52,6 +53,10 @@ pub(crate) fn snakemake(ctx: &Context<'_>) -> Option<Match> {
         .chain_update(ctx.parent.to_str()?)
         .chain_update(spec)
         .finalize();
-    (format!("{requested:x}") == hash)
-        .then(|| Match::cache("snakemake --use-conda --conda-create-envs-only"))
+    (format!("{requested:x}") == hash).then(|| {
+        Match::cache("snakemake --use-conda --conda-create-envs-only").protected_if(
+            file(ctx.output, super::CONDA_STATE),
+            Protection::UnexpectedEntry,
+        )
+    })
 }

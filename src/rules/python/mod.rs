@@ -76,6 +76,10 @@ fn virtualenv(ctx: &Context<'_>) -> std::io::Result<Match> {
 /// Conda's log of every change to an environment, which it needs to find one.
 pub(super) const CONDA_HISTORY: &str = "conda-meta/history";
 
+/// Variables that the user set for an environment with `conda env config vars set`,
+/// which no reinstall brings back.
+pub(super) const CONDA_STATE: &str = "conda-meta/state";
+
 /// Claims every Conda environment for the same reason as [`virtualenv`], and
 /// offers none: it can hold more than its `environment.yml` says, and variables
 /// that the user set.

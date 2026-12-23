@@ -1,5 +1,6 @@
 //! Environments that Pixi installs for a workspace.
-use super::{Context, Match, file, read_json};
+use super::{Context, Match, file, python::CONDA_STATE, read_json};
+use crate::protection::Protection;
 use std::path::Path;
 
 /// Matches one `.pixi/envs/<name>`, never the `.pixi/config.toml` beside `envs`.
@@ -20,7 +21,10 @@ pub(super) fn recognize(ctx: &Context<'_>) -> Option<Match> {
     (recorded("environment_name")? == ctx.name
         && manifest.parent() == Some(project)
         && file(project, manifest.file_name()?.to_str()?))
-    .then(|| Match::cache("pixi install --frozen --environment <name>"))
+    .then(|| {
+        Match::cache("pixi install --frozen --environment <name>")
+            .protected_if(file(ctx.output, CONDA_STATE), Protection::UnexpectedEntry)
+    })
 }
 
 #[cfg(test)]
@@ -50,6 +54,10 @@ mod tests {
         fs::write(project.join("pixi.lock"), "").unwrap();
         let expected = Some(Match::cache("pixi install --frozen --environment <name>"));
         assert_eq!(found(&project), expected);
+        let variables = output.join("conda-meta/state");
+        fs::write(&variables, "{}").unwrap();
+        assert!(found(&project).unwrap().protection.is_some());
+        fs::remove_file(variables).unwrap();
         assert_eq!(found(&project.join(".pixi")), None);
 
         record(&manifest, "default");

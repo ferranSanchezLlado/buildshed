@@ -119,6 +119,11 @@ fn snakemake_environments_must_match_their_name_and_place() {
     clean(&project);
     assert!(plain.exists());
     write(&project.join("workflow/Snakefile"), "");
+    let variables = plain.join("conda-meta/state");
+    write(&variables, r#"{"env_vars":{"TOKEN":"1"}}"#);
+    clean(&project);
+    assert!(plain.exists());
+    fs::remove_file(variables).unwrap();
     clean(&project);
     assert!(!plain.exists() && scripted.exists());
 
