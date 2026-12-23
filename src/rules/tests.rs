@@ -448,3 +448,32 @@ fn tools_list_exactly_the_names_rules_use() {
     assert!(only.selects("cargo") && only.selects(WORKTREE) && !only.selects("node"));
     assert!(ToolFilter::new(&[]).selects("node"));
 }
+
+#[cfg(unix)]
+#[test]
+fn a_found_name_is_not_read_as_a_pattern() {
+    let root = tempdir().unwrap();
+    let project = root.path();
+    let found = |output: &str| {
+        let found = recognize(&project.join(output), project).unwrap();
+        found.map(|found| found.tool)
+    };
+    fs::write(project.join("elm.json"), "").unwrap();
+    fs::create_dir_all(project.join("elm-stuff/*")).unwrap();
+    assert_eq!(found("elm-stuff"), None);
+    for name in ["d.dat", "i.dat", "o.dat"] {
+        fs::write(project.join("elm-stuff/*").join(name), "").unwrap();
+    }
+    assert_eq!(found("elm-stuff"), Some("elm"));
+
+    let cache = project.join("dist-newstyle/cache");
+    fs::create_dir_all(&cache).unwrap();
+    fs::write(cache.join("plan.json"), "").unwrap();
+    fs::write(cache.join("compiler"), "").unwrap();
+    for manifest in ["*.cabal", "a=b.cabal"] {
+        assert_eq!(found("dist-newstyle"), None);
+        fs::write(project.join(manifest), "").unwrap();
+        assert_eq!(found("dist-newstyle"), Some("cabal"), "{manifest}");
+        fs::remove_file(project.join(manifest)).unwrap();
+    }
+}

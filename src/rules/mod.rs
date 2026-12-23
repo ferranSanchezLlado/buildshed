@@ -1039,24 +1039,25 @@ fn read_json(path: &Path, limit: u64) -> Option<serde_json::Value> {
 /// In `NAME=TEXT` the file must also begin with `TEXT`; a component `*SUFFIX`
 /// stands for every name that ends in `SUFFIX`.
 fn marker(dir: &Path, name: &str) -> bool {
-    if let Some((above, rest)) = name.split_once('*') {
-        let (suffix, below) = rest.split_at(rest.find(['/', '=']).unwrap_or(rest.len()));
-        return std::fs::read_dir(dir.join(above)).is_ok_and(|entries| {
-            entries.flatten().any(|entry| {
-                let found = entry.file_name();
-                found.to_str().is_some_and(|found| {
-                    found.ends_with(suffix) && marker(dir, &format!("{above}{found}{below}"))
-                })
+    let end = name.find(['/', '=']).unwrap_or(name.len());
+    let (component, rest) = name.split_at(end);
+    let matches = |path: &Path| {
+        path.symlink_metadata()
+            .is_ok_and(|found| match rest.split_at_checked(1) {
+                None => found.is_file(),
+                Some(("=", text)) => found.is_file() && begins_with(path, text.as_bytes()),
+                Some((_, below)) => found.is_dir() && (below.is_empty() || marker(path, below)),
             })
-        });
-    }
-    if let Some((name, text)) = name.split_once('=') {
-        return file(dir, name) && begins_with(&dir.join(name), text.as_bytes());
-    }
-    match name.strip_suffix('/') {
-        Some(name) => directory(dir, name),
-        None => file(dir, name),
-    }
+    };
+    let Some(suffix) = component.strip_prefix('*') else {
+        return matches(&dir.join(component));
+    };
+    std::fs::read_dir(dir).is_ok_and(|entries| {
+        entries.flatten().any(|entry| {
+            let name = entry.file_name();
+            name.to_str().is_some_and(|name| name.ends_with(suffix)) && matches(&entry.path())
+        })
+    })
 }
 
 /// Tests whether the regular file at `path` begins with `text`.
