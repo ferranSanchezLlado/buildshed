@@ -296,8 +296,11 @@ fn hidden_lock_is_current(project: &Path, output: &Path) -> Option<()> {
             return None;
         }
         // npm links the workspaces without being asked.
-        let workspace = package["link"] == true && !manifest["workspaces"].is_null();
-        if workspace || !path.contains("node_modules/") {
+        let target = package["resolved"]
+            .as_str()
+            .filter(|_| package["link"] == true);
+        if target.is_some_and(|dir| is_workspace(&manifest, dir)) || !path.contains("node_modules/")
+        {
             asked.push((path, package));
         } else {
             rest.insert(path, package);
@@ -331,6 +334,20 @@ fn hidden_lock_is_current(project: &Path, output: &Path) -> Option<()> {
         }
     }
     rest.is_empty().then_some(())
+}
+
+/// Whether `manifest` names the workspace `dir`, itself or as `parent/*`. Other patterns
+/// are not understood.
+fn is_workspace(manifest: &serde_json::Value, dir: &str) -> bool {
+    let list = &manifest["workspaces"];
+    let list = list.as_array().or_else(|| list["packages"].as_array());
+    let patterns = || list.into_iter().flatten().filter_map(|text| text.as_str());
+    let parent = dir.rsplit_once('/').map(|(parent, _)| parent);
+    !patterns().any(|pattern| pattern.starts_with('!'))
+        && patterns().any(|pattern| {
+            let pattern = pattern.trim_start_matches("./").trim_end_matches('/');
+            pattern == dir || parent.is_some() && pattern.strip_suffix("/*") == parent
+        })
 }
 
 /// `path` as lockfiles spell it, or `None` outside `project`.

@@ -222,7 +222,25 @@ fn an_npm_install_without_a_lockfile_goes_only_if_its_record_is_current() {
 fn a_local_package_must_lie_in_the_project() {
     let tmp = tempdir().unwrap();
     let root = tmp.path().canonicalize().unwrap();
-    for (target, expected) in [("web/packages/c", 1), ("elsewhere/c", 0)] {
+    let asked = r#""dependencies":{"ms":"*","c":"file:packages/c"}"#;
+    let workspace = |patterns| format!(r#""dependencies":{{"ms":"*"}},"workspaces":{patterns}"#);
+    for (target, manifest, expected) in [
+        ("web/packages/c", asked, 1),
+        ("elsewhere/c", asked, 0),
+        ("web/packages/c", &workspace(r#"["./packages/*"]"#), 1),
+        (
+            "web/packages/c",
+            &workspace(r#"{"packages":["packages/c/"]}"#),
+            1,
+        ),
+        // A link that nothing asks for.
+        ("web/packages/c", &workspace(r#"["apps/*"]"#), 0),
+        (
+            "web/packages/c",
+            &workspace(r#"["packages/*","!packages/c"]"#),
+            0,
+        ),
+    ] {
         let _ = fs::remove_dir_all(root.join("web"));
         fs::create_dir_all(root.join(target)).unwrap();
         let web = root.join("web");
@@ -230,9 +248,8 @@ fn a_local_package_must_lie_in_the_project() {
         std::os::unix::fs::symlink(root.join(target), web.join("node_modules/c")).unwrap();
         let link = r#""node_modules/c":{"resolved":"packages/c","link":true},"packages/c":{}"#;
         install(&web, &format!("{PACKAGES},{link}"));
-        let manifest = r#"{"dependencies":{"ms":"*","c":"file:packages/c"}}"#;
-        write(&web.join("package.json"), manifest);
-        assert_eq!(candidates(&root).len(), expected, "{target}");
+        write(&web.join("package.json"), format!("{{{manifest}}}"));
+        assert_eq!(candidates(&root).len(), expected, "{target} {manifest}");
     }
 }
 
