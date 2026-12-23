@@ -133,7 +133,12 @@ pub(super) fn gradle(ctx: &Context<'_>) -> Option<Match> {
         });
     let manifests = ["gradle/wrapper/gradle-wrapper.properties"];
     Some(
-        install(ctx, home, &manifests, "./gradlew (downloads Gradle)")
-            .protected_if(customized, Protection::UnexpectedEntry),
+        install(
+            ctx,
+            home,
+            &manifests,
+            "./gradlew with the project's GRADLE_USER_HOME (downloads Gradle)",
+        )
+        .protected_if(customized, Protection::UnexpectedEntry),
     )
 }
