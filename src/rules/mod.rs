@@ -737,12 +737,13 @@ const RULES: &[(&str, Rule)] = &[
             "gleam build",
         ),
     ),
+    // Elm writes `d.dat` last, after `o.dat` and `i.dat` beside it.
     (
         "elm",
         Rule::cache(
             "elm-stuff",
             &["elm.json"],
-            &["*/d.dat", "*/i.dat", "*/o.dat"],
+            &["*/d.dat"],
             "elm make <main module>",
         ),
     ),
