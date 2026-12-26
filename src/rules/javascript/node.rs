@@ -163,6 +163,15 @@ pub(crate) fn recognize(ctx: &Context<'_>) -> crate::Result<Option<Match>> {
         {
             return Ok(Some(Match::cache("ng build or ng serve")));
         }
+        // The database in `workspace-data` names what `cache` holds. Without the latter
+        // alone, Nx reports success and restores nothing.
+        ".nx"
+            if file(parent, "nx.json")
+                && directory(output, "cache/terminalOutputs")
+                && holds_only(output, |name| matches!(name, "cache" | "workspace-data")) =>
+        {
+            return Ok(Some(Match::cache("rerun the Nx tasks")));
+        }
         "webpack"
             if file(output, "client-production/index.pack")
                 && layout(parent, &[".next", "cache"]).is_some_and(|project| {

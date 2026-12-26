@@ -264,3 +264,19 @@ fn installs_without_a_state_file_go_only_if_the_lockfile_names_each_package() {
     }
     assert_eq!(candidates(root), [Path::new("packages/a/node_modules")]);
 }
+
+#[test]
+fn the_cache_of_nx_goes_with_its_index_or_not_at_all() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    write(
+        &root.join(".nx/cache/terminalOutputs/8831157322112809149"),
+        "",
+    );
+    write(&root.join(".nx/workspace-data/machine-v2.db"), "");
+    assert!(candidates(root).is_empty());
+    write(&root.join("nx.json"), "{}");
+    assert_eq!(candidates(root), [Path::new(".nx")]);
+    write(&root.join(".nx/nxw.js"), "");
+    assert!(candidates(root).is_empty());
+}
