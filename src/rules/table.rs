@@ -56,6 +56,15 @@ pub(super) fn sam(ctx: &Context<'_>) -> Option<Match> {
     .then(|| Match::cache("sam build, with the project's options"))
 }
 
+/// Matches what Bloop compiled for one project, never the project's `.json` or the
+/// settings beside it, which a user may have written.
+pub(super) fn bloop(ctx: &Context<'_>) -> Option<Match> {
+    ctx.project(&[".bloop"])?;
+    let name = ctx.name;
+    (file(ctx.parent, &format!("{name}.json")) && file(ctx.output, &format!("{name}-analysis.bin")))
+        .then(|| Match::build("bloop compile <project>, or open it in the editor again"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -106,6 +115,15 @@ mod tests {
         assert!(found(".aws-sam/build") && !found(".aws-sam/pipeline") && !found(".aws-sam"));
         write(".aws-sam/build.toml", "version = 1");
         assert!(!found(".aws-sam/build"));
+    }
+
+    #[test]
+    fn bloop_projects_need_their_configuration() {
+        let (_root, write, found) = project();
+        write(".bloop/core/core-analysis.bin", "");
+        assert!(!found(".bloop/core"));
+        write(".bloop/core.json", "{}");
+        assert!(found(".bloop/core") && !found(".bloop"));
     }
 
     #[test]

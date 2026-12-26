@@ -42,6 +42,7 @@ Jekyll, Bootsnap, PHPUnit, Parcel, build_runner and `flutter test`, is in
 | Maven | `maven` | `target/`, or a [configured directory](#when-projects-move-their-outputs) | `pom.xml`, plus `maven-status/`, or the `maven-archiver/pom.properties` of a jar with the project's `artifactId` |
 | sbt | `sbt` | `target/` | `build.sbt` and `streams/`. A subproject has no build file of its own: its `target/` also needs the `zinc/*.zip` of a Scala version, and `build.sbt` with `project/build.properties` above |
 | Gradle | `gradle` | `build/` | `build.gradle` or `build.gradle.kts`, or below a settings file one of another name, such as `api/api.gradle.kts`, plus the [state of a compiler](#gradle). A release for Android, or the `.dSYM` of one for Apple systems, keeps the directory |
+| Bloop | `bloop` | One `.bloop/<project>/` | The `<project>.json` beside it and Bloop's `<project>-analysis.bin` in it. The configuration and `bloop.settings.json` stay |
 | sbt meta-build | `sbt` | `project/target/` | `project/build.properties`, `build.sbt` in the project above, and the meta-build's `config-classes/` and `streams/` |
 | Gradle state | `gradle` | `.gradle/buildOutputCleanup/`, `.gradle/<version>/` | Settings file plus `cache.properties`, or `fileHashes/fileHashes.lock`; the rest of `.gradle` stays |
 | Dart | `dart` | `.dart_tool/` | `pubspec.yaml`, plus `package_config.json`, or the `pub/workspace_ref.json` of a workspace member. Databases of sqflite and the browser profile of `flutter run` keep it |
