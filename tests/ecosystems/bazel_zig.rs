@@ -20,6 +20,12 @@ fn zig_cleans_only_project_local_build_caches() {
     zig_layout(&root.join(".zig-cache"));
     zig_layout(&root.join("zig-cache"));
     zig_layout(&root.join("shared/zig-cache"));
+    zig_layout(&root.join("fuzzed/.zig-cache"));
+    write(&root.join("fuzzed/build.zig"), b"// project");
+    write(
+        &root.join("fuzzed/.zig-cache/f/root.test.parse/0"),
+        b"input",
+    );
     write(&root.join("zig-out/bin/sample"), b"installed binary");
 
     assert_eq!(
@@ -30,6 +36,7 @@ fn zig_cleans_only_project_local_build_caches() {
     assert!(!root.join(".zig-cache").exists());
     assert!(!root.join("zig-cache").exists());
     assert!(root.join("shared/zig-cache").is_dir());
+    assert!(root.join("fuzzed/.zig-cache").is_dir());
     assert!(root.join("zig-out/bin/sample").is_file());
 }
 

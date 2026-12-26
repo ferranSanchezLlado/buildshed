@@ -1,5 +1,6 @@
 //! Project-local Bazel build output and Zig build caches.
 
+use crate::protection::Protection;
 use crate::rules::{Context, Match, any, directory, file, hex, owner};
 use std::{fs, io, io::Read, path::Path};
 
@@ -9,8 +10,11 @@ const BAZEL_MANIFESTS: &[&str] = &["MODULE.bazel", "REPO.bazel", "WORKSPACE.baze
 pub(crate) fn zig(ctx: &Context<'_>) -> crate::Result<Option<Match>> {
     let named = matches!(ctx.name, ".zig-cache" | "zig-cache");
     Ok(
-        (named && ctx.parent.starts_with(ctx.scope) && zig_cache(ctx)?)
-            .then(|| Match::build("zig build")),
+        (named && ctx.parent.starts_with(ctx.scope) && zig_cache(ctx)?).then(|| {
+            // The inputs that `zig build --fuzz` found are nowhere else.
+            Match::build("zig build")
+                .protected_if(directory(ctx.output, "f"), Protection::LocalData)
+        }),
     )
 }
 
