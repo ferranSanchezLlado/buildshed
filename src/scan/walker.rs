@@ -19,7 +19,7 @@ use crate::{
     compression::{self, eligible::Stamp},
     fs::{
         EntryKind, EntryMetadata, Identity, RelativePath,
-        list::{Entry, list},
+        list::{Entry, list, visit},
         present, unreadable,
     },
     log,
@@ -239,13 +239,12 @@ impl Walker<'_> {
                 }
             },
             || {
-                entries
-                    .into_par_iter()
-                    .filter(|entry| {
-                        !protection::metadata_name(&entry.name) && entry.name != log::DIR
-                    })
-                    .map(|entry| self.visit(dir, entry, metadata, allow_cleanup, review.as_ref()))
-                    .collect::<Vec<Findings>>()
+                entries.retain(|entry| {
+                    !protection::metadata_name(&entry.name) && entry.name != log::DIR
+                });
+                visit(entries, |entry| {
+                    self.visit(dir, entry, metadata, allow_cleanup, review.as_ref())
+                })
             },
         );
         if is_checkout {

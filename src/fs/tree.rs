@@ -18,13 +18,12 @@
 use crate::{
     fs::{
         EntryKind, EntryMetadata,
-        list::{Entry, list},
+        list::{Entry, list, visit},
         read_regular, unreadable,
     },
     protection::{KEEP_MARKER, Protection, holds_git_data, metadata_name},
     rules::{self, native::cmake::Download},
 };
-use rayon::prelude::*;
 use std::{ffi::OsStr, io, path::Path, time::SystemTime};
 
 /// Selects how a tree is interpreted during sizing and protection checks.
@@ -155,11 +154,7 @@ fn directory_size(dir: &Path, metadata: &EntryMetadata, kind: TreeKind) -> io::R
         bytes: 0,
         newest: metadata.modified,
     };
-    let measured: Vec<_> = entries
-        .into_par_iter()
-        .map(|entry| entry_size(dir, entry, metadata, kind))
-        .collect();
-    for result in measured {
+    for result in visit(entries, |entry| entry_size(dir, entry, metadata, kind)) {
         match result? {
             Bytes(size) => total = total.add(size)?,
             protected => return Ok(protected),

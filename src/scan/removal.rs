@@ -162,14 +162,20 @@ fn clear(parent: impl std::os::fd::AsFd, name: impl rustix::path::Arg) {
         .filter(|(name, _)| ![c".", c".."].contains(&name.as_c_str()))
         .collect();
     let Ok(dir) = dir.fd() else { return };
-    entries.par_iter().for_each(|(name, kind)| {
+    let remove = |(name, kind): &(_, _)| {
         let mut flags = AtFlags::empty();
         if *kind == FileType::Directory {
             clear(dir, name);
             flags = AtFlags::REMOVEDIR;
         }
         let _ = unlinkat(dir, name, flags);
-    });
+    };
+    // Waking threads for a few files would take longer.
+    if entries.len() < 8 && entries.iter().all(|(_, kind)| *kind != FileType::Directory) {
+        entries.iter().for_each(remove);
+    } else {
+        entries.par_iter().for_each(remove);
+    }
 }
 
 #[cfg(all(test, unix))]
