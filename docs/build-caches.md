@@ -76,6 +76,7 @@ Jekyll, Bootsnap, PHPUnit, Parcel, build_runner and `flutter test`, is in
 | vcpkg (manifest mode) | `vcpkg` | `vcpkg_installed/` | `vcpkg.json`, plus `vcpkg/manifest-info.json` (in vcpkg-tool 2025-01-29 but not 2024-07-10) and the `vcpkg/status` database. A classic `installed/` stays |
 | vcpkg (a clone in the project) | `vcpkg` | `buildtrees/`, `packages/` | `.vcpkg-root` beside them, plus vcpkg's `*.vcpkg_abi_info.txt` or `BUILD_INFO`. `installed/` stays, and so does `downloads/`. A source unpacked with `--editable` keeps `buildtrees/` |
 | Verilator | `verilator` | `obj_dir/` | The `*__verFiles.dat` that Verilator writes names a source that is still there. Waveforms, coverage data or a `logs/` in it keep it |
+| clangd | `clangd` | `.cache/clangd/index/` | Only index files with clangd's header. The one in your home stays |
 | Autoconf | `autoconf` | `autom4te.cache/` | `configure.ac` or `configure.in`, plus autom4te's `requests` |
 | R | `r` | `<package>.Rcheck/` | `DESCRIPTION`, plus `00check.log` |
 | VS Code tests | `vscode` | One `.vscode-test/vscode-<platform>-<x.y.z>/` | A `package.json` that depends on `@vscode/test-electron`, `@vscode/test-cli` or `vscode-test`, and the `is-complete` written after the download. Settings and extensions beside it stay, and so do Insiders builds and one holding a portable `data/` |

@@ -1,5 +1,6 @@
 //! Fixed on-disk signatures: an output name, a manifest beside it, and markers inside it.
-use super::{Context, Match, all, any, file, hex, marker};
+use super::{Context, Match, all, any, file, file::read_prefix, hex, is_home, marker};
+use crate::fs::list::{Entry as Listed, list};
 use crate::protection::Protection;
 
 /// A fixed signature: the output name, any one manifest beside it, and every
@@ -65,6 +66,22 @@ pub(super) fn bloop(ctx: &Context<'_>) -> Option<Match> {
         .then(|| Match::build("bloop compile <project>, or open it in the editor again"))
 }
 
+/// Matches clangd's index of a project, not the one in the user's home.
+pub(super) fn clangd(ctx: &Context<'_>) -> Option<Match> {
+    let project = ctx.project(&[".cache", "clangd"])?;
+    let shard = |entry: &Listed| {
+        entry.name.as_encoded_bytes().ends_with(b".idx")
+            && read_prefix(&ctx.output.join(&entry.name), 12)
+                .is_some_and(|start| start.starts_with(b"RIFF") && start.ends_with(b"CdIx"))
+    };
+    if ctx.name != "index" || is_home(project) {
+        return None;
+    }
+    let entries = list(ctx.output).ok()?;
+    (!entries.is_empty() && entries.iter().all(shard))
+        .then(|| Match::build("open the project in the editor again"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -124,6 +141,19 @@ mod tests {
         assert!(!found(".bloop/core"));
         write(".bloop/core.json", "{}");
         assert!(found(".bloop/core") && !found(".bloop"));
+    }
+
+    #[test]
+    fn a_clangd_index_holds_nothing_else() {
+        let (_root, write, found) = project();
+        let index = ".cache/clangd/index";
+        write(
+            ".cache/clangd/index/a.c.0123456789ABCDEF.idx",
+            "RIFF\0\0\0\0CdIx",
+        );
+        assert!(found(index) && !found(".cache/clangd"));
+        write(".cache/clangd/index/notes.idx", "mine");
+        assert!(!found(index));
     }
 
     #[test]
