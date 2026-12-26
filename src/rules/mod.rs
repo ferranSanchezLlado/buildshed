@@ -283,6 +283,15 @@ const RULES: &[(&str, Rule)] = &[
     ("msbuild", Rule::Check(platform::ide::msbuild)),
     ("mix", Rule::Check(beam::mix)),
     ("mix", Rule::Holding(&[".hex"], beam::hex_package)),
+    (
+        "elixir-ls",
+        Rule::build(
+            ".elixir_ls",
+            &["mix.exs"],
+            &["build/*/lib/*/.mix/"],
+            "open the project in the editor again",
+        ),
+    ),
     ("rebar3", Rule::Check(beam::rebar)),
     (
         "gradle",
