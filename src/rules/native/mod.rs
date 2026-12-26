@@ -5,6 +5,7 @@ pub(crate) mod cmake;
 pub(super) mod meson;
 pub(crate) mod object;
 pub(super) mod vcpkg;
+pub(super) mod verilator;
 
 use super::{Context, plain_relative, regular_relative};
 use std::path::Path;

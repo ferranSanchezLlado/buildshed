@@ -609,6 +609,7 @@ const RULES: &[(&str, Rule)] = &[
         ),
     ),
     ("vcpkg", Rule::Check(native::vcpkg::recognize)),
+    ("verilator", Rule::Check(native::verilator::recognize)),
     ("cocoapods", Rule::Check(cocoapods::recognize)),
     ("pixi", Rule::Check(pixi::recognize)),
     (
