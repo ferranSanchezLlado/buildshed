@@ -5,7 +5,9 @@
 //! `bin/`, so `bin/` has to be deleted before `obj/`.
 use crate::{
     fs::{EntryKind, EntryMetadata, list::list, read_regular},
-    rules::{Context, Match, directory, ends_with_ci, file, holds, read_json, read_text},
+    rules::{
+        Context, Match, directory, ends_with_ci, file, holds, plain_relative, read_json, read_text,
+    },
 };
 use std::{
     collections::HashSet,
@@ -18,6 +20,7 @@ use std::{
 const LIST: &str = ".FileListAbsolute.txt";
 const LIST_LIMIT: u64 = 16 * 1024 * 1024;
 const ASSETS_LIMIT: u64 = 32 * 1024 * 1024;
+const CONFIG_LIMIT: u64 = 4 * 1024 * 1024;
 const SOURCE_LIMIT: u64 = 64 * 1024 * 1024;
 
 /// What only a build writes to `obj/`: the list, a stamp for copied references,
@@ -72,6 +75,60 @@ pub(crate) fn obj(ctx: &Context<'_>) -> Option<Match> {
         None => beside_project(ctx.parent),
     };
     found.then(|| Match::build("dotnet restore, then dotnet build"))
+}
+
+/// Matches the `obj` directory of a project without restore assets: one of the .NET
+/// Framework, with or without `packages.config`. Its list names the project file.
+pub(crate) fn classic_obj(ctx: &Context<'_>) -> Option<Match> {
+    let list = |path: &Path| {
+        let name = path.file_name().and_then(OsStr::to_str);
+        name.and_then(|name| name.strip_suffix(LIST))
+            .is_some_and(|project| is_project(Path::new(project)) && file(ctx.parent, project))
+    };
+    // `obj/<configuration>/`, or `obj/<platform>/<configuration>/`.
+    (ctx.name == "obj" && holds(ctx.output, list, 2)).then(|| Match::build("msbuild"))
+}
+
+/// Matches one package that NuGet unpacked beside a solution, if nuget.org signed it and
+/// the `packages.config` of a project in the solution names it.
+pub(crate) fn package(ctx: &Context<'_>) -> Option<Match> {
+    let base = ctx.project(&["packages"])?;
+    let signature = ctx.output.join(".signature.p7s");
+    let origin = b"https://api.nuget.org/v3/index.json";
+    if !file(ctx.output, &format!("{}.nupkg", ctx.name))
+        || !read_regular(&signature, CONFIG_LIMIT)?
+            .windows(origin.len())
+            .any(|part| part == origin)
+    {
+        return None;
+    }
+    let named = |config: &str| {
+        config.split("<package ").skip(1).any(|package| {
+            let value = |key| package.split_once(key)?.1.split('"').next();
+            let version = value("version=\"").unwrap_or_default();
+            value("id=\"")
+                .is_some_and(|id| ctx.name.eq_ignore_ascii_case(&format!("{id}.{version}")))
+        })
+    };
+    // `Project("{type}") = "App", "src\App\App.csproj", "{id}"`
+    let listed = |line: &str| {
+        let project = line.strip_prefix("Project(")?.split('"').nth(5)?;
+        let project = project.replace('\\', "/");
+        let config = Path::new(&project).with_file_name("packages.config");
+        let known = plain_relative(&config) && file(base, config.to_str()?);
+        known.then(|| read_text(&base.join(config), CONFIG_LIMIT))?
+    };
+    let solutions = list(base)
+        .ok()?
+        .into_iter()
+        .map(|entry| base.join(entry.name));
+    let mut solutions = solutions.filter(|path| path.extension() == Some(OsStr::new("sln")));
+    solutions
+        .any(|path| {
+            read_text(&path, CONFIG_LIMIT)
+                .is_some_and(|text| text.lines().filter_map(listed).any(|text| named(&text)))
+        })
+        .then(|| Match::cache("nuget restore"))
 }
 
 /// Matches a `bin` directory in which a build wrote every file, or one

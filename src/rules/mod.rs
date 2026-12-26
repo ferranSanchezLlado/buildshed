@@ -388,7 +388,12 @@ const RULES: &[(&str, Rule)] = &[
     ("gradle", Rule::Check(jvm::gradle)),
     ("cmake", Rule::Check(native::cmake::conventional)),
     ("dotnet", Rule::Check(platform::dotnet::obj)),
+    ("dotnet", Rule::Check(platform::dotnet::classic_obj)),
     ("dotnet", Rule::Check(platform::dotnet::bin)),
+    (
+        "dotnet",
+        Rule::Holding(&[".signature.p7s"], platform::dotnet::package),
+    ),
     // SwiftPM: a build database marks a cache, before the build-output check.
     (
         "swift",

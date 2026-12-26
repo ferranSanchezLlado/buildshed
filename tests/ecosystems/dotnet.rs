@@ -147,3 +147,37 @@ fn artifacts_layout_needs_the_project_in_its_old_place() {
     fs::rename(&source, root.join("App.csproj")).unwrap();
     assert!(candidates(root).is_empty());
 }
+
+#[test]
+fn a_framework_project_loses_its_obj_and_the_packages_that_nuget_org_signed() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let line = "Project(\"{FAE0}\") = \"App\", \"src\\App\\App.csproj\", \"{1111}\"\r\n";
+    write(&root.join("App.sln"), line);
+    write(&root.join("src/App/App.csproj"), "<Project />");
+    let config = root.join("src/App/packages.config");
+    let package = "<package id=\"dapper\" version=\"1.50.2\" targetFramework=\"net45\" />";
+    write(&config, format!("<packages>\r\n  {package}\r\n</packages>"));
+    let list = root.join("src/App/obj/x86/Debug/App.csproj.FileListAbsolute.txt");
+    write(&list, "C:\\old\\src\\App\\obj\\x86\\Debug\\App.exe\r\n");
+    let signature = b"\x30\x82https://api.nuget.org/v3/index.json\x30";
+    for package in ["Dapper.1.50.2", "Dapper.1.42.0", "repositories"] {
+        let dir = root.join("packages").join(package);
+        write(&dir.join(package).with_added_extension("nupkg"), "PK");
+        write(&dir.join(".signature.p7s"), signature);
+    }
+    let package = Path::new("packages/Dapper.1.50.2");
+    let obj = Path::new("src/App/obj");
+    assert_eq!(candidates(root), [package, obj]);
+    // Signed by a company for its own feed, or without a signature, as before 2018.
+    write(&root.join(package).join(".signature.p7s"), b"\x30\x82");
+    assert_eq!(candidates(root), [obj]);
+    fs::remove_file(root.join(package).join(".signature.p7s")).unwrap();
+    assert_eq!(candidates(root), [obj]);
+    fs::rename(
+        &list,
+        list.with_file_name("Other.csproj.FileListAbsolute.txt"),
+    )
+    .unwrap();
+    assert!(candidates(root).is_empty());
+}
