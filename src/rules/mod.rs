@@ -642,6 +642,7 @@ const RULES: &[(&str, Rule)] = &[
         Rule::Holding(&["conda-meta"], python::tools::snakemake),
     ),
     ("pyinstaller", Rule::Check(python::tools::pyinstaller)),
+    ("dbt", Rule::Check(python::tools::dbt)),
     // After Pixi and Snakemake, whose environments are Conda's too.
     ("python", Rule::Holding(&["conda-meta"], python::conda)),
     ("sphinx", Rule::Check(sphinx::recognize)),
@@ -885,6 +886,8 @@ const PROJECT_MANIFESTS: &[&str] = &[
     "ProjectVersion.txt",
     "serverless.yml",
     "serverless.yaml",
+    // dbt
+    "dbt_project.yml",
 ];
 
 /// Reports whether a filename marks a project, including .NET and Cabal project files.

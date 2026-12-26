@@ -145,3 +145,18 @@ fn pyinstaller_builds_go_with_the_spec_file_of_their_name() {
     write(&warnings, "");
     assert!(candidates(root).is_empty());
 }
+
+#[test]
+fn a_dbt_target_with_a_database_stays() {
+    let temp = tempdir().unwrap();
+    let root = temp.path();
+    write(&root.join("dbt_project.yml"), "");
+    write(&root.join("target/run/demo/models/a.sql"), "");
+    write(&root.join("target/manifest.json"), "{}");
+    assert!(candidates(root).is_empty());
+    let manifest = r#"{"metadata": {"dbt_schema_version": "https://schemas.getdbt.com/dbt/manifest/v12.json"}}"#;
+    write(&root.join("target/manifest.json"), manifest);
+    assert_eq!(candidates(root), [Path::new("target")]);
+    write(&root.join("target/dev.duckdb"), "");
+    assert!(candidates(root).is_empty());
+}
