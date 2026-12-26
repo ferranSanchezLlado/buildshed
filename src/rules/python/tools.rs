@@ -1,6 +1,6 @@
 //! Environments that tox and Snakemake name themselves, where a container or generic
 //! virtualenv is insufficient, and the build
-//! directories of PyInstaller and dbt, and what Cython makes.
+//! directories of PyInstaller and dbt, and what Cython and setuptools make.
 use crate::{
     fs::{holds_only, read_regular},
     protection::Protection,
@@ -82,6 +82,23 @@ pub(crate) fn dbt(ctx: &Context<'_>) -> Option<Match> {
             let known = holds_only(ctx.output, |name| DBT.contains(&name));
             Match::build("rerun dbt").protected_if(!known, Protection::UnexpectedEntry)
         })
+}
+
+/// Matches the `build` directory of setuptools: nothing but directories that it names after
+/// the platform, and `lib` for a package without extension modules. An editable install in
+/// strict mode is there, too, and in use.
+pub(crate) fn setuptools(ctx: &Context<'_>) -> Option<Match> {
+    let platform = |name: &str| {
+        let kinds = ["lib.", "temp.", "bdist."];
+        let rest = kinds.iter().find_map(|kind| name.strip_prefix(kind));
+        let systems = ["linux-", "macosx-", "win-", "win32", "mingw_", "freebsd-"];
+        rest.is_some_and(|rest| systems.iter().any(|system| rest.starts_with(system)))
+    };
+    (ctx.name == "build"
+        && any(ctx.parent, &["setup.py", "pyproject.toml", "setup.cfg"])
+        && holds_only(ctx.output, |name| name == "lib" || platform(name))
+        && !holds_only(ctx.output, |name| !platform(name)))
+    .then(|| Match::build("rebuild the package, such as with pip wheel --no-deps ."))
 }
 
 /// Whether Cython wrote the C or C++ source `path`, from one beside it.

@@ -193,3 +193,23 @@ fn c_from_cython_goes_only_from_a_repository_that_ignores_it() {
     write(&root.join(".gitignore"), "*.c*\n");
     assert_eq!(found(), [Path::new("a.c"), Path::new("b.cpp")]);
 }
+
+#[test]
+fn the_build_directory_of_setuptools_holds_only_what_it_names() {
+    let temp = tempdir().unwrap();
+    let root = temp.path();
+    write(&root.join("build/lib/a.py"), "");
+    write(&root.join("setup.py"), "");
+    assert!(candidates(root).is_empty());
+    for name in ["bdist.macosx-11.0-arm64", "temp.linux-x86_64-cpython-313"] {
+        write(&root.join("build").join(name).join("a.o"), "");
+    }
+    assert_eq!(candidates(root), [Path::new("build")]);
+    for foreign in ["__editable__.a-1.0-py3-none-any", "lib.old", "notes"] {
+        write(&root.join("build").join(foreign).join("a.py"), "");
+        assert!(candidates(root).is_empty(), "{foreign}");
+        fs::remove_dir_all(root.join("build").join(foreign)).unwrap();
+    }
+    fs::remove_file(root.join("setup.py")).unwrap();
+    assert!(candidates(root).is_empty());
+}
