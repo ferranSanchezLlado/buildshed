@@ -1,4 +1,4 @@
-//! Cargo's combined target directory or a separately configured build cache.
+//! Cargo's combined target directories or a separately configured build cache.
 //!
 //! [`has_output_markers`] claims a candidate before any project lookup, so a
 //! Cargo-shaped directory never falls through to another tool's rule.
@@ -12,13 +12,11 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use super::{
-    Context, Match, any, directory, file, marker, owner, plain_relative, python::has_valid_tag,
-    read_text,
-};
+use super::{Context, Match, any, directory, file, marker, owner, plain_relative, read_text};
 use crate::protection::Protection;
 
 const CONFIG_LIMIT: u64 = 128 * 1024;
+const TAG: &str = "CACHEDIR.TAG=Signature: 8a477f597d28d172789f06886806bc55\n# This file is a cache directory tag created by cargo";
 
 /// With split outputs, only the intermediate directory is a cache. The
 /// separate target directory can hold deliverables and stays in place.
@@ -27,7 +25,7 @@ pub(super) fn recognize(ctx: &Context<'_>) -> Option<Match> {
     let build = config(project)?.build;
     let target = output_dir(project, build.target_dir.as_deref().unwrap_or("target"))?;
     let mut hint = "cargo build [--release]";
-    let expected = if let Some(build_dir) = build.build_dir {
+    if let Some(build_dir) = build.build_dir {
         // A stray .rustc_info.json alone is not evidence of a split cache.
         // Cargo 1.100 no longer writes `deps/` or `.fingerprint/` here.
         if !file(ctx.output, ".rustc_info.json")
@@ -40,35 +38,34 @@ pub(super) fn recognize(ctx: &Context<'_>) -> Option<Match> {
         if target != ctx.output && target.starts_with(ctx.output) {
             return None;
         }
-        output_dir(project, &build_dir)?
-    } else {
-        // `cargo llvm-cov` and `cargo fuzz` give Cargo a directory within it.
-        let nested = target != ctx.output && ctx.output.starts_with(&target);
-        // Cargo tags a target directory only when it creates it, so an untagged
-        // one was the project's own, such as `target-dir = "web"`.
-        if (nested || target != project.join("target"))
-            && !has_valid_tag(ctx.output).unwrap_or(false)
-        {
+        if output_dir(project, &build_dir)? != ctx.output {
             return None;
         }
-        if nested {
+    } else if target != ctx.output || target != project.join("target") {
+        // Cargo tags a target directory only when it creates it, so an untagged
+        // one was the project's own, such as `target-dir = "web"`.
+        if !marker(ctx.output, TAG) {
+            return None;
+        }
+        // `cargo llvm-cov` and `cargo fuzz` give Cargo a directory within it, and an
+        // editor, a script or a shell's `CARGO_TARGET_DIR` one of any name.
+        if target != ctx.output && ctx.output.starts_with(&target) {
             hint =
                 "rerun the Cargo tool that made it, such as cargo llvm-cov or cargo fuzz coverage";
-            ctx.output.into()
-        } else {
-            target
+        } else if target != ctx.output {
+            hint = "cargo build, with the options that chose this directory";
         }
-    };
+    }
     // Solana's tools write a random one if there is none, and it is the address of the
     // program. `anchor clean` keeps it, too.
     let key = marker(ctx.output, "deploy/*-keypair.json");
     // What test-fuzz found, and the calls it recorded, with or without `target/` around it.
     let inputs = ["corpus/", "afl/output/", "output/*/default/crashes/"];
-    (expected == ctx.output).then(|| {
+    Some(
         Match::build(hint)
             .protected_if(any(ctx.output, &inputs), Protection::LocalData)
-            .protected_if(key, Protection::SecretKey)
-    })
+            .protected_if(key, Protection::SecretKey),
+    )
 }
 
 /// Detects Cargo's own bookkeeping: rustc metadata or one complete profile.

@@ -84,7 +84,7 @@ Jekyll, Bootsnap, PHPUnit, Parcel, build_runner and `flutter test`, is in
 
 | `--only` | Covers |
 |---|---|
-| `cargo` | `target/`, a configured target directory, or the intermediate cache of a split build. Without an ordinary build, also a tagged target directory within `target/`, such as `llvm-cov-target/` or that of `cargo fuzz coverage`, which only the same tool brings back. Stays if `deploy/` holds the `*-keypair.json` of a Solana program, and with what `cargo test-fuzz` keeps (`corpus/`, `afl/output/`) |
+| `cargo` | `target/`, any other target directory that Cargo created, such as `target-wasm/`, or the intermediate cache of a split build. Without an ordinary build, also one within `target/`, such as `llvm-cov-target/` or that of `cargo fuzz coverage`, which only the same tool brings back. Stays if `deploy/` holds the `*-keypair.json` of a Solana program, and with what `cargo test-fuzz` keeps (`corpus/`, `afl/output/`) |
 | `dart` | `.dart_tool/`, also of workspace members, Flutter `build/`, build_runner and Flutter test caches |
 | `go` | Programs built from the module they are in, and `vendor/`, but not those of Go itself. A module cache (`pkg/mod/`) stays, contents included |
 | `java`, `ninja`, `object`, `scons`, `typescript` | Individual generated files (`.class`, Ninja logs, objects, `.sconsign.dblite`, `.tsbuildinfo`) |
@@ -181,13 +181,13 @@ is one in the home of another user, which a shell's settings, `.ssh/` or the lik
 
 | Tool | Reads | Limits |
 |---|---|---|
-| Cargo | `[build].target-dir` and `build-dir` in project `.cargo/config` (preferred) or `.cargo/config.toml` | Literal project-relative paths; a configured directory needs the tag Cargo writes when it creates one |
+| Cargo | `[build].target-dir` and `build-dir` in project `.cargo/config` (preferred) or `.cargo/config.toml` | Literal project-relative paths. Any directory but the default one needs the `CACHEDIR.TAG` that Cargo writes when it creates it, and a `Cargo.toml` above |
 | Composer | `config.vendor-dir` in `composer.json`, plus `composer.lock` | It may hold only installed packages, their commands in `bin/`, and what Composer, PHPUnit and well-known plugins generate; anything else, such as `lib/helpers.php`, keeps it |
 | npm | Literal project `.npmrc` cache setting and lockfile integrity | The user's shared cache stays |
 | pre-commit | The store database, wherever the store lies in the project | It must register this project's config and no other. The user's default store stays |
 | Maven | Literal project-relative `<build><directory>` in the nearest `pom.xml` | Requires generated `maven-status/` or `maven-archiver/`; does not evaluate plugins, profiles or `${…}` |
-| CMake | Generated `CMakeCache.txt` records the source and build directories | A custom `-B` directory, or an Android module's `.cxx/`, must be the recorded build directory and contain `CMakeFiles/cmake.check_cache`; the recorded source must hold a `CMakeLists.txt` inside the scan root, above the build or beside it |
-| Meson | Generated `meson-info/meson-info.json` records `directories.source` and `directories.build` | Any directory name; the build path must equal the directory itself and the source must be an in-scope ancestor with `meson.build`. Build directories outside their source tree are not recognized |
+| CMake | Generated `CMakeCache.txt` records the source and build directories | A custom `-B` directory, or an Android module's `.cxx/`, must contain `CMakeFiles/cmake.check_cache`, and the recorded path from the build to its source must lead to a `CMakeLists.txt` inside the scan root, above the build or beside it. So a tree that was moved or copied still matches, but not a build that was renamed or moved within it |
+| Meson | Generated `meson-info/meson-info.json` records `directories.source` and `directories.build` | Any directory name; the recorded path must lead to a `meson.build` as for CMake |
 
 Environment variables such as `CARGO_TARGET_DIR` are ignored, so the same tree
 gives the same answer in every shell.
