@@ -5,7 +5,7 @@
 //! stay as they are, and a history with gaps (a shallow or partial clone) is no obstacle.
 //! `git maintenance` could do the same, but names its packs so that go-git ignores them.
 
-use super::git::{git, git_command, spawn};
+use super::git::{git_command, spawn};
 use super::worktrees::physical_git_paths;
 use crate::{Result, compression, fs::present, protection::Cutoff};
 use std::{
@@ -47,18 +47,26 @@ impl Loose {
 /// worth the effort, it is idle, and Git accepts it.
 pub(crate) fn loose(root: &Path, cutoff: Cutoff) -> Option<Loose> {
     let git_dir = root.join(".git");
-    let mut found = idle(&git_dir, cutoff).ok()?.then(|| count(root))??;
+    let objects = git_dir.join("objects");
+    let mut found = idle(&git_dir, cutoff)
+        .ok()?
+        .then(|| count(&objects).ok())??;
     // Even without a cutoff, a Git that still writes one is left alone.
     let old = |path: &PathBuf| {
         let modified = path.symlink_metadata().and_then(|file| file.modified());
         modified.is_ok_and(|time| !cutoff.is_recent(time) && !Cutoff::new(DAY).is_recent(time))
     };
     found.temporary.retain(old);
-    found.wasted = size(&found.temporary);
+    let sizes = found.temporary.iter().map(|file| file.symlink_metadata());
+    found.wasted = sizes.flatten().map(|file| file.len()).sum();
     if found.bytes < WORTHWHILE {
         (found.objects, found.bytes) = (0, 0);
     }
-    // Git may work in a directory or repository above, or in one that `root` itself is.
+    if found.bytes() < WORTHWHILE {
+        return None;
+    }
+    // Git refuses a repository that belongs to another user, and may work in a directory
+    // or repository above, or in one that `root` itself is.
     let used = physical_git_paths(root, ["--show-toplevel", "--absolute-git-dir"]).ok()??;
     if used != [root, &git_dir] {
         return None;
@@ -67,7 +75,7 @@ pub(crate) fn loose(root: &Path, cutoff: Cutoff) -> Option<Loose> {
     if rustix::fs::statvfs(&git_dir).is_ok_and(|fs| fs.f_bavail * fs.f_frsize < found.bytes) {
         return None;
     }
-    (found.bytes() >= WORTHWHILE).then_some(found)
+    Some(found)
 }
 
 /// Whether the objects are the repository's own, no Git process holds a lock, and
@@ -96,38 +104,43 @@ fn idle(git_dir: &Path, cutoff: Cutoff) -> io::Result<bool> {
     Ok(true)
 }
 
-/// Ask Git, which also refuses a repository that is damaged or belongs to another user.
-fn count(root: &Path) -> Option<Loose> {
-    let output = git(root, &["count-objects", "-v"], None).ok()?;
-    let text = std::str::from_utf8(&output.stdout).ok()?;
-    let number = |name| {
-        let line = text.lines().find_map(|line| line.strip_prefix(name))?;
-        line.parse::<u64>().ok()
-    };
-    // Git names each file that it does not know, also those of a repository it borrows
-    // from. `git prune` removes the ones with this prefix; they are never read.
-    let warnings = String::from_utf8_lossy(&output.stderr);
-    let temporary = warnings.lines().filter_map(|line| {
-        let (_, path) = line.split_once("garbage found: .git/objects/")?;
-        let (dir, name) = path.split_once('/')?;
-        let plain = |byte: u8| byte.is_ascii_alphanumeric() || byte == b'_';
-        let known = name.starts_with("tmp_") && name.bytes().all(plain);
-        let path = root.join(".git/objects").join(dir).join(name);
-        (known && path.symlink_metadata().is_ok_and(|file| file.is_file())).then_some(path)
-    });
-    let temporary: Vec<_> = temporary.collect();
-    output.status.success().then_some(Loose {
-        objects: number("count: ")?,
-        bytes: number("size: ")? << 10,
-        packed: number("size-pack: ")? << 10,
-        wasted: size(&temporary),
+/// Count the loose objects and the packs below `objects`, and find the temporary files.
+fn count(objects: &Path) -> io::Result<Loose> {
+    #[cfg(unix)]
+    let space = |file: fs::Metadata| std::os::unix::fs::MetadataExt::blocks(&file) * 512;
+    #[cfg(not(unix))]
+    let space = |file: fs::Metadata| file.len();
+    let (ids, mut temporary) = files(objects)?;
+    let (mut bytes, mut packed) = (0, 0);
+    for id in &ids {
+        let (dir, name) = id.split_at(2);
+        bytes += space(objects.join(dir).join(name).symlink_metadata()?);
+    }
+    for file in fs::read_dir(objects.join("pack"))? {
+        let file = file?;
+        if is_temporary(&file) {
+            temporary.push(file.path());
+        } else {
+            packed += space(file.metadata()?);
+        }
+    }
+    Ok(Loose {
+        objects: ids.len() as u64,
+        bytes,
+        packed,
         temporary,
+        wasted: 0,
     })
 }
 
-fn size(files: &[PathBuf]) -> u64 {
-    let sizes = files.iter().filter_map(|file| file.symlink_metadata().ok());
-    sizes.map(|file| file.len()).sum()
+/// Whether `git prune` removes `file` once it is old. Git never reads one with such a name.
+fn is_temporary(file: &fs::DirEntry) -> bool {
+    let plain = |byte: &u8| byte.is_ascii_alphanumeric() || *byte == b'_';
+    let name = file.file_name();
+    let name = name.as_encoded_bytes();
+    name.starts_with(b"tmp_")
+        && name.iter().all(plain)
+        && file.file_type().is_ok_and(|kind| kind.is_file())
 }
 
 /// Pack the loose objects of `root` and remove its temporary files. Returns the bytes saved.
@@ -150,7 +163,7 @@ pub(crate) fn pack(root: &Path, before: &Loose) -> Result<u64> {
 /// packed here is removed: `git prune-packed` would also take what an alternate holds.
 fn pack_objects(root: &Path, before: &Loose) -> Result<u64> {
     let objects = root.join(".git/objects");
-    let ids = ids(&objects)?;
+    let (ids, _) = files(&objects)?;
     // Git must not see the pack, and drop objects for it, before it is known to be good.
     // Should this be killed, `git gc` removes what has such a name after two weeks.
     let temp = tempfile::Builder::new()
@@ -197,14 +210,15 @@ fn pack_objects(root: &Path, before: &Loose) -> Result<u64> {
             _ => _ = fs::remove_dir(dir),
         }
     }
-    let after = count(root).ok_or("cannot count the objects")?;
+    let after = count(&objects)?;
     Ok((before.bytes + before.packed).saturating_sub(after.bytes + after.packed))
 }
 
-/// The names of all loose objects below `objects`, but not of those behind a link.
-fn ids(objects: &Path) -> io::Result<Vec<String>> {
+/// The names of all loose objects below `objects` and the temporary files beside them,
+/// but nothing behind a link.
+fn files(objects: &Path) -> io::Result<(Vec<String>, Vec<PathBuf>)> {
     let hex = |name: &str| name.bytes().all(|byte| byte.is_ascii_hexdigit());
-    let mut ids = Vec::new();
+    let (mut ids, mut temporary) = (Vec::new(), Vec::new());
     for dir in fs::read_dir(objects)? {
         let dir = dir?;
         let name = dir.file_name();
@@ -213,15 +227,18 @@ fn ids(objects: &Path) -> io::Result<Vec<String>> {
             continue;
         };
         for object in fs::read_dir(dir.path())? {
-            let name = object?.file_name();
-            // SHA-1 or SHA-256; anything else is a temporary file.
+            let file = object?;
+            let name = file.file_name();
+            // SHA-1 or SHA-256.
             let object = |name: &&str| matches!(name.len(), 38 | 62) && hex(name);
             if let Some(rest) = name.to_str().filter(object) {
                 ids.push(format!("{start}{rest}"));
+            } else if is_temporary(&file) {
+                temporary.push(file.path());
             }
         }
     }
-    Ok(ids)
+    Ok((ids, temporary))
 }
 
 /// Run a Git command that must succeed, with `input`, and return its output.
