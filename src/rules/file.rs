@@ -5,7 +5,7 @@
 
 use std::{fs, io::Read, path::Path};
 
-use super::{go, javascript::typescript, native::object};
+use super::{go, javascript::typescript, native::object, python::tools::cython};
 
 /// The kind of generated file a [`recognize`] match found.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -18,13 +18,17 @@ pub(crate) enum Hint {
     TypeScriptBuildInfo,
     GoProgram,
     GoTest,
+    Cython,
 }
 
 /// A Go program is larger than this; other large files are rarely named like one.
 const GO_PROGRAM: u64 = 1 << 20;
 
+/// What Cython makes of an empty file is larger than this, but few other sources are.
+const CYTHON_SOURCE: u64 = 1 << 16;
+
 impl Hint {
-    pub(crate) const ALL: [Self; 8] = [
+    pub(crate) const ALL: [Self; 9] = [
         Self::CompilerObject,
         Self::NinjaLog,
         Self::NinjaDeps,
@@ -33,6 +37,7 @@ impl Hint {
         Self::TypeScriptBuildInfo,
         Self::GoProgram,
         Self::GoTest,
+        Self::Cython,
     ];
 
     /// The `--only` name selecting this kind of file.
@@ -44,6 +49,7 @@ impl Hint {
             Self::JavaClass => "java",
             Self::TypeScriptBuildInfo => "typescript",
             Self::GoProgram | Self::GoTest => "go",
+            Self::Cython => "cython",
         }
     }
 
@@ -58,6 +64,7 @@ impl Hint {
             Self::TypeScriptBuildInfo => "TypeScript incremental build info",
             Self::GoProgram => "go build, with the project's own flags",
             Self::GoTest => "go test -c, with the project's own flags",
+            Self::Cython => "rebuild the extension modules, with Cython",
         }
     }
 }
@@ -66,6 +73,7 @@ impl Hint {
 pub(crate) fn possible_name(path: &Path, bytes: u64) -> bool {
     let extension = path.extension().and_then(|e| e.to_str());
     matches!(extension, Some("o" | "obj" | "class" | "tsbuildinfo"))
+        || matches!(extension, Some("c" | "cpp")) && bytes >= CYTHON_SOURCE
         || possible_program(path) && bytes >= GO_PROGRAM
         || matches!(
             path.file_name().and_then(|n| n.to_str()),
@@ -104,6 +112,9 @@ pub(crate) fn recognize(path: &Path, scope: &Path) -> Option<Hint> {
         }
         _ if name.ends_with(".tsbuildinfo") && typescript::matches(path, scope) => {
             Hint::TypeScriptBuildInfo
+        }
+        _ if name.ends_with(".c") || name.ends_with(".cpp") => {
+            return cython(path).then_some(Hint::Cython);
         }
         _ if possible_program(path) => go::program(path, scope)?,
         _ => return None,
