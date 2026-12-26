@@ -20,12 +20,19 @@ pub(in crate::rules) fn conventional(ctx: &Context<'_>) -> Option<Match> {
 }
 
 /// Claims `output`, but keeps one where `menuconfig` saves the user's settings:
-/// a build of Zephyr, NuttX, or ESP-IDF with a preset. Every such build writes
-/// the file, and nothing beside it tells whether it was edited since. Zephyr's
-/// sysbuild configures each image in a directory of its own.
+/// a build of Zephyr, NuttX, ESP-IDF with a preset, Sound Open Firmware, or TF-M.
+/// Every such build writes the file, and nothing beside it tells whether it was
+/// edited since. Zephyr's sysbuild configures each image in a directory of its own.
 fn build(output: &Path) -> Match {
-    let settings = any(output, &["zephyr/.config", ".config", "sdkconfig"])
-        || holds(output, |path| path.ends_with("zephyr/.config"), 2);
+    let settings = [
+        "zephyr/.config",
+        ".config",
+        "sdkconfig",
+        "generated/.config",
+        "kconfig/.config",
+    ];
+    let settings =
+        any(output, &settings) || holds(output, |path| path.ends_with("zephyr/.config"), 2);
     // Conan's toolchain goes with the build, and CMake's presets include it.
     let conan = any(
         output,
@@ -207,11 +214,15 @@ mod tests {
         );
         fs::create_dir(output.join("zephyr")).unwrap();
         fs::create_dir_all(output.join("mcuboot/zephyr")).unwrap();
+        fs::create_dir(output.join("generated")).unwrap();
+        fs::create_dir(output.join("kconfig")).unwrap();
         for settings in [
             "zephyr/.config",
             "mcuboot/zephyr/.config",
             ".config",
             "sdkconfig",
+            "generated/.config",
+            "kconfig/.config",
         ] {
             fs::write(output.join(settings), "").unwrap();
             let kept = conventional(&ctx).unwrap().protection;
