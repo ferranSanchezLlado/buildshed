@@ -6,7 +6,7 @@ Jekyll, Bootsnap, PHPUnit, Parcel, build_runner and `flutter test`, is in
 
 | Tool | `--only` | Candidate | Evidence beyond its name |
 |---|---|---|---|
-| Make, Ninja, SCons, Meson, CMake | `object` | `.o`, `.obj` | A relocatable ELF, Mach-O or COFF header, and a build description with a C-family source of the same name beside it, or with a literal target such as `obj/foo.o: src/foo.c` for an existing source |
+| Make, Ninja, SCons, Meson, CMake | `object` | `.o`, `.obj` | A relocatable ELF, Mach-O or COFF header, and a build description with a C-family source of the same name beside it, or with a literal target such as `obj/foo.o: src/foo.c` for an existing source, or with the dependencies that the compiler wrote beside the object (Automake's `.deps/`, `foo.d`, Git's `.depend/`), if they start with that object and an existing source |
 | Ninja / SCons | `ninja`, `scons` | `.ninja_log`, `.ninja_deps`, `.sconsign.dblite` | Project build file and recognized log, dependency or signature database contents |
 | Xcode / Visual C++ MSBuild | `xcode`, `msbuild` | `XCBuildData/`, `<project>.tlog/` | Project-local DerivedData build database and manifest, or matching `.vcxproj` and both compiler tracking logs |
 | Ant / Maven / Gradle | `java` | Individual `.class` | Java class header plus corresponding source in the project or a matching standard compiler layout |

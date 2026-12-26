@@ -2,7 +2,8 @@
 //!
 //! The header must be an ELF, Mach-O or COFF object, never an executable or
 //! library image. Then either a build file sits beside the source, or the
-//! nearest Makefile names the object with a literal source prerequisite.
+//! nearest Makefile names the object with a literal source prerequisite, or the compiler
+//! recorded its source for that Makefile.
 
 use std::path::Path;
 
@@ -10,7 +11,7 @@ use crate::rules::file::{read_prefix, regular};
 
 const HEADER_BYTES: usize = 56;
 const SOURCE_EXTENSIONS: &[&str] = &["c", "cc", "cpp", "cxx", "m", "mm"];
-const MAKEFILES: &[&str] = &["GNUmakefile", "makefile", "Makefile"];
+pub(super) const MAKEFILES: &[&str] = &["GNUmakefile", "makefile", "Makefile"];
 const OTHER_BUILD_FILES: &[&str] = &["CMakeLists.txt", "meson.build", "SConstruct", "build.ninja"];
 const BIGOBJ_CLASS_ID: [u8; 16] = [
     0xc7, 0xa1, 0xba, 0xd1, 0xee, 0xba, 0xa9, 0x4b, 0xaf, 0x20, 0xfa, 0xf6, 0x6a, 0xa4, 0xdc, 0xb8,
@@ -29,12 +30,7 @@ pub(crate) fn generated_object(path: &Path, scope: &Path) -> bool {
     let Some(parent) = path.parent() else {
         return false;
     };
-    let mut sibling = path.to_owned();
-    let source = SOURCE_EXTENSIONS.iter().any(|extension| {
-        sibling.set_extension(extension);
-        regular(&sibling)
-    });
-    if source
+    if source_beside(path)
         && MAKEFILES
             .iter()
             .chain(OTHER_BUILD_FILES)
@@ -52,9 +48,55 @@ pub(crate) fn generated_object(path: &Path, scope: &Path) -> bool {
         else {
             continue;
         };
-        return literal_make_rule(&makefile, owner, path);
+        return literal_make_rule(&makefile, owner, path) || recorded_source(owner, path);
     }
     false
+}
+
+/// Whether a source of the same name lies beside `object`.
+pub(super) fn source_beside(object: &Path) -> bool {
+    SOURCE_EXTENSIONS
+        .iter()
+        .any(|extension| regular(&object.with_extension(extension)))
+}
+
+/// Tests that the dependencies which the compiler wrote for `output`, in `owner`, name an
+/// existing source first. Automake, Git's Makefile and `-MMD` keep them in these places.
+pub(super) fn recorded_source(owner: &Path, output: &Path) -> bool {
+    let relative = output
+        .strip_prefix(owner)
+        .map(|path| path.with_extension(""));
+    let (Ok(relative), Some(dir)) = (relative, output.parent()) else {
+        return false;
+    };
+    let Some(stem) = relative.file_name().and_then(|stem| stem.to_str()) else {
+        return false;
+    };
+    [
+        format!(".deps/{stem}.Po"),
+        format!(".deps/{stem}.Plo"),
+        format!("{stem}.d"),
+        format!("{stem}.o.d"),
+        format!(".depend/{stem}.o.d"),
+    ]
+    .iter()
+    .filter_map(|name| read_prefix(&dir.join(name), 4096))
+    .any(|start| {
+        let start = String::from_utf8_lossy(&start);
+        let Some((target, prerequisites)) = start.split_once(':') else {
+            return false;
+        };
+        let source = prerequisites.split_whitespace().find(|word| *word != "\\");
+        // Automake calls the object `TARGET-SOURCE.o` if the target has its own flags.
+        Path::new(target).with_extension("") == relative
+            && source.is_some_and(|source| {
+                let source = Path::new(source);
+                let name = source.file_stem().and_then(|name| name.to_str());
+                name.and_then(|name| stem.strip_suffix(name))
+                    .is_some_and(|rest| rest.is_empty() || rest.ends_with('-'))
+                    && existing_source(source, owner)
+            })
+    })
 }
 
 /// Looks for `TARGET: … SOURCE …` with `output` as the literal target.
@@ -86,8 +128,11 @@ fn literal_make_rule(makefile: &Path, owner: &Path, output: &Path) -> bool {
 
 /// Accepts a plain relative source path with the object's stem and a C-family extension.
 fn literal_source_prerequisite(source: &Path, owner: &Path, output: &Path) -> bool {
+    source.file_stem() == output.file_stem() && existing_source(source, owner)
+}
+
+fn existing_source(source: &Path, owner: &Path) -> bool {
     crate::rules::plain_relative(source)
-        && source.file_stem() == output.file_stem()
         && source
             .extension()
             .and_then(|extension| extension.to_str())
@@ -176,6 +221,35 @@ mod tests {
         assert!(!generated_object(&output, root));
         fs::remove_file(obj.join("GNUmakefile")).unwrap();
         assert!(generated_object(&output, root));
+    }
+
+    #[test]
+    fn an_object_below_the_makefile_needs_the_dependencies_that_name_its_source() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        fs::create_dir_all(root.join("src/.deps")).unwrap();
+        fs::write(root.join("Makefile"), "").unwrap();
+        let output = root.join("src/lib_la-unit.o");
+        let mut elf = [0; 20];
+        elf[..7].copy_from_slice(b"\x7fELF\x02\x01\x01");
+        elf[16..18].copy_from_slice(&1u16.to_le_bytes());
+        fs::write(&output, elf).unwrap();
+        fs::write(root.join("src/unit.c"), "").unwrap();
+        fs::write(root.join("src/lib_la-unit.c"), "").unwrap();
+        assert!(!generated_object(&output, root));
+        let deps = root.join("src/.deps/lib_la-unit.Plo");
+        for (text, expected) in [
+            ("src/lib_la-unit.lo: src/unit.c /usr/include/a.h\n", true),
+            ("src/lib_la-unit.lo: \\\n src/unit.c a.h\n", true),
+            ("# dummy\n", false),
+            ("src/other.lo: src/unit.c\n", false),
+            ("src/lib_la-unit.lo: src/other.c\n", false),
+            ("src/lib_la-unit.lo: src/gone/unit.c\n", false),
+            ("src/lib_la-unit.lo: ../src/unit.c\n", false),
+        ] {
+            fs::write(&deps, text).unwrap();
+            assert_eq!(generated_object(&output, root), expected, "{text}");
+        }
     }
 
     #[test]
