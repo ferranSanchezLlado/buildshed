@@ -441,6 +441,7 @@ const RULES: &[(&str, Rule)] = &[
             "autoreconf with the project's options",
         ),
     ),
+    ("libtool", Rule::Check(native::libtool::recognize)),
     ("node", Rule::Fallible(javascript::node::recognize)),
     // Nitro, also under Nuxt, SolidStart and TanStack Start.
     (

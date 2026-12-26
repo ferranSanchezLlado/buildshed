@@ -11,6 +11,7 @@ mod ide;
 mod julia;
 mod jvm_outputs;
 mod language_outputs;
+mod libtool;
 mod node;
 mod npm_cache;
 mod pre_commit;

@@ -1,7 +1,9 @@
-//! Native toolchains: CMake, Meson, Bazel, Zig, vcpkg and Verilator outputs, and compiler objects.
+//! Native toolchains: CMake, Meson, Bazel, Zig, vcpkg and Verilator outputs, libtool's
+//! libraries and compiler objects.
 
 pub(super) mod bazel_zig;
 pub(crate) mod cmake;
+pub(super) mod libtool;
 pub(super) mod meson;
 pub(crate) mod object;
 pub(super) mod vcpkg;
