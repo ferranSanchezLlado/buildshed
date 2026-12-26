@@ -4,6 +4,7 @@ use crate::rules::{
     Context, Match, all, any, directory, file, holds, holds_only, layout, lower_hex, owner,
     read_json, read_text, remote,
 };
+use rayon::prelude::*;
 use serde_json::Value;
 use std::{
     collections::{HashMap, HashSet},
@@ -674,44 +675,49 @@ fn hosted(source: &str) -> bool {
 /// Counts the packages in `modules`, a `node_modules`, and in those of its packages.
 /// `None` if `known` rejects one, given its name, path and `package.json`, null for a
 /// link, or if anything but [`HIDDEN`] lies beside them.
-fn only_known(
-    modules: &Path,
-    known: &dyn Fn(&str, &Path, &Value) -> Option<bool>,
-) -> Option<usize> {
-    let (mut found, mut rest) = (0, vec![(modules.to_owned(), String::new())]);
-    while let Some((dir, scope)) = rest.pop() {
-        for entry in fs::read_dir(&dir).ok()? {
-            let entry = entry.ok()?;
-            let (path, kind) = (entry.path(), entry.file_type().ok()?);
-            let name = format!("{scope}{}", entry.file_name().to_str()?);
-            // `install` keeps the latter.
-            if HIDDEN.contains(&name.as_str()) || dir == modules && name == ".evalite" {
-                continue;
-            }
-            if kind.is_dir() && scope.is_empty() && name.starts_with('@') {
-                rest.push((path, format!("{name}/")));
-                continue;
-            }
-            let manifest = if kind.is_symlink() {
-                Value::Null
-            } else {
-                read_json(&path.join("package.json"), 1024 * 1024)?
-            };
-            if !known(&name, &path, &manifest)? {
-                return None;
-            }
-            found += 1;
-            // What a package bundles is part of it, and need not agree with the lockfile.
-            let bundles = ["bundleDependencies", "bundledDependencies"]
-                .iter()
-                .any(|key| !matches!(manifest[key], Value::Null | Value::Bool(false)));
-            let inner = path.join("node_modules");
-            if kind.is_dir() && inner.is_dir() && !bundles {
-                rest.push((inner, String::new()));
-            }
+fn only_known(modules: &Path, known: &Known) -> Option<usize> {
+    known_in(modules, modules, "", known)
+}
+
+type Known<'a> = dyn Fn(&str, &Path, &Value) -> Option<bool> + Sync + 'a;
+
+/// [`only_known`] for `dir`, a `node_modules` in `top` or the `scope` in one. Reads the
+/// packages in parallel, as there can be thousands.
+fn known_in(top: &Path, dir: &Path, scope: &str, known: &Known) -> Option<usize> {
+    let entries: Vec<_> = fs::read_dir(dir).ok()?.collect();
+    let count = |entry: io::Result<fs::DirEntry>| {
+        let entry = entry.ok()?;
+        let (path, kind) = (entry.path(), entry.file_type().ok()?);
+        let name = format!("{scope}{}", entry.file_name().to_str()?);
+        // `install` keeps the latter.
+        if HIDDEN.contains(&name.as_str()) || dir == top && name == ".evalite" {
+            return Some(0);
         }
-    }
-    Some(found)
+        if kind.is_dir() && scope.is_empty() && name.starts_with('@') {
+            return known_in(top, &path, &format!("{name}/"), known);
+        }
+        let manifest = if kind.is_symlink() {
+            Value::Null
+        } else {
+            read_json(&path.join("package.json"), 1024 * 1024)?
+        };
+        if !known(&name, &path, &manifest)? {
+            return None;
+        }
+        // What a package bundles is part of it, and need not agree with the lockfile.
+        let bundles = ["bundleDependencies", "bundledDependencies"]
+            .iter()
+            .any(|key| !matches!(manifest[key], Value::Null | Value::Bool(false)));
+        let inner = path.join("node_modules");
+        let inner = if kind.is_dir() && inner.is_dir() && !bundles {
+            known_in(top, &inner, "", known)?
+        } else {
+            0
+        };
+        Some(1 + inner)
+    };
+    let counts = entries.into_par_iter().map(count);
+    counts.try_reduce(|| 0, |a, b| Some(a + b))
 }
 
 /// Matches an allowlisted tool cache or Vite's dependency cache.
