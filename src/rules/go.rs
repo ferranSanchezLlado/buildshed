@@ -1,8 +1,9 @@
 //! Go's vendored dependencies, its module cache, and programs it built.
 use super::{
-    Context, Match, all, directory, file, file::Hint, holds, is_home, layout, owner, read_text,
+    Context, Match, all, directory, file, file::Hint, holds, is_home, layout, lower_hex, owner,
+    read_text,
 };
-use crate::protection::Protection;
+use crate::{fs::holds_only, protection::Protection};
 use std::{
     fs::File,
     io::{Read, Seek, SeekFrom},
@@ -39,7 +40,13 @@ pub(super) fn module_cache(ctx: &Context<'_>) -> Option<Match> {
 pub(super) fn build_cache(ctx: &Context<'_>) -> Option<Match> {
     let readme = "README=This directory holds cached build artifacts from the Go build system.\n";
     let project = owner(ctx.parent, ctx.scope, &["go.mod"])?;
-    let found = !is_home(project) && all(ctx.output, &[readme, "trim.txt", "00/", "ff/"]);
+    let known = |name: &str| {
+        let files = ["README", "trim.txt", "testexpire.txt", "log.txt", "fuzz"];
+        files.contains(&name) || lower_hex(name.as_bytes(), 2)
+    };
+    let found = !is_home(project)
+        && all(ctx.output, &[readme, "trim.txt", "00/", "ff/"])
+        && holds_only(ctx.output, known);
     let inputs = directory(ctx.output, "fuzz");
     found.then(|| Match::cache("go build").protected_if(inputs, Protection::LocalData))
 }
@@ -163,6 +170,9 @@ fn a_build_cache_inside_a_module_goes_without_fuzzing_inputs() {
     let readme = "This directory holds cached build artifacts from the Go build system.\n";
     fs::write(output.join("README"), readme).unwrap();
     assert_eq!(found(), Some(None));
+    fs::create_dir(output.join("golangci-lint")).unwrap();
+    assert_eq!(found(), None);
+    fs::remove_dir(output.join("golangci-lint")).unwrap();
     fs::create_dir(output.join("fuzz")).unwrap();
     assert_eq!(found(), Some(Some(Protection::LocalData)));
     fs::remove_file(root.path().join("go.mod")).unwrap();
