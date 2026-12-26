@@ -239,7 +239,7 @@ impl fmt::Display for Protection {
                 "virtualenv or Conda environment without a known way to recreate it"
             }
             Self::ReleaseBuild => "holds a release or its debug symbols",
-            Self::SavedSettings => "may hold settings saved by menuconfig",
+            Self::SavedSettings => "may hold settings that you saved in it",
             Self::SecretKey => "holds a key that a rebuild does not bring back",
             Self::LocalData => "holds data that a rebuild does not bring back",
             Self::OpenInEditor => "its project is open in an editor",

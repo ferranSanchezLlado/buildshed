@@ -73,7 +73,26 @@ pub(super) fn virtualenv(ctx: &Context<'_>) -> Option<Match> {
     } else {
         let expected = only_venv_entries(ctx.output).unwrap_or(false);
         venv.protected_if(!expected, Protection::UnexpectedEntry)
+            .protected_if(activation_extended(ctx.output), Protection::SavedSettings)
     })
+}
+
+/// Whether anything follows the last command that `venv`, virtualenv and uv write to an
+/// activation script. Flask's documentation, for one, says to set variables there.
+fn activation_extended(dir: &Path) -> bool {
+    [
+        ("bin/activate", "hash -r"),
+        ("Scripts/activate", "hash -r"),
+        ("bin/activate.fish", "\nend"),
+    ]
+    .iter()
+    .filter_map(|(script, last)| {
+        let text = read_text(&dir.join(script), 64 * 1024)?;
+        let mut added = text.rsplit_once(last)?.1.lines().skip(1);
+        // Older scripts have the last command in a condition.
+        Some(added.any(|line| !matches!(line.trim(), "" | "fi")))
+    })
+    .any(|extended| extended)
 }
 
 /// Conda's log of every change to an environment, which it needs to find one.
@@ -301,6 +320,22 @@ mod tests {
         fs::remove_file(output.join("notes.txt")).unwrap();
         fs::create_dir(output.join("data")).unwrap();
         assert_eq!(protection(), Some(Protection::UnexpectedEntry));
+        fs::remove_dir(output.join("data")).unwrap();
+
+        // The ends of the scripts from Python 3.8 and 3.14, and with a variable added.
+        for (script, text, added) in [
+            ("activate", "if true ; then\n    hash -r\nfi\n", false),
+            ("activate", "hash -r 2> /dev/null || true\n", false),
+            ("activate", "hash -r 2> /dev/null\nexport KEY=1\n", true),
+            ("activate.fish", "function a\n    b\nend\n", false),
+            ("activate.fish", "if a\n    b\nend\n\nset -x KEY 1\n", true),
+        ] {
+            let script = output.join("bin").join(script);
+            fs::write(&script, text).unwrap();
+            let kept = added.then_some(Protection::SavedSettings);
+            assert_eq!(protection(), kept, "{text}");
+            fs::remove_file(script).unwrap();
+        }
     }
 
     #[test]

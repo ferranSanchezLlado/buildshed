@@ -11,7 +11,9 @@ them says what to reinstall:
 A `pyproject.toml` that only configures tools, lists no dependencies or calls
 them `dynamic` is not enough. Buildshed does not compare the list with what is
 installed. An environment with an unexpected top-level entry, such as
-`notes.txt`, is kept as protected.
+`notes.txt`, is kept as protected. So is one with lines added at the end of
+`bin/activate` or `bin/activate.fish`, such as variables with a password. A change
+elsewhere in them, or in the scripts of other shells, goes unnoticed.
 
 A session's virtualenv in `.nox/` matches with the `noxfile.py` above it instead. Any
 other directory with a `pyvenv.cfg` is listed as protected and never entered:
