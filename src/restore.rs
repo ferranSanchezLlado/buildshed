@@ -12,6 +12,7 @@ use crate::{
     compression::{self, eligible::Stamp, unpack},
     fs::{is_canonical, present},
     log::{self, Changes, Deleted, Record, Removed},
+    rules::AUTOMATIC,
     scan::plural,
     shell,
     vcs::{git, worktrees},
@@ -30,17 +31,6 @@ const DEPTH: usize = 3;
 
 /// Archives unpacked at once. Each may need 128 MiB of memory.
 const BATCH: usize = 16;
-
-/// Caches that their tool makes again when it next runs, so that nobody has to.
-const AUTOMATIC: &[&str] = &[
-    "__pycache__",
-    ".mypy_cache",
-    ".parcel-cache",
-    ".pytest_cache",
-    ".ruff_cache",
-    ".vite",
-    "bootsnap",
-];
 
 /// `owner` in `root`, without a trailing separator if it is empty.
 fn join(root: &Path, owner: &Path) -> PathBuf {

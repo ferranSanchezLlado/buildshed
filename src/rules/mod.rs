@@ -14,6 +14,8 @@
 //!
 //! Register each rule under its tool name, which `--only` then accepts and the
 //! documentation must list, and each project marker in [`PROJECT_MANIFESTS`].
+//! What a tool writes into its output like a project goes into [`inside`], and a cache
+//! that comes back by itself into [`AUTOMATIC`].
 //! Use [`Match::build`] when a nested project must survive, or [`Match::cache`]
 //! when manifests are expected contents (such as installed dependencies).
 //!
@@ -41,6 +43,7 @@ mod esp_idf;
 pub(crate) mod file;
 mod go;
 mod godot;
+pub(crate) mod inside;
 mod javascript;
 mod julia;
 mod jvm;
@@ -82,6 +85,17 @@ impl<'a> Context<'a> {
 
 /// The tool name of linked Git worktrees.
 pub(crate) const WORKTREE: &str = "worktree";
+
+/// Caches that their tool makes again when it next runs, so that nobody has to.
+pub(crate) const AUTOMATIC: &[&str] = &[
+    "__pycache__",
+    ".mypy_cache",
+    ".parcel-cache",
+    ".pytest_cache",
+    ".ruff_cache",
+    ".vite",
+    "bootsnap",
+];
 
 /// Every `--only` name, sorted: those of [`RULES`], of [`file::Hint`] and [`WORKTREE`].
 pub(crate) fn tools() -> Vec<&'static str> {
