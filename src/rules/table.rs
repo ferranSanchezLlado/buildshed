@@ -1,5 +1,6 @@
 //! Fixed on-disk signatures: an output name, a manifest beside it, and markers inside it.
 use super::{Context, Match, all, any, file, hex, marker};
+use crate::protection::Protection;
 
 /// A fixed signature: the output name, any one manifest beside it, and every
 /// [`marker`](super::marker) inside it. A leading `*` in `output` matches a
@@ -37,10 +38,34 @@ pub(super) fn fpm(ctx: &Context<'_>) -> Option<Match> {
         .then(|| Match::build("fpm build"))
 }
 
+/// Matches `elm-stuff`, by the `d.dat` that Elm writes last, after `o.dat` and `i.dat`
+/// beside it. Lamdera keeps the data of the application under development there.
+pub(super) fn elm(ctx: &Context<'_>) -> Option<Match> {
+    let data = file(ctx.output, "lamdera/.lamdera-bem-dev");
+    (ctx.name == "elm-stuff" && file(ctx.parent, "elm.json") && marker(ctx.output, "*/d.dat"))
+        .then(|| Match::cache("elm make <main module>").protected_if(data, Protection::LocalData))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::fs;
+
+    #[test]
+    fn elm_stuff_goes_without_the_data_of_a_lamdera_application() {
+        let project = tempfile::tempdir().unwrap();
+        let output = project.path().join("elm-stuff");
+        fs::create_dir_all(output.join("lamdera")).unwrap();
+        fs::write(project.path().join("elm.json"), "{}").unwrap();
+        let found = || crate::rules::tests::matched(&output, project.path());
+        assert_eq!(found(), None);
+        fs::create_dir(output.join("0.19.1")).unwrap();
+        fs::write(output.join("0.19.1/d.dat"), "").unwrap();
+        assert_eq!(found(), Some(Match::cache("elm make <main module>")));
+        fs::write(output.join("lamdera/.lamdera-bem-dev"), "{}").unwrap();
+        assert_eq!(found().unwrap().protection, Some(Protection::LocalData));
+    }
+
     #[test]
     fn complete_signatures_required() {
         let entries = crate::rules::RULES
