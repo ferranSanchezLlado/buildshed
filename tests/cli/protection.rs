@@ -79,17 +79,19 @@ fn clean_removes_recognized_venv_but_preserves_similarly_named_directory() {
     let tmp = tempdir().unwrap();
     let root = tmp.path();
     let venv = root.join(".venv");
-    let similarly_named = root.join("custom-venv");
+    let custom = root.join("env-3.12");
+    let similarly_named = root.join("venv");
     fs::write(root.join("requirements.txt"), "example==1.0").unwrap();
-    for dir in [&venv, &similarly_named] {
+    for dir in [&venv, &custom, &similarly_named] {
         fs::create_dir_all(dir.join("bin")).unwrap();
         fs::write(dir.join("pyvenv.cfg"), "home = /usr/bin").unwrap();
         fs::write(dir.join("bin/python"), "python").unwrap();
     }
+    fs::remove_file(similarly_named.join("pyvenv.cfg")).unwrap();
 
     clean(root);
 
-    assert!(!venv.exists());
+    assert!(!venv.exists() && !custom.exists());
     assert!(similarly_named.join("bin/python").exists());
 }
 

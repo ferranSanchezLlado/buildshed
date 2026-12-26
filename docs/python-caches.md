@@ -1,7 +1,7 @@
 # Python virtualenvs
 
-`.venv/` and `venv/` match when they hold `pyvenv.cfg` and the project beside
-them says what to reinstall:
+A virtualenv, a directory of any name with `pyvenv.cfg`, matches if the project beside it
+says what to reinstall:
 
 | Evidence | Accepted |
 |---|---|
@@ -19,6 +19,24 @@ A session's virtualenv in `.nox/` matches with the `noxfile.py` above it instead
 other directory with a `pyvenv.cfg` is listed as protected and never entered:
 what looks like a build output inside, such as a `node_modules/` or a
 `__pycache__/`, belongs to an installed package.
+
+### Without a list beside it
+
+Then a virtualenv matches only if the list that `clean` saves (below) restores all of it:
+
+- a `.py` or `.ipynb` file or a `pyproject.toml` lies beside it;
+- it was made for Python 3.9 or later, whose `pip` records if a package came from elsewhere
+  than an index, and cannot see the packages of the system;
+- `pip` or uv installed every package from an index. One from a URL, a repository, a
+  directory or a file keeps it, as does a local version such as `2.1.0+cu118`, which the
+  usual index does not have;
+- every file is in the record of a package, was made with the environment, or is the
+  bytecode of a recorded file. A script or a Jupyter kernel added by hand keeps it.
+  An edit in a recorded file goes unnoticed, as in `node_modules/`.
+
+Neither `pip` nor uv records which index a package came from. One from a private index, or
+from a directory given with `--find-links`, looks like any other: add a `.buildshedkeep` if
+that may be gone.
 
 ### The versions it held
 
@@ -38,6 +56,16 @@ index that a package came from, nor its hash. Packages of the system that
 the environment could see (`include-system-site-packages`) are not listed; a comment says so.
 tox and nox accept only environments that they made themselves, so for theirs
 `restore` names the list but gives no command. Conda environments stay, as before.
+
+# Tool caches
+
+| Candidate | Evidence |
+|---|---|
+| `.mypy_cache/` | The `CACHEDIR.TAG` says that mypy made it |
+| `.ruff_cache/` | `CACHEDIR.TAG`, and a `.gitignore` that says that Ruff made it. Ruff before 0.4 did not write that: then a `pyproject.toml`, `setup.cfg`, `ruff.toml` or `.ruff.toml` beside it |
+| `.pytest_cache/` | `CACHEDIR.TAG` and pytest's `README.md` |
+
+`.hypothesis/` stays: it holds the failing examples that Hypothesis found.
 
 # Python bytecode
 

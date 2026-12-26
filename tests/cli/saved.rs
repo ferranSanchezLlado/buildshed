@@ -127,6 +127,77 @@ fn a_moved_tree_restores_the_versions_of_a_virtualenv() {
 }
 
 #[test]
+fn a_virtualenv_without_a_manifest_goes_only_if_its_list_restores_all_of_it() {
+    let tmp = tempdir().unwrap();
+    let root = tmp.path();
+    let venv = root.join("env");
+    let site = venv.join("lib/python3.11/site-packages");
+    let info = site.join("ms-1.0.dist-info");
+    let record = "ms/__init__.py,sha256=x,1\n../../../bin/ms,sha256=x,1\n\"ms/a,b.txt\",,\n\
+                  ms-1.0.dist-info/INSTALLER,,\nms-1.0.dist-info/RECORD,,\n";
+    let config = "home = /usr/bin\nversion = 3.11.4\n";
+    for (file, text) in [
+        ("env/pyvenv.cfg", config),
+        ("env/bin/python3.11", ""),
+        ("env/bin/activate", "hash -r\n"),
+        ("env/bin/ms", ""),
+    ] {
+        write(&root.join(file), text);
+    }
+    write(&info.join("INSTALLER"), "pip\n");
+    write(&info.join("RECORD"), record);
+    write(&site.join("ms/__init__.py"), "");
+    write(&site.join("ms/a,b.txt"), "");
+    write(&site.join("ms/__pycache__/__init__.cpython-311.pyc"), "");
+    let offered = || candidates(root) == [Path::new("env")];
+    assert!(!offered(), "no Python code beside it");
+    write(&root.join("plot.py"), "");
+    assert!(offered());
+
+    for by_hand in [
+        "bin/mine",
+        "lib/notes.txt",
+        "lib/python3.11/site-packages/mine.pth",
+        "lib/python3.11/site-packages/ms/mine.py",
+        "lib/python3.11/site-packages/ms/__pycache__/mine.cpython-311.pyc",
+        "lib/python3.11/site-packages/ms/__pycache__/notes",
+        // By an old pip, from a URL or directory, and one of another index.
+        "lib/python3.11/site-packages/old-1.0-py3.11.egg-info",
+        "lib/python3.11/site-packages/ms-1.0.dist-info/direct_url.json",
+    ] {
+        write(&venv.join(by_hand), "{}");
+        assert!(!offered(), "{by_hand}");
+        fs::remove_file(venv.join(by_hand)).unwrap();
+    }
+    for (file, changed, original) in [
+        (&venv.join("pyvenv.cfg"), "version = 3.8.1\n", config),
+        (
+            &venv.join("pyvenv.cfg"),
+            "version = 3.11.4\ninclude-system-site-packages = true\n",
+            config,
+        ),
+        (&venv.join("bin/activate"), "hash -r\nexport KEY=1\n", ""),
+        (&info.join("INSTALLER"), "conda", "pip"),
+        (&info.join("RECORD"), "", record),
+    ] {
+        write(file, changed);
+        assert!(!offered(), "{changed}");
+        write(file, original);
+    }
+    let local = site.join("ms-1.0+cu118.dist-info");
+    fs::rename(&info, &local).unwrap();
+    assert!(!offered());
+    fs::rename(&local, &info).unwrap();
+    clean(root);
+    assert!(!venv.exists());
+    let report = ok(bin().arg("restore").arg(root));
+    assert!(
+        report.starts_with("REINSTALL \"env\"  [the versions it had]"),
+        "{report}"
+    );
+}
+
+#[test]
 fn an_npm_install_without_a_lockfile_goes_only_if_its_record_is_current() {
     let tmp = tempdir().unwrap();
     let root = tmp.path().canonicalize().unwrap();

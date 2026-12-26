@@ -6,7 +6,7 @@ pub(super) mod cache;
 pub(super) mod pre_commit;
 pub(super) mod tools;
 
-use super::{Context, Match, any, digits, file, marker, read_text};
+use super::{Context, Match, any, digits, file, marker, read_text, versions};
 use crate::protection::Protection;
 use std::{fs, io::Read, path::Path};
 
@@ -54,26 +54,31 @@ const VENV_MANIFESTS: &[&str] = &[
 ];
 
 /// Claims every virtualenv, so that nothing installed in it is mistaken for a
-/// project's output, but offers only one that the project beside it describes,
-/// or one in `.nox`: nox itself recreates those on every run, unless told not to.
+/// project's output, but offers only one that the project beside it describes, one in
+/// `.nox`: nox itself recreates those on every run, unless told not to, or one beside
+/// Python code that the list that `clean` saves restores as it is.
 pub(super) fn virtualenv(ctx: &Context<'_>) -> Option<Match> {
     if !file(ctx.output, "pyvenv.cfg") {
         return None;
     }
     let nox = ctx.project(&[".nox"]);
     let nox = nox.is_some_and(|project| file(project, "noxfile.py"));
+    let described = any(ctx.parent, VENV_MANIFESTS) || declares_dependencies(ctx.parent);
     let venv = Match::cache(if nox {
         "rerun nox to recreate this environment"
-    } else {
+    } else if described {
         "recreate the virtualenv and install the project's declared dependencies"
+    } else {
+        "recreate the virtualenv with the versions that clean saves"
     });
-    let described = nox
-        || matches!(ctx.name, ".venv" | "venv")
-            && (any(ctx.parent, VENV_MANIFESTS) || declares_dependencies(ctx.parent));
-    Some(if !described {
+    let expected = only_venv_entries(ctx.output).unwrap_or(false);
+    let restorable = || {
+        any(ctx.parent, &["*.py", "*.ipynb", "pyproject.toml"])
+            && versions::restores_all(ctx.output) == Some(true)
+    };
+    Some(if !nox && !described && !(expected && restorable()) {
         venv.protected(Protection::Virtualenv)
     } else {
-        let expected = only_venv_entries(ctx.output).unwrap_or(false);
         venv.protected_if(!expected, Protection::UnexpectedEntry)
             .protected_if(activation_extended(ctx.output), Protection::SavedSettings)
     })
@@ -216,7 +221,7 @@ fn is_source(path: &Path) -> std::io::Result<bool> {
 }
 
 /// Returns the module that a CPython bytecode filename belongs to.
-fn bytecode_module(filename: &str) -> Option<&str> {
+pub(super) fn bytecode_module(filename: &str) -> Option<&str> {
     let (module, cache_tag) = filename.strip_suffix(".pyc")?.rsplit_once(".cpython-")?;
     // pytest's assertion rewriter writes `<module>.<cache_tag>-pytest-<version>.pyc`
     // (`PYTEST_TAG` in `_pytest/assertion/rewrite.py`), never with `.opt-`.

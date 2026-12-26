@@ -10,7 +10,11 @@ use crate::{
     Result,
     fs::{present, read_regular},
 };
-use std::{collections::BTreeSet, fs, path::Path};
+use std::{
+    collections::{BTreeSet, HashSet},
+    fs,
+    path::{Component, Path, PathBuf},
+};
 
 /// What an output was made with, such as `Python 3.11.4` or `rustc 1.97.1`, and
 /// the extension and contents of a file that lists the versions installed in it.
@@ -76,15 +80,7 @@ fn virtualenv(venv: &Path) -> Result<Origin> {
     let made_with = Some(format!("Python {}", numbers.join("."))).filter(|text| is_made_with(text));
 
     let mut lines = BTreeSet::new();
-    let mut sites = vec![venv.join("Lib/site-packages")];
-    for lib in ["lib", "lib64"] {
-        if directory(venv, lib) {
-            for python in fs::read_dir(venv.join(lib))? {
-                sites.push(python?.path().join("site-packages"));
-            }
-        }
-    }
-    for site in sites.iter().filter(|site| site.is_dir()) {
+    for site in site_packages(venv)? {
         for entry in fs::read_dir(site)? {
             lines.extend(requirement(&entry?.path())?);
         }
@@ -99,6 +95,101 @@ fn virtualenv(venv: &Path) -> Result<Origin> {
         list.push('\n');
     }
     Ok((made_with, Some(("txt", list.into_bytes()))))
+}
+
+fn site_packages(venv: &Path) -> std::io::Result<Vec<PathBuf>> {
+    let mut sites = vec![venv.join("Lib/site-packages")];
+    for lib in ["lib", "lib64"] {
+        if directory(venv, lib) {
+            for python in fs::read_dir(venv.join(lib))? {
+                sites.push(python?.path().join("site-packages"));
+            }
+        }
+    }
+    sites.retain(|site| site.is_dir());
+    Ok(sites)
+}
+
+/// Whether the list of [`virtualenv`] restores all of `venv`: every package comes from
+/// an index, and `pip` or uv recorded every file, apart from those that `venv`,
+/// virtualenv and uv create and the bytecode of recorded files. The top level is up to
+/// the caller.
+pub(crate) fn restores_all(venv: &Path) -> Option<bool> {
+    let (made_with, list) = virtualenv(venv).ok()?;
+    let list = String::from_utf8(list?.1).ok()?;
+    let mut packages = list.lines().skip(1).peekable();
+    // `pip` records since 20.1, which is older than Python 3.9, if a package came from
+    // elsewhere. Local versions such as `2.1.0+cu118` are not on the usual index.
+    let minor = made_with?
+        .strip_prefix("Python 3.")?
+        .split('.')
+        .next()?
+        .parse();
+    if !minor.is_ok_and(|minor: u32| minor >= 9)
+        || packages.peek().is_none()
+        || !packages.all(|line| !line.contains(['#', '@', '+']))
+    {
+        return Some(false);
+    }
+    let mut recorded = HashSet::new();
+    for site in site_packages(venv).ok()? {
+        recorded.extend(["_virtualenv.py", "_virtualenv.pth"].map(|name| site.join(name)));
+        for entry in fs::read_dir(&site).ok()? {
+            let info = entry.ok()?.path();
+            if info.extension().is_none_or(|kind| kind != "dist-info") {
+                continue;
+            }
+            let installer = read_text(&info.join("INSTALLER"), 1024)?;
+            if !matches!(installer.trim(), "pip" | "uv") {
+                return Some(false);
+            }
+            // `PATH,HASH,SIZE`, with quotes around a path that has a comma.
+            for line in read_text(&info.join("RECORD"), 32 * 1024 * 1024)?.lines() {
+                let mut file = site.clone();
+                let path = line.rsplitn(3, ',').nth(2)?.trim_matches('"');
+                for part in Path::new(path).components() {
+                    match part {
+                        Component::ParentDir => _ = file.pop(),
+                        part => file.push(part),
+                    }
+                }
+                recorded.insert(file);
+            }
+        }
+    }
+    let mut rest = vec![venv.to_owned()];
+    while let Some(dir) = rest.pop() {
+        for entry in fs::read_dir(&dir).ok()? {
+            let entry = entry.ok()?;
+            let (path, name) = (entry.path(), entry.file_name());
+            let name = name.to_str()?;
+            let made = || {
+                let script = [
+                    "activate",
+                    "Activate",
+                    "deactivate",
+                    "pydoc.bat",
+                    "python",
+                    "𝜋thon",
+                ];
+                match dir.strip_prefix(venv).ok()?.to_str()? {
+                    "" => Some(true),
+                    "bin" | "Scripts" => Some(script.iter().any(|start| name.starts_with(start))),
+                    _ => {
+                        let module = super::python::bytecode_module(name)?;
+                        let source = dir.parent()?.join(format!("{module}.py"));
+                        Some(dir.ends_with("__pycache__") && recorded.contains(&source))
+                    }
+                }
+            };
+            if entry.file_type().ok()?.is_dir() {
+                rest.push(path);
+            } else if !recorded.contains(&path) && made() != Some(true) {
+                return Some(false);
+            }
+        }
+    }
+    Some(true)
 }
 
 /// The line for one entry of `site-packages`, or `None` if it records no package.
