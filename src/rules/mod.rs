@@ -643,6 +643,20 @@ const RULES: &[(&str, Rule)] = &[
     ),
     ("pyinstaller", Rule::Check(python::tools::pyinstaller)),
     ("dbt", Rule::Check(python::tools::dbt)),
+    // `mkdocs build` empties it first.
+    (
+        "mkdocs",
+        Rule::build(
+            "site",
+            &["mkdocs.yml", "mkdocs.yaml"],
+            &[
+                "search/search_index.json={\"config\":{\"",
+                "404.html",
+                "sitemap.xml",
+            ],
+            "mkdocs build",
+        ),
+    ),
     // After Pixi and Snakemake, whose environments are Conda's too.
     ("python", Rule::Holding(&["conda-meta"], python::conda)),
     ("sphinx", Rule::Check(sphinx::recognize)),
@@ -886,8 +900,10 @@ const PROJECT_MANIFESTS: &[&str] = &[
     "ProjectVersion.txt",
     "serverless.yml",
     "serverless.yaml",
-    // dbt
+    // dbt, MkDocs
     "dbt_project.yml",
+    "mkdocs.yml",
+    "mkdocs.yaml",
 ];
 
 /// Reports whether a filename marks a project, including .NET and Cabal project files.
