@@ -13,8 +13,10 @@ use std::{
 };
 
 use super::{
-    Context, Match, directory, file, owner, plain_relative, python::has_valid_tag, read_text,
+    Context, Match, directory, file, marker, owner, plain_relative, python::has_valid_tag,
+    read_text,
 };
+use crate::protection::Protection;
 
 const CONFIG_LIMIT: u64 = 128 * 1024;
 
@@ -57,7 +59,10 @@ pub(super) fn recognize(ctx: &Context<'_>) -> Option<Match> {
             target
         }
     };
-    (expected == ctx.output).then(|| Match::build(hint))
+    // Solana's tools write a random one if there is none, and it is the address of the
+    // program. `anchor clean` keeps it, too.
+    let key = marker(ctx.output, "deploy/*-keypair.json");
+    (expected == ctx.output).then(|| Match::build(hint).protected_if(key, Protection::SecretKey))
 }
 
 /// Detects Cargo's own bookkeeping: rustc metadata or one complete profile.
@@ -120,7 +125,7 @@ fn config(project: &Path) -> Option<Config> {
 
 #[cfg(test)]
 mod tests {
-    use crate::rules::recognize;
+    use crate::{protection::Protection, rules::recognize};
     use std::fs;
     use tempfile::tempdir;
 
@@ -146,8 +151,16 @@ mod tests {
         fs::remove_dir_all(debug.join("deps")).unwrap();
         assert!(context().unwrap().is_none());
 
-        // A complete profile is still not evidence without the manifest.
+        // The address of a Solana program, which no build brings back.
         fs::create_dir_all(debug.join("deps")).unwrap();
+        fs::create_dir(target.join("deploy")).unwrap();
+        fs::write(target.join("deploy/demo.so"), "").unwrap();
+        let kept = || context().unwrap().unwrap().rule.protection;
+        assert_eq!(kept(), None);
+        fs::write(target.join("deploy/demo-keypair.json"), "[1]").unwrap();
+        assert_eq!(kept(), Some(Protection::SecretKey));
+
+        // A complete profile is still not evidence without the manifest.
         assert!(context().unwrap().is_some());
         fs::remove_file(root.path().join("Cargo.toml")).unwrap();
         assert!(context().unwrap().is_none());

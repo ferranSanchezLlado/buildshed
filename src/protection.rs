@@ -191,6 +191,7 @@ pub(crate) enum Protection {
     Virtualenv,
     ReleaseBuild,
     SavedSettings,
+    SecretKey,
     OpenInEditor,
     MissingSource,
     GlobalInstall,
@@ -238,6 +239,7 @@ impl fmt::Display for Protection {
             }
             Self::ReleaseBuild => "holds a release or its debug symbols",
             Self::SavedSettings => "may hold settings saved by menuconfig",
+            Self::SecretKey => "holds a key that a rebuild does not bring back",
             Self::OpenInEditor => "its project is open in an editor",
             Self::MissingSource => "holds bytecode without its source file",
             Self::GlobalInstall => "globally installed tools, not a project",
