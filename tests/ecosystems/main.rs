@@ -16,6 +16,7 @@ mod npm_cache;
 mod pre_commit;
 mod python_cache;
 mod python_tools;
+mod solidity;
 mod terraform;
 mod toolchains;
 mod typescript;

@@ -80,6 +80,7 @@ Jekyll, Bootsnap, PHPUnit, Parcel, build_runner and `flutter test`, is in
 | moon | `node` | `.moon/cache/` | `.moon/workspace.yml` or `.pkl`, plus the `CACHEDIR.TAG` that moon signs |
 | wireit | `node` | `.wireit/` | `package.json`, plus the `fingerprint` of a script |
 | Serverless Framework 3 | `node` | `.serverless/` | `serverless.*`, plus the packaged service's state and CloudFormation template |
+| Hardhat 2 and 3 | `hardhat` | `artifacts/`, `cache/` | `hardhat.config.*`, and every file says that Hardhat wrote it (`"_format": "hh…`). Anything else, such as a list of deployed addresses or the history of its console, keeps that directory. `ignition/` and `deployments/` stay, as do directories of other names |
 | CocoaPods | `cocoapods` | `Pods/` | `Podfile`, and a `Pods/Manifest.lock` byte-for-byte equal to `Podfile.lock`. Edits made inside installed pods are lost, as with `node_modules/` |
 | Pixi | `pixi` | One `.pixi/envs/<name>/` | `pixi.lock`, and a `conda-meta/pixi` recording this name and the manifest beside `.pixi`. Global tools in `~/.pixi/envs`, moved projects, `.pixi/config.toml` and environments with variables from `conda env config vars set` stay. Packages added by hand with `pip` are lost, as with a virtualenv |
 | PlatformIO | `platformio` | `.pio/build/` | `platformio.ini` beside `.pio`, plus the `project.checksum` that makes PlatformIO itself wipe the directory. `.pio/libdeps/` and a custom `build_dir` stay |

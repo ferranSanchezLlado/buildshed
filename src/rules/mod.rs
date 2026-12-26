@@ -50,6 +50,7 @@ mod platform;
 mod purescript;
 mod python;
 pub(crate) mod review;
+mod solidity;
 mod sphinx;
 mod table;
 mod terraform;
@@ -736,6 +737,17 @@ const RULES: &[(&str, Rule)] = &[
         ),
     ),
     ("purescript", Rule::Check(purescript::recognize)),
+    (
+        "hardhat",
+        Rule::Holding(&["build-info"], solidity::hardhat_artifacts),
+    ),
+    (
+        "hardhat",
+        Rule::Holding(
+            &["solidity-files-cache.json", "compile-cache.json"],
+            solidity::hardhat_cache,
+        ),
+    ),
     (
         "mill",
         Rule::build(

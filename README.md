@@ -53,7 +53,7 @@ outputs under 1 MiB share a hint, they share one row.
 | JVM and .NET | Maven, Gradle and sbt builds, .NET `bin/` and `obj/` |
 | C and C++ | CMake and Meson build directories, object files beside their source |
 | Apps and games | Flutter, Xcode, CocoaPods, Unity, Godot |
-| Other languages | Clojure, Dart, Elixir, Elm, Erlang, Fortran, Gleam, Haskell, Julia, Lean, OCaml, PureScript, R, ReScript, Ruby, Swift, Zig |
+| Other languages | Clojure, Dart, Elixir, Elm, Erlang, Fortran, Gleam, Haskell, Julia, Lean, OCaml, PureScript, R, ReScript, Ruby, Solidity, Swift, Zig |
 | Other tools | Bazel, Buck2, Terraform, AWS CDK, Sphinx, Pixi, Snakemake, vcpkg, PlatformIO, ESP-IDF and more |
 | Toolchains in a project | Exact releases of Rust, Lean and Gradle, and VS Code downloaded for extension tests |
 | Git | Clean, branch-backed linked worktrees, including ones outside the scan root when it contains their owning repository |
