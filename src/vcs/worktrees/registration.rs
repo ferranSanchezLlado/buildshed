@@ -303,22 +303,15 @@ fn points_back(git_dir: &Path, checkout: &Path) -> Result<bool> {
 fn branch_matches_head(checkout: &Path, branch: &str, head: &[u8]) -> Result<bool> {
     let reference = format!("refs/heads/{branch}");
     // Both names must resolve, in order, to the commit in the registration.
-    let oid_lines = [head, b"\n", head, b"\n"].concat();
-    Ok(git_outputs(
-        checkout,
-        &["symbolic-ref", "--quiet", "HEAD"],
-        format!("{reference}\n").as_bytes(),
-    )? && git_outputs(
-        checkout,
-        &[
-            "rev-parse",
-            "--revs-only",
-            "--end-of-options",
-            "HEAD^{commit}",
-            &reference,
-        ],
-        &oid_lines,
-    )?)
+    let args = [
+        "rev-parse",
+        "HEAD^{commit}",
+        &reference,
+        "--symbolic-full-name",
+        "HEAD",
+    ];
+    let expected = [head, b"\n", head, b"\n", reference.as_bytes(), b"\n"].concat();
+    git_outputs(checkout, &args, &expected)
 }
 
 /// Query Git for canonical absolute metadata paths. rev-parse has no NUL

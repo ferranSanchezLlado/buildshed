@@ -15,9 +15,8 @@ pub(super) fn is_safe(candidate: &Candidate) -> Result<bool> {
     // Most checkouts in use fail on status, so it runs before the other Git
     // queries. Clean filters must be ruled out first because status can run them.
     Ok(only_idle_metadata(git_dir)
-        && no_external_filters(checkout)?
+        && ordinary_config(checkout)?
         && clean_status(checkout)?
-        && not_sparse(checkout)?
         && ordinary_index(checkout)?
         && no_private_history(checkout, git_dir)?)
 }
@@ -41,9 +40,8 @@ pub(crate) fn untouched_clone(checkout: &Path, repository: &str) -> Result<bool>
         .and_then(|action| action.strip_prefix("clone: from "))
         == Some(repository)
         && actions.all(|action| action.starts_with("checkout: "))
-        && no_external_filters(checkout)?
+        && ordinary_config(checkout)?
         && clean_status(checkout)?
-        && not_sparse(checkout)?
         && ordinary_index(checkout)?
         && git_outputs(
             checkout,
@@ -106,21 +104,6 @@ fn only_idle_metadata(git_dir: &Path) -> bool {
     holds_only(git_dir, |name| IDLE.contains(&name))
 }
 
-/// Reject a checkout with sparse checkout enabled in its configuration.
-fn not_sparse(checkout: &Path) -> Result<bool> {
-    let config = git(
-        checkout,
-        &["config", "--bool", "--get", "core.sparseCheckout"],
-        None,
-    )?;
-    Ok(config.stderr.is_empty()
-        && match config.status.code() {
-            Some(0) => config.stdout == b"false\n",
-            Some(1) => config.stdout.is_empty(),
-            _ => false,
-        })
-}
-
 /// Ensure the index has no hidden entries or submodules.
 fn ordinary_index(checkout: &Path) -> Result<bool> {
     let index = git(checkout, &["ls-files", "-v", "--stage", "-z"], None)?;
@@ -131,21 +114,28 @@ fn ordinary_index(checkout: &Path) -> Result<bool> {
             .all(|entry| entry.starts_with(b"H ") && !entry.starts_with(b"H 160000 ")))
 }
 
-/// Reject configured clean filters that apply to indexed paths.
-fn no_external_filters(checkout: &Path) -> Result<bool> {
-    let config = git(
-        checkout,
-        &[
-            "config",
-            "--includes",
-            "--null",
-            "--name-only",
-            // `--get-regexp` misses names that are not valid UTF-8.
-            "--list",
-        ],
-        None,
-    )?;
+/// Reject a sparse checkout, and configured clean filters that apply to indexed paths.
+fn ordinary_config(checkout: &Path) -> Result<bool> {
+    // `--get-regexp` misses names that are not valid UTF-8.
+    let list = ["config", "--includes", "--null", "--list"];
+    let config = git(checkout, &list, None)?;
     if !config.status.success() {
+        return Ok(false);
+    }
+    // A name without a value stands for true.
+    let settings = nul_fields(&config.stdout).map(|setting| {
+        let end = setting.iter().position(|&byte| byte == b'\n');
+        end.map_or((setting, &b"true"[..]), |end| {
+            (&setting[..end], &setting[end + 1..])
+        })
+    });
+    let mut sparse = settings
+        .clone()
+        .filter(|(key, _)| *key == b"core.sparsecheckout");
+    if sparse
+        .next_back()
+        .is_some_and(|(_, value)| value != b"false")
+    {
         return Ok(false);
     }
     let runs = |key: &&[u8]| {
@@ -155,7 +145,7 @@ fn no_external_filters(checkout: &Path) -> Result<bool> {
     // Status (including worktree remove's own status check) can run a clean
     // filter. An attribute pathspec checks which indexed paths use a driver
     // without running it, so a global LFS setup alone doesn't block cleanup.
-    for key in nul_fields(&config.stdout).filter(runs) {
+    for key in settings.map(|(key, _)| key).filter(runs) {
         let Some(driver) = filter_driver(key) else {
             return Ok(false);
         };
@@ -192,7 +182,7 @@ fn filter_driver(key: &[u8]) -> Option<&str> {
 }
 
 /// Split NUL-delimited output into nonempty fields.
-fn nul_fields(bytes: &[u8]) -> impl Iterator<Item = &[u8]> {
+fn nul_fields(bytes: &[u8]) -> impl DoubleEndedIterator<Item = &[u8]> + Clone {
     bytes
         .split(|&byte| byte == 0)
         .filter(|field| !field.is_empty())
