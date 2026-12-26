@@ -1,6 +1,6 @@
 //! What package managers and web frameworks leave in a project.
-use crate::common::{candidates, clean, run_ok, write};
-use std::{fs, path::Path};
+use crate::common::{candidates, clean, run_ok, set_modified, write};
+use std::{fs, path::Path, time::SystemTime};
 
 #[test]
 fn rush_restores_its_temporary_directory_only_where_it_installed() {
@@ -328,12 +328,12 @@ fn an_unpacked_electron_application_goes_but_not_its_installer() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path();
     for file in [
-        "dist/app.AppImage",
         "dist/builder-debug.yml",
         "dist/linux-unpacked/LICENSE.electron.txt",
         "dist/linux-unpacked/resources.pak",
         "dist/linux-unpacked/resources/app/package.json",
         "dist/other-unpacked/resources.pak",
+        "dist/app.AppImage",
     ] {
         write(&root.join(file), "{}");
     }
@@ -342,7 +342,10 @@ fn an_unpacked_electron_application_goes_but_not_its_installer() {
     let manifest = r#"{"devDependencies": {"electron-builder": "^26"}}"#;
     write(&root.join("package.json"), manifest);
     assert_eq!(candidates(root), [Path::new("dist/linux-unpacked")]);
-    // Then it is what the user built.
-    fs::remove_file(root.join("dist/app.AppImage")).unwrap();
+    // The installer is of an older version, or there is none.
+    let installer = root.join("dist/app.AppImage");
+    set_modified(&installer, SystemTime::UNIX_EPOCH);
+    assert!(candidates(root).is_empty());
+    fs::remove_file(installer).unwrap();
     assert!(candidates(root).is_empty());
 }

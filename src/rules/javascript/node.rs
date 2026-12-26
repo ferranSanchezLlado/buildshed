@@ -182,8 +182,7 @@ pub(crate) fn recognize(ctx: &Context<'_>) -> crate::Result<Option<Match>> {
         }
         // Its application may hold a `package.json` of its own.
         name if name.ends_with("-unpacked") && electron_builder(ctx) => {
-            // With `--dir`, it is all there is.
-            let only = !any(parent, INSTALLERS);
+            let only = !packaged(parent, output);
             let found = Match::cache("rerun electron-builder");
             return Ok(Some(found.protected_if(only, Protection::ReleaseBuild)));
         }
@@ -547,20 +546,33 @@ fn next_output(project: &Path, output: &Path) -> bool {
 
 /// What electron-builder makes of an unpacked application.
 const INSTALLERS: &[&str] = &[
-    "*.exe",
-    "*.msi",
-    "*.appx",
-    "*.AppImage",
-    "*.deb",
-    "*.rpm",
-    "*.snap",
-    "*.flatpak",
-    "*.pacman",
-    "*.zip",
-    "*.7z",
-    "*.gz",
-    "*.xz",
+    ".exe",
+    ".msi",
+    ".appx",
+    ".AppImage",
+    ".deb",
+    ".rpm",
+    ".snap",
+    ".flatpak",
+    ".pacman",
+    ".zip",
+    ".7z",
+    ".gz",
+    ".xz",
 ];
+
+/// Whether `dir` holds an installer that is newer than the application in `unpacked`.
+/// Without one, as with `--dir`, that is all there is of its version.
+fn packaged(dir: &Path, unpacked: &Path) -> bool {
+    let written = |path: &Path| path.metadata().ok()?.modified().ok();
+    let own = ["app.asar", "app"].map(|name| written(&unpacked.join("resources").join(name)));
+    let application = own.into_iter().flatten().max();
+    let newer = |path: &Path| {
+        let name = path.to_string_lossy();
+        INSTALLERS.iter().any(|kind| name.ends_with(kind)) && written(path) >= application
+    };
+    application.is_some() && holds(dir, newer, 0)
+}
 
 /// Tests for an application that electron-builder put together, in `dist` or another
 /// directory with its log.
