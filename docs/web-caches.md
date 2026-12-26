@@ -55,6 +55,26 @@ which is a candidate only if:
 `npm install --package-lock=true`. Not `npm ci`, which refuses the copy (`EUSAGE`) if a
 package has optional parts for other platforms: the record lists only this platform's.
 
+### Bun, and npm 6 and older
+
+Neither leaves a record in `node_modules/`, so the lockfile must name every package in it:
+
+| Installer | Evidence |
+|---|---|
+| Bun, hoisted | The text lockfile `bun.lock` has an entry with the name of the directory, and the name and version in its `package.json`. One from a URL or repository counts by the name of the directory alone. Also `node_modules/` of a member, if `workspaces` lists it |
+| npm 6 and older | `package-lock.json` or `npm-shrinkwrap.json` has the name of the directory with the `_resolved` and `_integrity` that npm wrote into its `package.json` |
+
+A single other package or entry keeps `node_modules/`, as does one from a local archive or
+directory. Only links to members of the workspace, or to a directory in the project that
+the lockfile names, may be there. What a package bundles is not compared. The binary
+`bun.lockb` is not read. Bun's isolated installs need `bun.lock` and the packages in
+`node_modules/.bun/`.
+
+**Checked with** Bun 1.2.23 and 1.5.0: Elysia, Supermemory with 8 members, and
+carbon-components-svelte had the same files again after `clean` and the printed command
+(with `--ignore-scripts`); Midday was only previewed. With npm 5.6.0 and 6.14.18, a small
+project had the same versions again; PDF.js 2.6, Mocha 8.0 and Workbox 5.1 were only previewed.
+
 ### Turborepo and Angular
 
 | Candidate | Evidence | Stays |

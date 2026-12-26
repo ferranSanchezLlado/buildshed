@@ -168,3 +168,99 @@ fn a_next_export_goes_only_from_where_next_wrote_it() {
     clean(root);
     assert!(!output.exists() && !root.join(".next").exists());
 }
+
+#[test]
+fn installs_without_a_state_file_go_only_if_the_lockfile_names_each_package() {
+    // Hoisted by Bun, and npm 6 and older.
+    let bun = r#"{"lockfileVersion": 1, "workspaces": {"": {}, "packages/a": {"name": "a"}},
+        "packages": {
+            "a": ["a@workspace:packages/a"],
+            "ms": ["ms@2.1.3", "", {}, "sha512-x"],
+            "a/@types/ms": ["@types/ms@0.7.31", "", {}, "sha512-y"],
+            "odd": ["is-odd@github:x/is-odd#98e8ff1", {}, "x-is-odd-98e8ff1"],
+        },
+    }"#;
+    let npm = r#"{"lockfileVersion": 1, "dependencies": {
+        "a": {"version": "file:packages/a"},
+        "ms": {"version": "2.1.3", "resolved": "https://x.org/ms", "integrity": "sha512-x"},
+        "odd": {"version": "github:x/is-odd#98e8ff1", "dependencies": {
+            "@types/ms": {"version": "0.7.31", "resolved": "https://x.org/t", "integrity": "sha512-y"}}}
+    }}"#;
+    let package = |name: &str, version: &str, from: &str, hash: &str| {
+        serde_json::json!({"name": name, "version": version, "_resolved": from, "_integrity": hash})
+            .to_string()
+    };
+    for (lock, text) in [("bun.lock", bun), ("package-lock.json", npm)] {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        write(&root.join("package.json"), "{}");
+        write(&root.join("packages/a/package.json"), "{}");
+        let modules = root.join("node_modules");
+        let ms = package("ms", "2.1.3", "https://x.org/ms", "sha512-x");
+        let types = package("@types/ms", "0.7.31", "https://x.org/t", "sha512-y");
+        write(&modules.join("ms/package.json"), &ms);
+        write(
+            &modules.join("odd/package.json"),
+            package("is-odd", "3.0.1", "github:x/is-odd#98e8ff1", ""),
+        );
+        write(
+            &modules.join("odd/node_modules/@types/ms/package.json"),
+            &types,
+        );
+        write(&modules.join(".bin/ms"), "");
+        let found = || candidates(root).contains(&"node_modules".into());
+        assert!(!found(), "without {lock}");
+        write(&root.join(lock), text);
+        assert!(found(), "{lock}");
+
+        for stray in [
+            "mine/index.js",
+            "odd/node_modules/mine/index.js",
+            "notes.txt",
+            ".notes",
+            ".evalite/index.js",
+        ] {
+            write(&modules.join(stray), "");
+            assert!(!found(), "{lock}: {stray}");
+            let top = modules.join(stray.trim_end_matches("/index.js"));
+            fs::remove_file(&top)
+                .or_else(|_| fs::remove_dir_all(&top))
+                .unwrap();
+        }
+        // A copy to edit, another version, and a package from an archive here.
+        write(&modules.join("ms-copy/package.json"), &ms);
+        assert!(!found(), "{lock}");
+        fs::remove_dir_all(modules.join("ms-copy")).unwrap();
+        write(
+            &modules.join("ms/package.json"),
+            package("ms", "2.1.4", "file:ms.tgz", "sha512-x"),
+        );
+        write(
+            &root.join(lock),
+            text.replace("https://x.org/ms", "file:ms.tgz"),
+        );
+        assert!(!found(), "{lock}");
+        write(&root.join(lock), text);
+        write(&modules.join("ms/package.json"), &ms);
+        #[cfg(unix)]
+        for (target, expected) in [("../packages/a", true), ("../packages", false)] {
+            std::os::unix::fs::symlink(target, modules.join("a")).unwrap();
+            assert_eq!(found(), expected, "{lock}: {target}");
+            fs::remove_file(modules.join("a")).unwrap();
+        }
+    }
+    // A member of Bun's workspace, and a project that is none.
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    write(&root.join("bun.lock"), bun);
+    for member in ["packages/a", "packages/b"] {
+        write(&root.join(member).join("package.json"), "{}");
+        write(
+            &root
+                .join(member)
+                .join("node_modules/@types/ms/package.json"),
+            package("@types/ms", "0.7.31", "", ""),
+        );
+    }
+    assert_eq!(candidates(root), [Path::new("packages/a/node_modules")]);
+}

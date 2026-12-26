@@ -2,8 +2,9 @@
 use crate::protection::Protection;
 use crate::rules::{
     Context, Match, all, any, directory, file, holds, holds_only, layout, lower_hex, owner,
-    read_json, read_text,
+    read_json, read_text, remote,
 };
+use serde_json::Value;
 use std::{
     collections::{HashMap, HashSet},
     ffi::OsStr,
@@ -224,6 +225,9 @@ pub(crate) fn recognize(ctx: &Context<'_>) -> crate::Result<Option<Match>> {
     if bun && bun_install(output)? {
         return Ok(Some(install("bun install --frozen-lockfile", output)));
     }
+    if let Some(hint) = bun_hoisted(ctx).or_else(|| old_npm(parent, output)) {
+        return Ok(Some(install(hint, output)));
+    }
     let locked = INSTALLS.iter().any(|(lockfile, ..)| file(parent, lockfile))
         || any(parent, &["bun.lock", "bun.lockb"]);
     let recorded = !locked && hidden_lock_is_current(parent, output).is_some();
@@ -338,7 +342,7 @@ fn hidden_lock_is_current(project: &Path, output: &Path) -> Option<()> {
 
 /// Whether `manifest` names the workspace `dir`, itself or as `parent/*`. Other patterns
 /// are not understood.
-fn is_workspace(manifest: &serde_json::Value, dir: &str) -> bool {
+fn is_workspace(manifest: &Value, dir: &str) -> bool {
     let list = &manifest["workspaces"];
     let list = list.as_array().or_else(|| list["packages"].as_array());
     let patterns = || list.into_iter().flatten().filter_map(|text| text.as_str());
@@ -405,7 +409,7 @@ fn rush_installed(project: &Path, output: &Path) -> bool {
 }
 
 /// Tests that a tool recorded the canonical path `dir` in `value`.
-fn is_path(value: &serde_json::Value, dir: &Path) -> bool {
+fn is_path(value: &Value, dir: &Path) -> bool {
     let recorded = value.as_str().map(Path::new);
     recorded.is_some_and(|path| path.canonicalize().is_ok_and(|path| path == dir))
 }
@@ -502,6 +506,131 @@ fn bun_install(output: &Path) -> io::Result<bool> {
         }
     }
     Ok(false)
+}
+
+/// Bun's hoisted linker leaves nothing of its own in `node_modules`, of a project or a
+/// workspace member, so every package must be one that `bun.lock` names. Where it lies
+/// does not count: another version of Bun may have placed them for the lockfile.
+fn bun_hoisted(ctx: &Context<'_>) -> Option<&'static str> {
+    let root = owner(ctx.parent, ctx.scope, &["bun.lock"])?;
+    let text = read_text(&root.join("bun.lock"), STATE_LIMIT)?;
+    // JSON with trailing commas.
+    let lock: Value = serde_json_lenient::from_str(&text).ok()?;
+    lock["workspaces"].get(relative(root, ctx.parent)?)?;
+    let packages = lock["packages"].as_object()?.iter();
+    let locked: HashSet<_> = packages
+        .filter_map(|(path, package)| Some((last_name(path), package[0].as_str()?)))
+        .collect();
+    let elsewhere: HashSet<_> = locked
+        .iter()
+        .filter(|(_, id)| {
+            let source = id.get(1..).and_then(|id| id.split_once('@'));
+            source.is_some_and(|(_, source)| hosted(source))
+        })
+        .map(|(name, _)| *name)
+        .collect();
+    let known = |name: &str, dir: &Path, manifest: &Value| {
+        if manifest.is_null() {
+            let target = dir.canonicalize().ok()?;
+            let id = format!("{name}@workspace:{}", relative(root, &target)?);
+            return Some(locked.contains(&(name, &id)));
+        }
+        let version = manifest["version"].as_str()?.trim_start_matches('v');
+        let id = format!("{}@{version}", manifest["name"].as_str()?);
+        Some(elsewhere.contains(name) || locked.contains(&(name, &id)))
+    };
+    (only_known(ctx.output, &known)? > 0).then_some(if root == ctx.parent {
+        "bun install --frozen-lockfile"
+    } else {
+        "bun install --frozen-lockfile in the workspace root"
+    })
+}
+
+/// The package that a path of nested ones such as `a/@b/c` leads to.
+fn last_name(path: &str) -> &str {
+    let last = path.rfind('/').unwrap_or(0);
+    let scope = path[..last].rfind('/').map_or(0, |at| at + 1);
+    if path[scope..].starts_with('@') {
+        &path[scope..]
+    } else {
+        path[last..].trim_start_matches('/')
+    }
+}
+
+/// npm 6 and older keep no list of what they installed, but write into each
+/// `package.json` where it came from. The lockfile must say the same.
+fn old_npm(project: &Path, output: &Path) -> Option<&'static str> {
+    let lock = ["npm-shrinkwrap.json", "package-lock.json"]
+        .iter()
+        .find_map(|name| read_json(&project.join(name), STATE_LIMIT))?;
+    let (mut locked, mut rest) = (HashSet::new(), vec![&lock["dependencies"]]);
+    while let Some(packages) = rest.pop() {
+        for (name, package) in packages.as_object().into_iter().flatten() {
+            let from = package["resolved"].as_str().or(package["version"].as_str());
+            let hash = package["integrity"].as_str().unwrap_or_default();
+            locked.insert((name.as_str(), from?, hash));
+            rest.push(&package["dependencies"]);
+        }
+    }
+    let known = |name: &str, dir: &Path, manifest: &Value| {
+        if manifest.is_null() {
+            let target = dir.canonicalize().ok()?;
+            let from = format!("file:{}", relative(project, &target)?);
+            return Some(locked.contains(&(name, &from, "")));
+        }
+        let from = manifest["_resolved"].as_str()?;
+        let hash = manifest["_integrity"].as_str().unwrap_or_default();
+        Some(hosted(from) && locked.contains(&(name, from, hash)))
+    };
+    (only_known(output, &known)? > 0).then_some("npm ci")
+}
+
+/// Whether a package comes from elsewhere, not from a path here.
+fn hosted(source: &str) -> bool {
+    remote(source) || source.starts_with("github:")
+}
+
+/// Counts the packages in `modules`, a `node_modules`, and in those of its packages.
+/// `None` if `known` rejects one, given its name, path and `package.json`, null for a
+/// link, or if anything but [`HIDDEN`] lies beside them.
+fn only_known(
+    modules: &Path,
+    known: &dyn Fn(&str, &Path, &Value) -> Option<bool>,
+) -> Option<usize> {
+    let (mut found, mut rest) = (0, vec![(modules.to_owned(), String::new())]);
+    while let Some((dir, scope)) = rest.pop() {
+        for entry in fs::read_dir(&dir).ok()? {
+            let entry = entry.ok()?;
+            let (path, kind) = (entry.path(), entry.file_type().ok()?);
+            let name = format!("{scope}{}", entry.file_name().to_str()?);
+            // `install` keeps the latter.
+            if HIDDEN.contains(&name.as_str()) || dir == modules && name == ".evalite" {
+                continue;
+            }
+            if kind.is_dir() && scope.is_empty() && name.starts_with('@') {
+                rest.push((path, format!("{name}/")));
+                continue;
+            }
+            let manifest = if kind.is_symlink() {
+                Value::Null
+            } else {
+                read_json(&path.join("package.json"), 1024 * 1024)?
+            };
+            if !known(&name, &path, &manifest)? {
+                return None;
+            }
+            found += 1;
+            // What a package bundles is part of it, and need not agree with the lockfile.
+            let bundles = ["bundleDependencies", "bundledDependencies"]
+                .iter()
+                .any(|key| !matches!(manifest[key], Value::Null | Value::Bool(false)));
+            let inner = path.join("node_modules");
+            if kind.is_dir() && inner.is_dir() && !bundles {
+                rest.push((inner, String::new()));
+            }
+        }
+    }
+    Some(found)
 }
 
 /// Matches an allowlisted tool cache or Vite's dependency cache.
