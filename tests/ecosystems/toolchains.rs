@@ -1,5 +1,5 @@
 //! Toolchains in a project, never those that the user installed for all projects.
-use crate::common::{buildshed, candidates, clean, ok, write};
+use crate::common::{buildshed, candidates, clean, git, ok, write};
 use std::{fs, path::Path};
 use tempfile::tempdir;
 
@@ -136,4 +136,66 @@ fn vscode_downloads_go_without_the_user_data_beside_or_in_them() {
     assert!(!tests.join("vscode-linux-x64-1.96.0").exists());
     assert!(!tests.join("vscode-linux-x64-1.151.1").exists());
     assert_eq!(fs::read_dir(tests).unwrap().count(), 4);
+}
+
+/// What Go links into a program for Linux, as far as its build record goes.
+fn go_program(package: &str, version: &str) -> Vec<u8> {
+    let modules = format!("path\t{package}\nmod\texample.org/app\t{version}\n");
+    let modules = [&[0; 16], modules.as_bytes(), &[0; 16]].concat();
+    let length = [
+        modules.len() as u8 & 0x7f | 0x80,
+        (modules.len() >> 7) as u8,
+    ];
+    let record = [
+        b"\xff Go buildinf:\x08\x02",
+        &[0; 16][..],
+        b"\x06go1.24",
+        &length,
+        &modules,
+    ]
+    .concat();
+    let mut program = vec![0; (1 << 20) + 1];
+    let mut put = |at: usize, bytes: &[u8]| program[at..at + bytes.len()].copy_from_slice(bytes);
+    put(0, b"\x7fELF\x02\x01");
+    // Two sections, from byte 64: the record, and the names of both.
+    put(0x28, &[64]);
+    put(0x3c, &[2]);
+    put(0x3e, &[1]);
+    put(64, &[1]);
+    put(64 + 0x18, &1024_u64.to_le_bytes());
+    put(128 + 0x18, &512_u64.to_le_bytes());
+    put(512, b"\0.go.buildinfo\0");
+    put(1024, &record);
+    program
+}
+
+#[test]
+fn a_go_program_goes_only_from_the_module_that_builds_it() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    git(root, &["init"]);
+    write(&root.join(".gitignore"), "*\n");
+    write(&root.join("go.mod"), "module example.org/app\n");
+    for source in ["main.go", "cmd/tool/main.go", "lib/lib_test.go"] {
+        write(&root.join(source), "");
+    }
+    let local = "(devel)\t";
+    for (file, package, version) in [
+        ("app", "example.org/app", local),
+        ("bin/tool", "example.org/app/cmd/tool", local),
+        ("lib.test", "example.org/app/lib.test", local),
+        // No source for it, a module that was downloaded, one of another, and a release.
+        ("gone", "example.org/app/cmd/gone", local),
+        ("tool.test", "example.org/app/cmd/tool.test", local),
+        ("installed", "example.org/app", "v1.2.0\th1:x"),
+        ("other", "example.org/other", local),
+        ("dist/app", "example.org/app", local),
+    ] {
+        write(&root.join(file), go_program(package, version));
+    }
+    let mut found = candidates(root);
+    found.sort();
+    assert_eq!(found, ["app", "bin/tool", "lib.test"].map(Path::new));
+    fs::remove_dir_all(root.join(".git")).unwrap();
+    assert!(candidates(root).is_empty());
 }
