@@ -1,5 +1,8 @@
 //! npm's project-owned cacache content blobs.
-use crate::rules::{Context, Match, hex, layout, owner, read_json, read_text};
+use crate::{
+    fs::read_regular,
+    rules::{Context, Match, hex, layout, owner, read_text},
+};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use sha2::{Digest, Sha512};
 use std::{
@@ -7,6 +10,7 @@ use std::{
     fs,
     io::Read,
     path::{Path, PathBuf},
+    sync::{Arc, Mutex},
 };
 
 const LOCK_LIMIT: u64 = 32 * 1024 * 1024;
@@ -97,9 +101,27 @@ fn npmrc_cache(project: &Path) -> Option<PathBuf> {
     Some(value.into())
 }
 
-/// Collects SHA-512 integrity digests of public-registry packages in `package-lock.json`.
-fn lock_hashes(project: &Path) -> Option<HashSet<[u8; 64]>> {
-    let value = read_json(&project.join("package-lock.json"), LOCK_LIMIT)?;
+type Hashes = HashSet<[u8; 64]>;
+
+/// Reads the lockfile of `project`, and parses it unless it equals the last one: every shard
+/// of a cache needs it.
+fn lock_hashes(project: &Path) -> Option<Arc<Hashes>> {
+    static LAST: Mutex<Option<(Vec<u8>, Arc<Hashes>)>> = Mutex::new(None);
+    let lockfile = read_regular(&project.join("package-lock.json"), LOCK_LIMIT)?;
+    let mut last = LAST.lock().ok()?;
+    if let Some((parsed, hashes)) = &*last
+        && *parsed == lockfile
+    {
+        return Some(Arc::clone(hashes));
+    }
+    let hashes = Arc::new(parse_lock(&lockfile)?);
+    *last = Some((lockfile, Arc::clone(&hashes)));
+    Some(hashes)
+}
+
+/// Collects SHA-512 integrity digests of public-registry packages in a `package-lock.json`.
+fn parse_lock(lockfile: &[u8]) -> Option<Hashes> {
+    let value: serde_json::Value = serde_json::from_slice(lockfile).ok()?;
     let mut hashes = HashSet::new();
     for (name, entry) in value.get("packages")?.as_object()? {
         if !name.contains("node_modules/")
