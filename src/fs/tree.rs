@@ -74,8 +74,8 @@ use Measurement::{Bytes, Protected};
 
 /// Classify a failed read of `path`: an unreadable entry protects the tree;
 /// any other error names the path.
-fn read_error(path: &Path, error: io::Error) -> io::Result<Measurement> {
-    if unreadable(&error) {
+fn read_error(path: &Path, error: &io::Error) -> io::Result<Measurement> {
+    if unreadable(error) {
         return Ok(Protected(Protection::Unreadable));
     }
     Err(io::Error::new(error.kind(), format!("{path:?}: {error}")))
@@ -85,12 +85,38 @@ fn read_error(path: &Path, error: io::Error) -> io::Result<Measurement> {
 pub(crate) fn tree_size(dir: &Path, kind: TreeKind) -> io::Result<Measurement> {
     let metadata = match EntryMetadata::read(dir) {
         Ok(metadata) => metadata,
-        Err(error) => return read_error(dir, error),
+        Err(error) => return read_error(dir, &error),
     };
     if !matches!(metadata.kind, EntryKind::Directory) {
         return Ok(Protected(Protection::NotDirectory));
     }
     directory_size(dir, &metadata, kind)
+}
+
+/// [`tree_size`] of a directory that was just listed as `entries`.
+pub(crate) fn listed_size(
+    dir: &Path,
+    metadata: &EntryMetadata,
+    entries: &[Entry],
+    kind: TreeKind,
+) -> io::Result<Measurement> {
+    match holds_git_data(dir, entries) {
+        _ if kind == TreeKind::DownloadGit => (),
+        Ok(false) => (),
+        Ok(true) => return Ok(Protected(Protection::GitAdministrativeDirectory)),
+        Err(error) => return read_error(dir, &error),
+    }
+    let mut total = Size {
+        bytes: 0,
+        newest: metadata.modified,
+    };
+    for result in visit(entries, |entry| entry_size(dir, entry, metadata, kind)) {
+        match result? {
+            Bytes(size) => total = total.add(size)?,
+            protected => return Ok(protected),
+        }
+    }
+    Ok(Bytes(total))
 }
 
 /// Measures a download that was complete when its tool wrote `stamp`. Whatever is
@@ -138,29 +164,11 @@ fn status_changed(_: &Path, _: &Path) -> io::Result<bool> {
     Ok(false)
 }
 
-/// Measures the entries of a listed directory in parallel.
 fn directory_size(dir: &Path, metadata: &EntryMetadata, kind: TreeKind) -> io::Result<Measurement> {
-    let entries = match list(dir) {
-        Ok(entries) => entries,
-        Err(error) => return read_error(dir, error),
-    };
-    match holds_git_data(dir, &entries) {
-        _ if kind == TreeKind::DownloadGit => (),
-        Ok(false) => (),
-        Ok(true) => return Ok(Protected(Protection::GitAdministrativeDirectory)),
-        Err(error) => return read_error(dir, error),
+    match list(dir) {
+        Ok(entries) => listed_size(dir, metadata, &entries, kind),
+        Err(error) => read_error(dir, &error),
     }
-    let mut total = Size {
-        bytes: 0,
-        newest: metadata.modified,
-    };
-    for result in visit(entries, |entry| entry_size(dir, entry, metadata, kind)) {
-        match result? {
-            Bytes(size) => total = total.add(size)?,
-            protected => return Ok(protected),
-        }
-    }
-    Ok(Bytes(total))
 }
 
 /// Manifests a build tool wrote itself don't mark a nested project: CMake's
@@ -224,7 +232,7 @@ fn dune_guard(dir: &Path, name: &OsStr) -> bool {
 /// Checks and measures one entry of `dir`.
 fn entry_size(
     dir: &Path,
-    Entry { name, metadata }: Entry,
+    Entry { name, metadata }: &Entry,
     parent: &EntryMetadata,
     kind: TreeKind,
 ) -> io::Result<Measurement> {
@@ -233,12 +241,12 @@ fn entry_size(
     }
     let worktree_pointer = kind == TreeKind::LinkedCheckoutRoot && name == ".git";
     let cloned = kind == TreeKind::Download && name == ".git";
-    if !worktree_pointer && !cloned && metadata_name(&name) && !dune_guard(dir, &name) {
+    if !worktree_pointer && !cloned && metadata_name(name) && !dune_guard(dir, name) {
         return Ok(Protected(Protection::VersionControlMetadata));
     }
     if kind == TreeKind::BuildOutput
-        && rules::is_project_manifest(&name)
-        && !generated_manifest(dir, &name)
+        && rules::is_project_manifest(name)
+        && !generated_manifest(dir, name)
     {
         return Ok(Protected(Protection::ProjectManifest));
     }
@@ -266,7 +274,7 @@ fn entry_size(
                 },
                 _ => TreeKind::Contents,
             };
-            return directory_size(&path, &metadata, kind);
+            return directory_size(&path, metadata, kind);
         }
         EntryKind::Symlink => 0,
         EntryKind::Special => return Ok(Protected(Protection::SpecialEntry)),

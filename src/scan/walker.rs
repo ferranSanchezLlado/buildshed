@@ -242,7 +242,7 @@ impl Walker<'_> {
                 entries.retain(|entry| {
                     !protection::metadata_name(&entry.name) && entry.name != log::DIR
                 });
-                visit(entries, |entry| {
+                visit(&entries, |entry| {
                     self.visit(dir, entry, metadata, allow_cleanup, review.as_ref())
                 })
             },
@@ -266,23 +266,23 @@ impl Walker<'_> {
     fn visit(
         &self,
         dir: &Path,
-        entry: Entry,
+        entry: &Entry,
         parent_metadata: &EntryMetadata,
         allow_cleanup: bool,
         review: Option<&(ReviewOptions, ReviewFiles)>,
     ) -> Findings {
         let path = dir.join(&entry.name);
-        let metadata = match entry.metadata {
+        let metadata = match &entry.metadata {
             Ok(metadata) => metadata,
-            Err(error) if unreadable(&error) => {
+            Err(error) if unreadable(error) => {
                 return Ok(self.protected(&path, Protection::Unreadable));
             }
-            Err(error) => return Err(at(&path)(error)),
+            Err(error) => return Err(format!("{path:?}: {error}").into()),
         };
         let crosses = metadata.crosses_from(parent_metadata);
         match metadata.kind {
             EntryKind::Directory if !crosses => {
-                self.visit_directory(&path, &metadata, allow_cleanup)
+                self.visit_directory(&path, metadata, allow_cleanup)
             }
             EntryKind::File(bytes) => Ok(self
                 .visit_file(dir, &path, bytes, allow_cleanup && !crosses, review)?

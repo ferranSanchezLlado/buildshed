@@ -9,9 +9,9 @@ use crate::protection::{self, Cutoff, Protection};
 use crate::{
     Result,
     fs::{
-        Identity, contains_working_directory,
+        EntryMetadata, Identity, contains_working_directory,
         list::Entry,
-        tree::{Measurement, TreeKind, tree_size},
+        tree::{Measurement, TreeKind, listed_size, tree_size},
         unreadable,
     },
     rules::{self, ToolFilter},
@@ -79,7 +79,11 @@ pub(crate) fn inspect(
     }
     // Read before the tree, so that a directory put in its place later differs.
     let identity = Identity::from_metadata(&path.symlink_metadata()?);
-    Ok(match tree_size(path, tree_kind(&rule))? {
+    let size = match entries {
+        Some(entries) => listed_size(path, &EntryMetadata::read(path)?, entries, tree_kind(&rule))?,
+        None => tree_size(path, tree_kind(&rule))?,
+    };
+    Ok(match size {
         Measurement::Bytes(size) => match protection::staleness(size.newest, cutoff) {
             Some(reason) => Decision::Protected(reason),
             None => Decision::Eligible(Removal {

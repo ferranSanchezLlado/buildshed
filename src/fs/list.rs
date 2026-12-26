@@ -22,12 +22,12 @@ pub(crate) struct Entry {
 
 /// Visit the `entries` of one directory in order, and in parallel unless they are few and
 /// lead to at most one other: waking threads would take longer than most visits to files.
-pub(crate) fn visit<T: Send>(entries: Vec<Entry>, each: impl Fn(Entry) -> T + Sync) -> Vec<T> {
+pub(crate) fn visit<T: Send>(entries: &[Entry], each: impl Fn(&Entry) -> T + Sync) -> Vec<T> {
     let directory = |entry: &&Entry| matches!(&entry.metadata, Ok(found) if found.kind.is_dir());
     if entries.len() < 64 && entries.iter().filter(directory).nth(1).is_none() {
-        return entries.into_iter().map(each).collect();
+        return entries.iter().map(each).collect();
     }
-    entries.into_par_iter().map(&each).collect()
+    entries.par_iter().map(&each).collect()
 }
 
 /// List `dir` in directory order.
