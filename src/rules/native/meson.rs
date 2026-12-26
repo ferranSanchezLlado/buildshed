@@ -1,33 +1,32 @@
 //! Meson build directories under any name, by what their introspection records.
+use super::recorded;
 use crate::fs::tree::{Measurement, download_size};
 use crate::protection::Protection;
-use crate::rules::{Context, Match, ancestors_in_scope, file, plain, read_json, read_text, remote};
+use crate::rules::{Context, Match, file, read_json, read_text, remote};
 use sha2::{Digest, Sha256};
 use std::path::Path;
 
 pub(crate) const HINT: &str = "meson setup and compile";
 
 /// Matches any build directory whose `meson-info.json` records it and an
-/// in-scope source tree above it.
+/// in-scope source tree.
 ///
 /// `meson setup BUILDDIR` writes `meson-info/meson-info.json` with
 /// `directories.source` and `directories.build` (`mesonbuild/mintro.py`).
-/// Compare them with directories the scanner already reached; never follow a
-/// recorded path.
 pub(crate) fn configured(ctx: &Context<'_>) -> Option<Match> {
     let info = "meson-info/meson-info.json";
     if !file(ctx.output, info) || !file(ctx.output, "meson-private/coredata.dat") {
         return None;
     }
     let json = read_json(&ctx.output.join(info), 256 * 1024)?;
-    let recorded = |key| json.get("directories")?.get(key)?.as_str().map(Path::new);
-    if recorded("build")? != plain(ctx.output) {
-        return None;
-    }
-    let source = recorded("source")?;
-    ancestors_in_scope(ctx.parent, ctx.scope)
-        .any(|dir| plain(dir) == source && file(dir, "meson.build"))
-        .then(|| Match::build(HINT))
+    let directory = |key| json.get("directories")?.get(key)?.as_str().map(Path::new);
+    recorded(
+        ctx,
+        directory("build")?,
+        directory("source")?,
+        "meson.build",
+    )
+    .then(|| Match::build(HINT))
 }
 
 /// Matches `subprojects/<directory>` that Meson unpacked for a `.wrap` file beside it.
@@ -69,7 +68,7 @@ pub(in crate::rules) fn subproject(ctx: &Context<'_>) -> Option<Match> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::rules::tests::matched;
+    use crate::rules::{plain, tests::matched};
     use std::fs;
     use tempfile::tempdir;
 
@@ -110,12 +109,18 @@ mod tests {
         assert!(configured(&context(&project)).is_some());
         assert!(configured(&context(&output)).is_none());
 
-        // Near misses: a source elsewhere, another build dir, no source manifest.
+        // The same tree while it was elsewhere.
+        let old = Path::new("/old/inih");
+        fs::write(&json, info(old, &old.join("builddir"))).unwrap();
+        assert!(configured(&context(&project)).is_some());
+
+        // Near misses: a source out of scope, another build dir, no source manifest.
         let elsewhere = root.join("other");
         fs::create_dir_all(&elsewhere).unwrap();
         fs::write(elsewhere.join("meson.build"), "").unwrap();
         fs::write(&json, info(&elsewhere, &output)).unwrap();
-        assert!(configured(&context(&root)).is_none());
+        assert!(configured(&context(&root)).is_some());
+        assert!(configured(&context(&project)).is_none());
         fs::write(&json, info(&project, &project.join("build"))).unwrap();
         assert!(configured(&context(&project)).is_none());
         fs::write(&json, info(&project, &output)).unwrap();

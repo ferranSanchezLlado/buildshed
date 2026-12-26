@@ -1,9 +1,7 @@
 //! CMake build directories, by name or by what their cache records.
+use super::recorded;
 use crate::protection::Protection;
-use crate::rules::{
-    Context, Match, any, file, holds, layout, plain, plain_relative, read_text, regular_relative,
-    remote,
-};
+use crate::rules::{Context, Match, any, file, holds, layout, plain, read_text, remote};
 use crate::vcs::worktrees::untouched_clone;
 use std::path::{Path, PathBuf};
 
@@ -48,9 +46,8 @@ fn build(output: &Path) -> Match {
 
 /// Matches any build directory whose cache records it and its in-scope source.
 ///
-/// CMake records both sides of `cmake -S SOURCE -B OUTPUT` in its cache. The
-/// source may lie above the output or beside it, as in the `.cxx` of an Android
-/// module, but not inside. Its path is only followed below the scan root.
+/// CMake records both sides of `cmake -S SOURCE -B OUTPUT` in its cache. The source
+/// lies beside the output in the `.cxx` of an Android module, for example.
 pub(in crate::rules) fn configured(ctx: &Context<'_>) -> Option<Match> {
     if !file(ctx.output, "CMakeFiles/cmake.check_cache") {
         return None;
@@ -62,13 +59,8 @@ pub(in crate::rules) fn configured(ctx: &Context<'_>) -> Option<Match> {
         values.next().is_none().then(|| Path::new(value))
     };
     let source = cached("CMAKE_HOME_DIRECTORY:INTERNAL=")?;
-    let list = source.join("CMakeLists.txt");
-    let list = list.strip_prefix(plain(ctx.scope)).ok()?;
-    (cached("CMAKE_CACHEFILE_DIR:INTERNAL=")? == plain(ctx.output)
-        && !source.starts_with(plain(ctx.output))
-        && plain_relative(list)
-        && regular_relative(ctx.scope, list))
-    .then(|| build(ctx.output))
+    let output = cached("CMAKE_CACHEFILE_DIR:INTERNAL=")?;
+    recorded(ctx, output, source, "CMakeLists.txt").then(|| build(ctx.output))
 }
 
 /// A dependency in a build directory, as FetchContent downloaded it.
@@ -179,6 +171,23 @@ mod tests {
             fs::write(&cache, text).unwrap();
             let found = super::configured(&context(owner)).is_some();
             assert_eq!(found, matches, "{source}");
+        }
+        // The tree was elsewhere, with the build at the same place in it, or at another.
+        let old = |build: &str| {
+            format!(
+                "CMAKE_HOME_DIRECTORY:INTERNAL=/old/name\nCMAKE_CACHEFILE_DIR:INTERNAL={build}\n"
+            )
+        };
+        for (build, matches) in [
+            ("/old/name/artifacts/debug", true),
+            ("/old/name/debug", false),
+            ("/old/name/x/artifacts/debug", false),
+            ("/old/artifacts/debug", false),
+            ("/old/name", false),
+        ] {
+            fs::write(&cache, old(build)).unwrap();
+            let found = super::configured(&context(owner)).is_some();
+            assert_eq!(found, matches, "{build}");
         }
         fs::write(&cache, text.replace("debug", "release")).unwrap();
         assert!(super::configured(&context(owner)).is_none());
