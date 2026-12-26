@@ -172,6 +172,13 @@ pub(crate) fn recognize(ctx: &Context<'_>) -> crate::Result<Option<Match>> {
         {
             return Ok(Some(Match::cache("rerun the Nx tasks")));
         }
+        // Its application may hold a `package.json` of its own.
+        name if name.ends_with("-unpacked") && electron_builder(ctx) => {
+            // With `--dir`, it is all there is.
+            let only = !any(parent, INSTALLERS);
+            let found = Match::cache("rerun electron-builder");
+            return Ok(Some(found.protected_if(only, Protection::ReleaseBuild)));
+        }
         "webpack"
             if file(output, "client-production/index.pack")
                 && layout(parent, &[".next", "cache"]).is_some_and(|project| {
@@ -465,6 +472,37 @@ fn next_output(project: &Path, output: &Path) -> bool {
         ]
         .iter()
         .any(|&(dir, wanted)| directory(project, dir) && holds(&project.join(dir), wanted, 4))
+}
+
+/// What electron-builder makes of an unpacked application.
+const INSTALLERS: &[&str] = &[
+    "*.exe",
+    "*.msi",
+    "*.appx",
+    "*.AppImage",
+    "*.deb",
+    "*.rpm",
+    "*.snap",
+    "*.flatpak",
+    "*.pacman",
+    "*.zip",
+    "*.7z",
+    "*.gz",
+    "*.xz",
+];
+
+/// Tests for an application that electron-builder put together, in `dist` or another
+/// directory with its log.
+fn electron_builder(ctx: &Context<'_>) -> bool {
+    let logs = ["builder-debug.yml", "builder-effective-config.yaml"];
+    any(ctx.parent, &logs)
+        && all(
+            ctx.output,
+            &["LICENSE.electron.txt", "resources.pak", "resources/"],
+        )
+        && ctx
+            .project(&["*"])
+            .is_some_and(|project| package_has_dependency(project, "electron-builder"))
 }
 
 /// Tests for the static export of the build in `.next`, which records its directory

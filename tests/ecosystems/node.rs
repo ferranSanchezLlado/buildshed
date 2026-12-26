@@ -280,3 +280,27 @@ fn the_cache_of_nx_goes_with_its_index_or_not_at_all() {
     write(&root.join(".nx/nxw.js"), "");
     assert!(candidates(root).is_empty());
 }
+
+#[test]
+fn an_unpacked_electron_application_goes_but_not_its_installer() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    for file in [
+        "dist/app.AppImage",
+        "dist/builder-debug.yml",
+        "dist/linux-unpacked/LICENSE.electron.txt",
+        "dist/linux-unpacked/resources.pak",
+        "dist/linux-unpacked/resources/app/package.json",
+        "dist/other-unpacked/resources.pak",
+    ] {
+        write(&root.join(file), "{}");
+    }
+    write(&root.join("package.json"), "{}");
+    assert!(candidates(root).is_empty());
+    let manifest = r#"{"devDependencies": {"electron-builder": "^26"}}"#;
+    write(&root.join("package.json"), manifest);
+    assert_eq!(candidates(root), [Path::new("dist/linux-unpacked")]);
+    // Then it is what the user built.
+    fs::remove_file(root.join("dist/app.AppImage")).unwrap();
+    assert!(candidates(root).is_empty());
+}
