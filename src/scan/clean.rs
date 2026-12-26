@@ -258,14 +258,14 @@ impl Plan {
         })
     }
 
-    /// Query the repositories of `batch` in parallel. The answers are only
-    /// remembered here: each removal asks again, and an error repeats there.
+    /// Read the indexes of the repositories of `batch` and start Git there, all in parallel.
+    /// Each removal asks about its own path, and an error repeats there.
     fn ask_git(&self, batch: &[Candidate]) -> VerifiedWorktrees {
         let verified = VerifiedWorktrees::default();
         batch.par_iter().for_each(|item| {
             if !matches!(item, Candidate::Worktree(_)) {
                 let root = &self.scope.root;
-                let _ = verified.protection(&root.join(item.path(root)));
+                verified.prepare(&root.join(item.path(root)));
             }
         });
         verified

@@ -127,6 +127,16 @@ impl VerifiedWorktrees {
         Arc::clone(worktrees.entry(root.to_owned()).or_default())
     }
 
+    /// Load every repository above `path`, so that [`Self::protection`] answers sooner. That
+    /// repeats any error.
+    pub(crate) fn prepare(&self, path: &Path) {
+        for root in path.ancestors().skip(1) {
+            if present(&root.join(".git")).unwrap_or(false) {
+                let _ = lock(&self.worktree(root)).load(root);
+            }
+        }
+    }
+
     /// Find why `path` is protected, considering every repository above it.
     pub(crate) fn protection(&self, path: &Path) -> Result<Option<Protection>> {
         self.ancestor_protection(path, true)
@@ -191,18 +201,26 @@ impl VerifiedWorktrees {
         check_ignore: bool,
     ) -> Result<Option<Protection>> {
         let worktree = self.worktree(root);
-        let Worktree { index, ignore } = &mut *lock(&worktree);
-        // Git starts up while the index is read.
-        if ignore.is_none() {
-            *ignore = Some(IgnoreProcess::start(root)?);
-        }
-        if let IndexCache::Unverified = index {
-            *index = IndexCache::load(root, ignore)?;
-        }
+        let mut worktree = lock(&worktree);
+        worktree.load(root)?;
+        let Worktree { index, ignore } = &mut *worktree;
         if index.tracks(root, relative)? {
             return Ok(Some(Protection::TrackedFiles));
         }
         Ok((check_ignore && !ignored(ignore, root, relative)?).then_some(Protection::NotIgnored))
+    }
+}
+
+impl Worktree {
+    fn load(&mut self, root: &Path) -> Result<()> {
+        // Git starts up while the index is read.
+        if self.ignore.is_none() {
+            self.ignore = Some(IgnoreProcess::start(root)?);
+        }
+        if let IndexCache::Unverified = self.index {
+            self.index = IndexCache::load(root, &mut self.ignore)?;
+        }
+        Ok(())
     }
 }
 
