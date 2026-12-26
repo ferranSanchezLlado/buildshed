@@ -669,6 +669,7 @@ const RULES: &[(&str, Rule)] = &[
     ("pyinstaller", Rule::Check(python::tools::pyinstaller)),
     ("dbt", Rule::Check(python::tools::dbt)),
     ("setuptools", Rule::Check(python::tools::setuptools)),
+    ("coverage", Rule::Check(python::tools::htmlcov)),
     // `mkdocs build` empties it first.
     (
         "mkdocs",

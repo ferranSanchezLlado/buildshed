@@ -213,3 +213,33 @@ fn the_build_directory_of_setuptools_holds_only_what_it_names() {
     fs::remove_file(root.join("setup.py")).unwrap();
     assert!(candidates(root).is_empty());
 }
+
+#[test]
+fn a_coverage_report_goes_only_while_the_data_of_that_run_is_there() {
+    let temp = tempdir().unwrap();
+    let root = temp.path();
+    let report = root.join("htmlcov");
+    write(&report.join(".gitignore"), "# Created by coverage.py\n*\n");
+    write(&report.join("status.json"), "{}");
+    write(&report.join("index.html"), "");
+    assert!(candidates(root).is_empty());
+    let data = root.join(".coverage");
+    write(&data, "SQLite format 3\0");
+    let age = |seconds| {
+        let time = std::time::SystemTime::now() - std::time::Duration::from_secs(seconds);
+        fs::File::options()
+            .write(true)
+            .open(&data)
+            .unwrap()
+            .set_modified(time)
+            .unwrap();
+    };
+    age(60);
+    assert_eq!(candidates(root), [Path::new("htmlcov")]);
+    write(&report.join("notes.txt"), "");
+    assert!(candidates(root).is_empty());
+    fs::remove_file(report.join("notes.txt")).unwrap();
+    // The tests ran again, without a report.
+    age(0);
+    assert!(candidates(root).is_empty());
+}

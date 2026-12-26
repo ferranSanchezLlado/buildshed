@@ -1,6 +1,6 @@
 //! Environments that tox and Snakemake name themselves, where a container or generic
 //! virtualenv is insufficient, and the build
-//! directories of PyInstaller and dbt, and what Cython and setuptools make.
+//! directories of PyInstaller and dbt, and what Cython, setuptools and coverage.py make.
 use crate::{
     fs::{holds_only, read_regular},
     protection::Protection,
@@ -99,6 +99,26 @@ pub(crate) fn setuptools(ctx: &Context<'_>) -> Option<Match> {
         && holds_only(ctx.output, |name| name == "lib" || platform(name))
         && !holds_only(ctx.output, |name| !platform(name)))
     .then(|| Match::build("rebuild the package, such as with pip wheel --no-deps ."))
+}
+
+/// Matches coverage.py's report while the data that it was made from is beside it: those of
+/// a later run are newer than the report. The tool writes `.gitignore` only into a
+/// directory that was empty.
+pub(crate) fn htmlcov(ctx: &Context<'_>) -> Option<Match> {
+    let markers = [".gitignore=# Created by coverage.py", "status.json"];
+    let written = |path: &Path| path.symlink_metadata().ok()?.modified().ok();
+    let known = |name: &str| {
+        let kinds = [".html", ".js", ".css", ".png"];
+        matches!(name, ".gitignore" | "status.json") || kinds.iter().any(|end| name.ends_with(end))
+    };
+    (ctx.name == "htmlcov"
+        && marker(ctx.parent, ".coverage=SQLite format 3")
+        && all(ctx.output, &markers)
+        && written(&ctx.parent.join(".coverage"))? <= written(&ctx.output.join("index.html"))?)
+    .then(|| {
+        let foreign = !holds_only(ctx.output, known);
+        Match::build("coverage html").protected_if(foreign, Protection::UnexpectedEntry)
+    })
 }
 
 /// Whether Cython wrote the C or C++ source `path`, from one beside it.
