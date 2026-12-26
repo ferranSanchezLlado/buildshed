@@ -568,6 +568,17 @@ const RULES: &[(&str, Rule)] = &[
             "docusaurus build or docusaurus start",
         ),
     ),
+    // The components of SST and their packages. State, in the user's home or in S3, and the
+    // name of the stage lie elsewhere.
+    (
+        "node",
+        Rule::cache(
+            ".sst/platform",
+            &["sst.config.ts"],
+            &["version", "config.d.ts", "src/components/", "functions/"],
+            "sst install",
+        ),
+    ),
     // A pnpm store inside the project: pnpm 11 and later, 10, 8 and 9.
     (
         "node",
