@@ -1,7 +1,8 @@
 //! Python virtual environments, bytecode, and tool caches; pip wheel caches
-//! are in [`cache`], tool environments in [`tools`], and pre-commit in
-//! [`pre_commit`].
+//! are in [`cache`], tool environments in [`tools`], what tools build in
+//! [`build`], and pre-commit in [`pre_commit`].
 
+pub(super) mod build;
 pub(super) mod cache;
 pub(super) mod pre_commit;
 pub(super) mod tools;

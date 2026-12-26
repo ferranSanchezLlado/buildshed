@@ -5,7 +5,7 @@
 
 use std::{fs, io::Read, path::Path};
 
-use super::{go, javascript::typescript, native::object, python::tools::cython};
+use super::{go, javascript::typescript, native::object, python::build::cython};
 
 /// The `--only` names of generated files.
 pub(crate) const TOOLS: [&str; 7] = [

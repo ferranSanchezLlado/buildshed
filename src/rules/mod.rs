@@ -681,10 +681,10 @@ const RULES: &[(&str, Rule)] = &[
         "snakemake",
         Rule::Holding(&["conda-meta"], python::tools::snakemake),
     ),
-    ("pyinstaller", Rule::Check(python::tools::pyinstaller)),
-    ("dbt", Rule::Check(python::tools::dbt)),
-    ("setuptools", Rule::Check(python::tools::setuptools)),
-    ("coverage", Rule::Check(python::tools::htmlcov)),
+    ("pyinstaller", Rule::Check(python::build::pyinstaller)),
+    ("dbt", Rule::Check(python::build::dbt)),
+    ("setuptools", Rule::Check(python::build::setuptools)),
+    ("coverage", Rule::Check(python::build::htmlcov)),
     // `mkdocs build` empties it first.
     (
         "mkdocs",
