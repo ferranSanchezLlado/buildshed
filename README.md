@@ -209,7 +209,11 @@ Caches that their tool makes again by itself, such as `__pycache__/`, are only c
 dropped stash, and existing packs are not touched. Git reads the pack as before, so there
 is nothing to restore.
 
-A repository is packed only if it has 1 MiB of loose objects or more, whatever `--large` says,
+It also removes what a Git that was killed during a fetch or `gc` left in the object
+directory: `tmp_*` files that Git itself calls garbage and never reads, once they are
+a day old. `git gc` does that after two weeks.
+
+A repository is packed only if it has 1 MiB or more of either, whatever `--large` says,
 no lock, no trace of use within `--older-than`, and enough free space. Submodules, bare
 repositories, those that Git refuses because they belong to another user, and those whose
 object directory is or holds a link stay as they are. One that Git cannot pack gives a

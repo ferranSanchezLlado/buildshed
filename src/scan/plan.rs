@@ -114,7 +114,7 @@ impl Plan {
 
     /// Total disk space of the loose objects to pack.
     pub(super) fn pack_bytes(&self) -> u128 {
-        let sizes = self.packs.iter().map(|(_, loose)| loose.bytes);
+        let sizes = self.packs.iter().map(|(_, loose)| loose.bytes());
         sizes.map(u128::from).sum()
     }
 

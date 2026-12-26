@@ -2,9 +2,15 @@
 #![cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 
 use crate::common::{
-    ANY_AGE, DEFAULT_AGE, buildshed, git, jsonl, linked, partial_clone, repo, run, run_ok, write,
+    ANY_AGE, DEFAULT_AGE, buildshed, git, jsonl, linked, partial_clone, repo, run, run_ok,
+    set_modified, write,
 };
-use std::{collections::BTreeSet, fs, path::Path};
+use std::{
+    collections::BTreeSet,
+    fs,
+    path::Path,
+    time::{Duration, SystemTime},
+};
 use tempfile::tempdir;
 
 /// Give the repository at `root` over 1 MiB of loose blobs that differ only in one byte,
@@ -131,6 +137,43 @@ fn repositories_in_use_or_kept_are_not_packed() {
         std::os::unix::fs::symlink("shared", &objects).unwrap();
         assert!(!offered(ANY_AGE));
     }
+}
+
+#[test]
+fn what_a_killed_git_left_goes_but_nothing_that_git_can_read() {
+    let tmp = tempdir().unwrap();
+    let main = tmp.path().join("main");
+    repo(&main);
+    let clone = tmp.path().join("clone");
+    git(tmp.path(), &["clone", "-q", "--shared", "main", "clone"]);
+    let objects = main.join(".git/objects");
+    let name = git(&main, &["rev-parse", "HEAD"]);
+    let old = SystemTime::now() - Duration::from_secs(48 * 60 * 60);
+    let leftover = |path: &str| {
+        write(&objects.join(path), vec![b'x'; 1 << 20]);
+        set_modified(&objects.join(path), old);
+    };
+    let object = format!("{}/tmp_obj_aB3dE6", &name[..2]);
+    let left = ["pack/tmp_pack_aB3dE6", "pack/tmp_idx_aB3dE6", &object];
+    left.into_iter().for_each(leftover);
+    // Of another Git that still writes, of a user, and of no known origin.
+    write(&objects.join("pack/tmp_pack_active"), "PACK");
+    let kept = ["pack/tmp_backup.tar", "pack/notes", "pack/saved_pack_a"];
+    kept.into_iter().for_each(leftover);
+    let before = [&main, &clone].map(|dir| state(dir));
+
+    // Not from the repository that borrows its objects.
+    assert!(!run_ok("scan", &clone, &["--compress"]).contains("PACK"));
+    assert!(!run_ok("scan", &main, &[]).contains("PACK"));
+    let preview = run_ok("scan", &main, &["--compress"]);
+    let expected = "[0 loose objects, 3 temporary files of a killed Git]";
+    assert!(preview.contains(expected), "{preview}");
+    let report = run_ok("clean", &main, &["--compress"]);
+    assert!(report.contains("3.0 MiB"), "{report}");
+    assert!(left.iter().all(|path| !objects.join(path).exists()));
+    assert!(kept.iter().all(|path| objects.join(path).exists()));
+    assert!(objects.join("pack/tmp_pack_active").exists());
+    assert_eq!([&main, &clone].map(|dir| state(dir)), before);
 }
 
 #[test]

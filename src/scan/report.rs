@@ -170,6 +170,8 @@ pub(super) enum Event<'a> {
         path: &'a Path,
         bytes: u64,
         objects: u64,
+        /// Files that a killed Git left.
+        temporary: usize,
     },
     Summary {
         candidates: usize,
@@ -277,9 +279,15 @@ impl fmt::Display for Event<'_> {
                 path,
                 bytes,
                 objects,
+                temporary,
             } => {
                 sized(f, "PACK", *bytes, path)?;
-                write!(f, "  [{objects} loose objects]")
+                write!(f, "  [{objects} loose objects")?;
+                if *temporary > 0 {
+                    let files = plural(*temporary, "temporary file", "temporary files");
+                    write!(f, ", {files} of a killed Git")?;
+                }
+                write!(f, "]")
             }
             Self::Summary {
                 candidates,
@@ -460,10 +468,11 @@ impl<W: Write> Reporter<W> {
             .chain(plan.packs.iter().map(|(path, loose)| {
                 let event = Event::Pack {
                     path,
-                    bytes: loose.bytes,
+                    bytes: loose.bytes(),
                     objects: loose.objects,
+                    temporary: loose.temporary.len(),
                 };
-                (loose.bytes, path.as_path(), event)
+                (loose.bytes(), path.as_path(), event)
             }))
             .chain(preview.reviews.iter().map(|(path, bytes, reason)| {
                 let event = Event::Review {

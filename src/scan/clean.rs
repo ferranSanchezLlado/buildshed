@@ -412,7 +412,7 @@ impl Plan {
         self.scope.revalidate()?;
         let reached = self.scope.reaches(owner)?;
         let loose = reached.then(|| loose(owner, self.scope.cutoff)).flatten();
-        vcs::loose::pack(owner, loose.ok_or("it changed or is in use")?)
+        vcs::loose::pack(owner, &loose.ok_or("it changed or is in use")?)
     }
 
     fn check_compression(

@@ -13,28 +13,51 @@ use std::{
     ffi::OsStr,
     fs::{self, File},
     io::{self, Write},
-    path::Path,
+    path::{Path, PathBuf},
     process::Stdio,
+    time::Duration,
 };
 
 /// Fewer bytes than this are not worth a pack.
 const WORTHWHILE: u64 = 1 << 20;
 
+const DAY: Duration = Duration::from_secs(24 * 60 * 60);
+
 /// The loose objects of one repository.
-#[derive(Clone, Copy)]
 pub(crate) struct Loose {
+    /// None if too few to be worth a pack.
     pub(crate) objects: u64,
     /// Disk space, as most of it is lost in half-empty blocks.
-    pub(crate) bytes: u64,
+    bytes: u64,
     /// Disk space of the packs.
     packed: u64,
+    /// Temporary files that a killed Git left, and their size.
+    pub(crate) temporary: Vec<PathBuf>,
+    wasted: u64,
 }
 
-/// The loose objects of the main repository at `root`, if they are worth packing, it is
-/// idle, and Git accepts it.
+impl Loose {
+    /// Bytes of all that packing deals with.
+    pub(crate) fn bytes(&self) -> u64 {
+        self.bytes + self.wasted
+    }
+}
+
+/// The loose objects and temporary files of the main repository at `root`, if they are
+/// worth the effort, it is idle, and Git accepts it.
 pub(crate) fn loose(root: &Path, cutoff: Cutoff) -> Option<Loose> {
     let git_dir = root.join(".git");
-    let found = idle(&git_dir, cutoff).ok()?.then(|| count(root))??;
+    let mut found = idle(&git_dir, cutoff).ok()?.then(|| count(root))??;
+    // Even without a cutoff, a Git that still writes one is left alone.
+    let old = |path: &PathBuf| {
+        let modified = path.symlink_metadata().and_then(|file| file.modified());
+        modified.is_ok_and(|time| !cutoff.is_recent(time) && !Cutoff::new(DAY).is_recent(time))
+    };
+    found.temporary.retain(old);
+    found.wasted = size(&found.temporary);
+    if found.bytes < WORTHWHILE {
+        (found.objects, found.bytes) = (0, 0);
+    }
     // Git may work in a directory or repository above, or in one that `root` itself is.
     let used = physical_git_paths(root, ["--show-toplevel", "--absolute-git-dir"]).ok()??;
     if used != [root, &git_dir] {
@@ -44,7 +67,7 @@ pub(crate) fn loose(root: &Path, cutoff: Cutoff) -> Option<Loose> {
     if rustix::fs::statvfs(&git_dir).is_ok_and(|fs| fs.f_bavail * fs.f_frsize < found.bytes) {
         return None;
     }
-    (found.bytes >= WORTHWHILE).then_some(found)
+    (found.bytes() >= WORTHWHILE).then_some(found)
 }
 
 /// Whether the objects are the repository's own, no Git process holds a lock, and
@@ -81,18 +104,51 @@ fn count(root: &Path) -> Option<Loose> {
         let line = text.lines().find_map(|line| line.strip_prefix(name))?;
         line.parse::<u64>().ok()
     };
+    // Git names each file that it does not know, also those of a repository it borrows
+    // from. `git prune` removes the ones with this prefix; they are never read.
+    let warnings = String::from_utf8_lossy(&output.stderr);
+    let temporary = warnings.lines().filter_map(|line| {
+        let (_, path) = line.split_once("garbage found: .git/objects/")?;
+        let (dir, name) = path.split_once('/')?;
+        let plain = |byte: u8| byte.is_ascii_alphanumeric() || byte == b'_';
+        let known = name.starts_with("tmp_") && name.bytes().all(plain);
+        let path = root.join(".git/objects").join(dir).join(name);
+        (known && path.symlink_metadata().is_ok_and(|file| file.is_file())).then_some(path)
+    });
+    let temporary: Vec<_> = temporary.collect();
     output.status.success().then_some(Loose {
         objects: number("count: ")?,
         bytes: number("size: ")? << 10,
         packed: number("size-pack: ")? << 10,
+        wasted: size(&temporary),
+        temporary,
     })
+}
+
+fn size(files: &[PathBuf]) -> u64 {
+    let sizes = files.iter().filter_map(|file| file.symlink_metadata().ok());
+    sizes.map(|file| file.len()).sum()
+}
+
+/// Pack the loose objects of `root` and remove its temporary files. Returns the bytes saved.
+pub(crate) fn pack(root: &Path, before: &Loose) -> Result<u64> {
+    let saved = if before.objects > 0 {
+        pack_objects(root, before)?
+    } else {
+        0
+    };
+    // Last, so that they are still there should Git find the repository damaged.
+    for file in &before.temporary {
+        fs::remove_file(file)?;
+    }
+    Ok(saved + before.wasted)
 }
 
 /// Pack the loose objects of `root`, then remove their files. Returns the bytes saved.
 ///
 /// Killed at any point, this leaves every object in a file, a pack or both. Only what was
 /// packed here is removed: `git prune-packed` would also take what an alternate holds.
-pub(crate) fn pack(root: &Path, before: Loose) -> Result<u64> {
+fn pack_objects(root: &Path, before: &Loose) -> Result<u64> {
     let objects = root.join(".git/objects");
     let ids = ids(&objects)?;
     // Git must not see the pack, and drop objects for it, before it is known to be good.
