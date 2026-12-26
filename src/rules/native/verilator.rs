@@ -28,7 +28,7 @@ pub(in crate::rules) fn recognize(ctx: &Context<'_>) -> Option<Match> {
         let kind = path.extension().and_then(|kind| kind.to_str());
         matches!(kind, Some("vcd" | "fst" | "saif")) || path.ends_with("coverage.dat")
     };
-    let results = directory(ctx.output, "logs") || holds(ctx.output, result, 4);
+    let results = directory(ctx.output, "logs") || holds(ctx.output, result, u8::MAX);
     designed.then(|| {
         Match::build("rerun Verilator, as the project's Makefile or script does")
             .protected_if(results, Protection::LocalData)
@@ -51,10 +51,10 @@ fn a_verilated_design_goes_while_its_source_is_there() {
     fs::create_dir(root.path().join("rtl")).unwrap();
     fs::write(root.path().join("rtl/top.v"), "").unwrap();
     assert_eq!(found(), Some(None));
-    fs::create_dir_all(output.join("runs/184")).unwrap();
-    fs::write(output.join("runs/184/trace.vcd"), "").unwrap();
+    fs::create_dir_all(output.join("runs/unit/alu/seed/184")).unwrap();
+    fs::write(output.join("runs/unit/alu/seed/184/trace.vcd"), "").unwrap();
     assert_eq!(found(), Some(Some(Protection::LocalData)));
-    fs::remove_file(output.join("runs/184/trace.vcd")).unwrap();
+    fs::remove_file(output.join("runs/unit/alu/seed/184/trace.vcd")).unwrap();
     fs::write(&record, text.replace("Verilator", "My")).unwrap();
     assert_eq!(found(), None);
 }
