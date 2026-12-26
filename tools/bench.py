@@ -1,484 +1,353 @@
 #!/usr/bin/env python3
-"""Paired, warm-filesystem benchmark for two buildshed executables.
+"""Compare two buildshed executables, scenario by scenario.
 
-Run --describe to inspect the seeded projects and planned outcomes. For tuning,
-use --seed 17 --seed 41 and reserve 2027 for a separate holdout run. Paired
-execution order is reproducibly randomized and balanced AB/BA per seed; when
-round counts are odd, surplus orders are balanced globally where possible.
-Reported min/max paired ratios are observed ranges, not confidence intervals.
+Each round runs both executables once per scenario, one directly after the other, in
+alternating order. The change is the mean of the paired log ratios without the outer fifth
+at each end, with a 95% bootstrap interval; `*` marks one that excludes zero. Give the
+same executable twice to see the noise floor. Both must print the same, and leave the
+same files with the same sizes, or the run fails; --allow-difference only reports that.
+
+  wall   elapsed time
+  cpu    user and system time, with that of the Git processes it waited for
+  instr  instructions of buildshed itself in user and kernel mode, hardly affected by
+         other load (macOS only)
+  peak   memory; Linux never shows less than Python itself uses
+
+Fixtures come from a fixed seed. --corpus adds previews of real trees, one for each
+directory in it (see make_corpus.sh). Scenarios that change files get a fresh copy at
+the same path for every run, by cloning where the filesystem can.
 """
 
 import argparse
-from dataclasses import dataclass
-import difflib
+import base64
+import ctypes
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import random
-import stat
-from statistics import median
+import re
+import shutil
 import subprocess
 import sys
 import tempfile
-from time import perf_counter
+import time
 
-
-HOLDOUT = 2027
-DEFAULT_SEEDS = (17, 41, HOLDOUT)
-MIB = 1024 * 1024
-TIMEOUT = 60
-WORKTREE_OWNER = Path("05-worktree-owner")
-CLEAN_CHECKOUT = Path("05-checkouts/clean")
-DIRTY_CHECKOUT = Path("05-checkouts/dirty")
-
-
-@dataclass(frozen=True)
-class Ecosystem:
-    name: str
-    manifests: dict
-    output: str
-    evidence: str
-    source: str
-    artifact: str
-    groups: tuple
-
-
-ECOSYSTEMS = (
-    Ecosystem("rust", {"Cargo.toml": '[package]\nname = "demo"\nversion = "0.1.0"\n'},
-              "target", ".rustc_info.json", ".rs", ".rmeta",
-              ("debug/deps", "debug/incremental", "release/deps")),
-    Ecosystem("npm", {"package.json": '{"name":"demo","version":"1.0.0"}\n',
-                      "package-lock.json": '{"name":"demo","lockfileVersion":3}\n'},
-              "node_modules", ".package-lock.json", ".ts", ".js",
-              ("@vendor", "@types", ".cache")),
-    Ecosystem("python", {"pyproject.toml": '[project]\nname = "demo"\nversion = "0.1.0"\n',
-                         "requirements.txt": "requests==2.32.5\n"},
-              ".venv", "pyvenv.cfg", ".py", ".pyc",
-              ("lib/python3.12/site-packages", "share", "bin")),
-    Ecosystem("maven", {"pom.xml": "<project><modelVersion>4.0.0</modelVersion></project>\n"},
-              "target", "maven-status/", ".java", ".class",
-              ("classes", "test-classes", "generated-sources")),
-    Ecosystem("cmake", {"CMakeLists.txt": "cmake_minimum_required(VERSION 3.20)\nproject(demo)\n"},
-              "build", "CMakeCache.txt", ".cpp", ".o",
-              ("CMakeFiles", "lib", "obj")),
-    Ecosystem("dotnet", {"App.csproj": '<Project Sdk="Microsoft.NET.Sdk" />\n'},
-              "obj", "project.assets.json", ".cs", ".dll",
-              ("Debug/net8.0", "Release/net8.0", "ref")),
-    Ecosystem("go", {"go.mod": "module example.com/demo\n\ngo 1.23\n"},
-              "vendor", "modules.txt", ".go", ".go",
-              ("golang.org/x", "github.com", "google.golang.org")),
-)
+SEED = 2027
+MIB = 1 << 20
+MACOS = sys.platform == "darwin"
+METRICS = ("wall", "cpu", "instr", "peak")
+WORDS = [f"{word}{i}" for i in range(40) for word in
+         ("error", "request", "user", "GET /api/", "timeout=", "id:", "cache", "warn", "ok", "null")]
 
 
 def write(path, data):
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_bytes(data)
+    path.write_bytes(data if isinstance(data, bytes) else data.encode())
 
 
-def generate_project(root, project, eco, rng, profile):
-    for name, contents in eco.manifests.items():
-        write(root / project / name, contents.encode())
-
-    for index in range(rng.randint(12, 24)):
-        component = rng.choice(("api", "core", "types", "adapters", "commands"))
-        name = f"module_{index:03d}{eco.source}"
-        write(root / project / "src" / component / name,
-              f"// {name}: build fixture {rng.getrandbits(48):012x}\n".encode())
-    write(root / project / "docs" / "usage.md", b"# Usage\n\nSee the source examples.\n")
-    write(root / project / "dist" / "fixture.txt", b"Generic directory; keep this fixture.\n")
-
-    output = root / project / eco.output
-    evidence = output / eco.evidence
-    if eco.evidence.endswith("/"):
-        evidence.mkdir(parents=True)
-    else:
-        write(evidence, b"build metadata\n")
-
-    if profile == "wide":
-        width, files_per_branch, depth = rng.randint(525, 620), 2, (0, 2)
-    elif profile == "deep":
-        width, files_per_branch, depth = rng.randint(4, 8), 14, (7, 12)
-    else:
-        width, files_per_branch, depth = rng.randint(4, 12), rng.randint(3, 8), (0, 4)
-
-    for index in range(width):
-        group = Path() if profile == "wide" else Path(rng.choice(eco.groups))
-        branch = output / group / f"component-{index:04d}"
-        # Mix shallow siblings with irregular nested paths in the same output.
-        for level in range(rng.randint(*depth)):
-            branch /= f"part-{level}-{rng.randrange(16):x}"
-        branch.mkdir(parents=True)
-        for number in range(files_per_branch):
-            name = f"generated-{number:03d}{eco.artifact}"
-            data = rng.getrandbits(64).to_bytes(8, "little") * rng.randint(3, 92)
-            (branch / name).write_bytes(data)
-    return project / eco.output
+def git(root, *args, data=None):
+    env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
+    env.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull)
+    # New versions of Git pack a repository after a commit, whatever `gc.auto` says.
+    command = ["git", "-c", "user.name=b", "-c", "user.email=b@example.invalid", "-c", "maintenance.auto=false"]
+    subprocess.run([*command, *args], cwd=root, env=env, input=data, check=True, stdout=subprocess.DEVNULL)
 
 
-def git(root, env, *args):
-    result = subprocess.run(
-        ["git", "-c", f"core.hooksPath={os.devnull}",
-         "-c", "user.name=Benchmark", "-c", "user.email=bench@example.invalid", *args],
-        cwd=root, env=env, capture_output=True, timeout=TIMEOUT,
-    )
-    if result.returncode:
-        raise RuntimeError(f"git {' '.join(args)} in {root}: {result.stderr.decode(errors='replace')}")
+def repository(root, ignore):
+    write(root / ".gitignore", ignore)
+    git(root, "init", "-q", "-b", "main")
+    git(root, "add", "-A")
+    git(root, "commit", "-q", "-m", "Seed")
 
 
-def init_repo(root, env, ignored, tracked_outputs):
-    write(root / ".gitignore", "".join(f"/{path.as_posix()}/\n" for path in sorted(ignored)).encode())
-    git(root, env, "init", "--quiet", "--template=", "-b", "main")
-    git(root, env, "add", "--all", "--", ".")
-    if tracked_outputs:
-        git(root, env, "add", "--force", "--", *tracked_outputs)
-    git(root, env, "commit", "--quiet", "--no-gpg-sign", "-m", "Seed benchmark project")
+def text(rng, size):
+    """Log lines, about as compressible as real ones."""
+    lines, length = [], 0
+    while length < size:
+        line = f"2025-01-{rng.randint(1, 28):02} {rng.getrandbits(40):x} {' '.join(rng.choices(WORDS, k=9))}\n"
+        lines.append(line)
+        length += len(line)
+    return "".join(lines).encode()[:size]
 
 
-def generate(root, seed, env, worktrees):
-    """Create an independent fixture and return labeled expected outputs."""
-    rng = random.Random(seed)
-    outcomes = {}
-    git_env = dict(env, GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull,
-                   GIT_AUTHOR_DATE="2025-01-01T00:00:00Z",
-                   GIT_COMMITTER_DATE="2025-01-01T00:00:00Z")
-
-    repo = Path("01-monorepo")
-    ignored = []
-    tracked = []
-    ecosystems = list(ECOSYSTEMS) * rng.randint(2, 3)
-    rng.shuffle(ecosystems)
-    for index, eco in enumerate(ecosystems):
-        section = rng.choice(("apps", "packages", "services", "tools/platform"))
-        project = Path(section) / f"{index:02d}-{eco.name}"
-        output = generate_project(root / repo, project, eco, rng, "mixed")
-        # Always include both a forced index entry under an ignored output
-        # and a recognized output with no ignore rule.
-        if index % 8 == 0:
-            ignored.append(output)
-            marker = output / "checked-in-fixture.txt"
-            write(root / repo / marker, b"Committed fixture inside ignored output.\n")
-            tracked.append(marker)
-            outcomes[repo / output] = "tracked despite ignore"
-        elif index % 8 == 1:
-            # Keep the output untracked as well as unignored. Move it out of the
-            # way for the initial commit, then put it back unchanged.
-            outcomes[repo / output] = "unignored and untracked"
-        else:
-            ignored.append(output)
-            outcomes[repo / output] = "ignored"
-
-    with tempfile.TemporaryDirectory(prefix="unignored-", dir=root.parent) as holding:
-        pending = [path for path, role in outcomes.items() if role == "unignored and untracked"]
-        for index, path in enumerate(pending):
-            (root / path).rename(Path(holding) / str(index))
-        init_repo(root / repo, git_env, ignored, tracked)
-        for index, path in enumerate(pending):
-            (Path(holding) / str(index)).rename(root / path)
-
-    for profile, eco in (("wide", ECOSYSTEMS[1]), ("deep", ECOSYSTEMS[0])):
-        repo = Path(f"02-{profile}-{eco.name}")
-        output = generate_project(root / repo, Path("."), eco, rng, profile)
-        init_repo(root / repo, git_env, [output], [])
-        outcomes[repo / output] = f"ignored, {profile}"
-
-    offline = list(ECOSYSTEMS)
-    rng.shuffle(offline)
-    for index, eco in enumerate(offline):
-        project = Path("03-unversioned") / f"{index:02d}-{eco.name}"
-        output = generate_project(root, project, eco, rng, "mixed")
-        outcomes[output] = "unversioned"
-
-    protected = generate_project(root, Path("03-unversioned/cross-build"),
-                                 ECOSYSTEMS[4], rng, "mixed")
-    nested = protected / "scratch" / "checked-out-tool"
-    write(root / nested / "Cargo.toml", b"[package]\nname = 'nested-tool'\nversion = '0.1.0'\n")
-    write(root / nested / "target/.rustc_info.json", b"{}\n")
-    outcomes[protected] = "protected nested project"
-
-    # Real checkouts can mix toolchains: one large Cargo output, a small nested
-    # JS tool, and bytecode caches alongside otherwise ordinary Python sources.
-    hybrid = Path("05-hybrid")
-    cargo = generate_project(root, hybrid, ECOSYSTEMS[0], rng, "mixed")
-    binary = root / cargo / "debug" / "fixture-tool"
-    binary.parent.mkdir(parents=True, exist_ok=True)
-    with binary.open("wb") as stream:
-        stream.truncate(rng.randint(24, 48) * MIB)
-    js = generate_project(root, hybrid / "tools/web", ECOSYSTEMS[1], rng, "mixed")
-    bytecode = hybrid / "scripts/__pycache__"
-    write(root / hybrid / "scripts/helper.py", b"def helper(): pass\n")
-    write(root / bytecode / "helper.cpython-312.pyc", b"fixture bytecode\n")
-    desktop = hybrid / ".DS_Store"
-    write(root / desktop, b"fixture metadata\n")
-    outputs = [cargo, js, bytecode]
-    init_repo(root / hybrid, git_env, [path.relative_to(hybrid) for path in outputs], [])
-    outcomes.update((path, "ignored, mixed toolchains") for path in outputs)
-
-    reviews = [desktop]
-    for name in ("04-reference/capture.bin", "04-reference/media/sample.mov",
-                 "03-unversioned/assets/evaluation.parquet"):
-        path = root / name
-        path.parent.mkdir(parents=True, exist_ok=True)
-        with path.open("wb") as stream:
-            stream.write(b"Reference data\n")
-            stream.seek(50 * MIB + rng.randrange(12 * MIB))
-            stream.write(b"\n")
-        reviews.append(Path(name))
-
-    if worktrees:
-        owner = root / WORKTREE_OWNER
-        write(owner / "src/tool.py", f"SEED = {seed}\n".encode())
-        init_repo(owner, git_env, [], [])
-        (root / CLEAN_CHECKOUT.parent).mkdir()
-        for checkout in (CLEAN_CHECKOUT, DIRTY_CHECKOUT):
-            git(owner, git_env, "worktree", "add", "--quiet", "-b", checkout.name,
-                str(root / checkout))
-        write(root / DIRTY_CHECKOUT / "src/tool.py", b"# Uncommitted change\n")
-        outcomes[CLEAN_CHECKOUT] = "remove clean checkout"
-        outcomes[DIRTY_CHECKOUT] = "retain dirty checkout"
-    return outcomes, reviews
+def sources(root, rng, directories, files):
+    for d in range(directories):
+        for f in range(files):
+            write(root / f"src/m{d % 23}/n{d}/file{f}.c", b"int x;\n" * rng.randint(1, 200))
 
 
-def snapshot(root):
-    """Record paths, entry types, permissions, and file contents, without following links."""
-    entries = {}
-    pending = [Path()]
-    while pending:
-        directory = pending.pop()
-        with os.scandir(root / directory) as children:
-            for entry in children:
-                if entry.name == ".buildshed":
-                    continue  # The log of a clean, absent from older versions.
-                relative = directory / entry.name
-                mode = entry.stat(follow_symlinks=False).st_mode
-                content = None
-                if stat.S_ISDIR(mode):
-                    pending.append(relative)
-                elif stat.S_ISLNK(mode):
-                    content = os.readlink(entry.path)
-                elif stat.S_ISREG(mode):
-                    digest = hashlib.sha256()
-                    with open(entry.path, "rb") as stream:
-                        backlink = entry.name == "gitdir" and relative.parts[-4:-2] == (".git", "worktrees")
-                        if entry.name == ".git" or backlink:
-                            # Linked checkout pointers contain this copy's absolute root.
-                            pointer = stream.read()
-                            # Git for Windows can write forward slashes even
-                            # when Python represents the same root with backslashes.
-                            for prefix in (root.as_posix() + "/", str(root) + os.sep):
-                                pointer = pointer.replace(os.fsencode(prefix), b"<root>/")
-                            digest.update(pointer)
-                        else:
-                            for block in iter(lambda: stream.read(MIB), b""):
-                                digest.update(block)
-                    content = digest.hexdigest()
-                entries[relative] = (mode, content)
-    return entries
+def node_modules(root, rng, packages):
+    write(root / "package.json", '{"name":"demo","version":"1.0.0"}')
+    write(root / "package-lock.json", '{"name":"demo","lockfileVersion":3}')
+    write(root / "node_modules/.package-lock.json", '{"name":"demo","lockfileVersion":3,"packages":{}}')
+    for p in range(packages):
+        for f in range(rng.randint(5, 40)):
+            write(root / f"node_modules/p{p}/lib{f % 4}/f{f}.js", b"x" * rng.randint(20, 3000))
 
 
-def compare_trees(expected, actual, label):
-    if expected != actual:
-        changed = sorted(path for path in expected.keys() | actual.keys()
-                         if expected.get(path) != actual.get(path))
-        sample = ", ".join(str(path) for path in changed[:8])
-        raise RuntimeError(f"{label}: {len(changed)} tree entries differ: {sample}")
+def cargo(root, rng, units):
+    write(root / "Cargo.toml", '[package]\nname = "demo"\nversion = "0.1.0"\n')
+    write(root / "target/.rustc_info.json", "{}")
+    write(root / "target/CACHEDIR.TAG", "Signature: 8a477f597d28d172789f06886806bc55")
+    for u in range(units):
+        for name in (f"deps/lib{u}.rmeta", f"deps/lib{u}.d", f".fingerprint/u{u}/dep", f".fingerprint/u{u}/json"):
+            write(root / "target/debug" / name, b"x" * rng.randint(20, 3000))
 
 
-def comparable_tree(tree):
-    # Git's index stores per-checkout filesystem stat data. Each copy's full
-    # index is still checked for mutations against its own initial snapshot.
-    return {path: value for path, value in tree.items()
-            if path.parts[-2:] != (".git", "index")
-            and not (path.name == "index" and path.parts[-4:-2] == (".git", "worktrees"))}
+def small_repositories(root, rng, count=100):
+    for r in range(count):
+        repo = root / f"repo{r}"
+        sources(repo, rng, 3, 5)
+        cargo(repo, rng, 6) if r % 2 else node_modules(repo, rng, 3)
+        repository(repo, "/target/\n/node_modules/\n")
 
 
-def run(binary, command, root, env, worktrees):
-    # Fixtures are freshly created, so disable the staleness cutoff for outputs
-    # and worktrees alike. The scan lists protected paths for check_scan.
-    args = [binary, "-v"] if command == "scan" else [binary, "clean", "--yes"]
-    args += [".", "--older-than", "0"]
-    start = perf_counter()
-    result = subprocess.run(args, cwd=root, env=env, capture_output=True, timeout=TIMEOUT)
-    elapsed = perf_counter() - start
-    if result.returncode:
-        raise RuntimeError(
-            f"{binary} {command} exited {result.returncode}:\n"
-            f"{result.stderr.decode(errors='replace')}\n{result.stdout.decode(errors='replace')}"
-        )
-    return elapsed, result.stdout
+def many_outputs(root, rng):
+    """Bytecode caches in one repository, a third of them ignored by the files' names only."""
+    for d in range(400):
+        package = root / f"pkg{d % 20}/sub{d}"
+        write(package / "mod.py", "x = 1\n")
+        for f in range(4):
+            name = "legacy" if d % 3 == 0 else "__pycache__"
+            write(package / "__pycache__" / f"mod.cpython-3{f + 9}.pyc", name * rng.randint(3, 90))
+    repository(root, "*.pyc\n")
 
 
-def compare_stdout(baseline, candidate, label):
-    if baseline != candidate:
-        diff = difflib.unified_diff(
-            baseline.decode(errors="backslashreplace").splitlines(keepends=True),
-            candidate.decode(errors="backslashreplace").splitlines(keepends=True),
-            fromfile="baseline", tofile="candidate",
-        )
-        raise RuntimeError(f"{label}: stdout differs\n{''.join(diff)}")
+def huge_outputs(root, rng):
+    node_modules(root / "web", rng, 400)
+    cargo(root / "tool", rng, 3000)
 
 
-def check_scan(stdout, outcomes, reviews, label):
-    expected = []
-    for path, role in outcomes.items():
-        if role.startswith(("ignored", "unversioned")):
-            expected.append((b"CANDIDATE", json.dumps(str(path)).encode()))
-        elif role == "remove clean checkout":
-            expected.append((b"WORKTREE", json.dumps(str(path)).encode()))
-        elif role != "retain dirty checkout":  # That one is scanned, but has no outputs.
-            expected.append((b"PROTECTED", json.dumps(str(path)).encode()))
-    expected.extend((b"REVIEW", json.dumps(str(path)).encode()) for path in reviews)
-
-    actual = []
-    for line in stdout.splitlines():
-        kind = line.split(maxsplit=1)[0] if line else b""
-        if kind in (b"CANDIDATE", b"WORKTREE", b"PROTECTED", b"REVIEW"):
-            _, opening, tail = line.partition(b'"')
-            name, closing, _ = tail.partition(b'"')
-            actual.append((kind, opening + name + closing))
-    if sorted(expected) != sorted(actual):
-        diff = difflib.unified_diff(
-            [f"{kind.decode()} {path.decode()}\n" for kind, path in sorted(expected)],
-            [f"{kind.decode()} {path.decode(errors='replace')}\n" for kind, path in sorted(actual)],
-            fromfile="expected", tofile="actual",
-        )
-        raise RuntimeError(f"{label} scan: unexpected entries\n{''.join(diff)}")
+def npm_cache(root, rng):
+    """A cache inside a project, where each blob must be named in the lockfile."""
+    packages = {}
+    for p in range(500):
+        blob = rng.randbytes(2000)
+        digest = hashlib.sha512(blob)
+        name = digest.hexdigest()
+        write(root / ".npm/_cacache/content-v2/sha512" / name[:2] / name[2:4] / name[4:], blob)
+        packages[f"node_modules/p{p}"] = {"resolved": f"https://registry.npmjs.org/p{p}/-/p{p}-1.0.0.tgz",
+                                          "integrity": f"sha512-{base64.b64encode(digest.digest()).decode()}"}
+    write(root / "package.json", '{"name":"demo","version":"1.0.0"}')
+    write(root / "package-lock.json", json.dumps({"name": "demo", "lockfileVersion": 3, "packages": packages}))
+    write(root / ".npmrc", "cache=.npm\n")
 
 
-def deletion_report(stdout):
-    # Clean prints the preview before reporting completed deletions.
-    lines = stdout.splitlines(keepends=True)
-    for index, line in enumerate(lines):
-        if line.startswith((b"DELETED ", b"Deleted ", b"Nothing to clean.")):
-            return b"".join(lines[index:])
-    raise RuntimeError("clean did not report completed deletions")
+def worktrees(root, rng):
+    owner = root / "owner"
+    sources(owner, rng, 40, 20)
+    repository(owner, "/target/\n")
+    for w in range(6):
+        git(owner, "worktree", "add", "-q", "-b", f"w{w}", f"../w{w}")
+        if w % 3 == 0:
+            write(root / f"w{w}/src/m0/n0/file0.c", "changed")
 
 
-def benchmark_pair(binaries, seed, round_number, order, env, temp, worktrees):
-    label = f"seed {seed}, round {round_number}"
-    with tempfile.TemporaryDirectory(prefix="pair-", dir=temp) as pair:
-        # A linked checkout's reported size includes its absolute Git pointer.
-        roots = {"baseline": Path(pair) / "base", "candidate": Path(pair) / "test"}
-        before = {}
-        for side in order:
-            outcomes, reviews = generate(roots[side], seed, env, worktrees)
-            before[side] = snapshot(roots[side])
-        baseline_tree, candidate_tree = (comparable_tree(before[side]) for side in ("baseline", "candidate"))
-        compare_trees(baseline_tree, candidate_tree, f"{label} fixture setup")
-
-        removed = {path for path, role in outcomes.items()
-                   if role.startswith(("ignored", "unversioned", "remove clean checkout"))}
-        if worktrees:
-            removed.add(WORKTREE_OWNER / ".git/worktrees" / CLEAN_CHECKOUT.name)
-        timings = {}
-        for command in ("scan", "clean"):
-            results = {side: run(binaries[side], command, roots[side], env, worktrees) for side in order}
-            baseline_time, baseline_stdout = results["baseline"]
-            candidate_time, candidate_stdout = results["candidate"]
-            timings[command] = baseline_time, candidate_time
-            if command == "scan":
-                compare_stdout(baseline_stdout, candidate_stdout, f"{label} scan")
-                check_scan(baseline_stdout, outcomes, reviews, label)
-            else:
-                compare_stdout(deletion_report(baseline_stdout), deletion_report(candidate_stdout),
-                               f"{label} clean")
-
-            for side in order:
-                expected = before[side]
-                if command == "clean":
-                    expected = {path: value for path, value in expected.items()
-                                if path not in removed and removed.isdisjoint(path.parents)}
-                compare_trees(expected, snapshot(roots[side]), f"{label} {side} {command}")
-        return timings
+def text_files(count, low, high):
+    def fixture(root, rng):
+        repository(root, "*.log*\n")
+        for i in range(count):
+            write(root / f"logs/d{i % 9}/{i}.log", text(rng, rng.randint(low, high)))
+    return fixture
 
 
-def describe(root, seed, env, worktrees):
-    outcomes, reviews = generate(root, seed, env, worktrees)
-    files = sum(len(names) for _, _, names in os.walk(root))
-    print(f"Seed {seed}: {len(outcomes)} recognized outputs, {files} files including Git metadata")
-    for path, expectation in sorted(outcomes.items()):
-        print(f"  {expectation:<24} {path}")
-    for path in reviews:
-        print(f"  {'review only':<24} {path} ({(root / path).stat().st_size / MIB:.1f} MiB)")
+def media(root, rng):
+    for i in range(40):
+        write(root / f"media/{i}.mp4", rng.randbytes(rng.randint(2 * MIB, 6 * MIB)))
 
 
-def print_timings(label, samples):
-    for command in ("scan", "clean"):
-        timings = [sample[command] for sample in samples]
-        baseline = median(a for a, _ in timings)
-        candidate = median(b for _, b in timings)
-        ratios = [b / a for a, b in timings]
-        ratio = median(ratios)
-        print(f"{label:<19} {command:<5} {baseline * 1000:8.1f} ms  "
-              f"{candidate * 1000:8.1f} ms  {ratio:6.3f}x  "
-              f"observed {min(ratios):.3f}–{max(ratios):.3f}x", flush=True)
+def loose_objects(root, rng):
+    for r in range(2):
+        sources(root / f"repo{r}", rng, 30, 12)
+        git(root / f"repo{r}", "init", "-q", "-b", "main")
+        for f in range(800):
+            write(root / f"repo{r}/src/m0/u{f}.c", str(rng.random()))
+        git(root / f"repo{r}", "add", "-A")
+        git(root / f"repo{r}", "commit", "-q", "-m", "Seed")
 
 
-def execution_orders(seeds, rounds):
-    """Return deterministic randomized orders, balanced per seed and globally."""
-    rng = random.Random(f"{seeds}:{rounds}")
-    ab = ("baseline", "candidate")
-    ba = ("candidate", "baseline")
-    extra = rng.choice([ab, ba])
-    for _ in seeds:
-        orders = [ab, ba] * (rounds // 2)
-        if rounds % 2:
-            orders.append(extra)
-            extra = ba if extra == ab else ab
-        rng.shuffle(orders)
-        yield orders
+def source_tree(root, rng):
+    sources(root, rng, 4000, 12)
+    repository(root, "/target/\n")
+
+
+SMALL_LOGS = text_files(600, 70_000, 400_000)
+LARGE_LOGS = text_files(3, 50 * MIB, 70 * MIB)
+ONE = lambda root, rng: small_repositories(root, rng, 1)
+CLEAN = ("clean", "--yes", "--older-than", "0")
+PACK = (*CLEAN, "--compress")
+# name: (fixture, arguments before the root, whether it changes files, arguments that prepare it)
+SCENARIOS = {
+    "startup": (lambda root, rng: None, (), False, None),
+    "scan-sources": (source_tree, ("--older-than", "0"), False, None),
+    "scan-huge": (huge_outputs, ("--older-than", "0"), False, None),
+    "scan-repositories": (small_repositories, ("--older-than", "0"), False, None),
+    "scan-compress": (small_repositories, ("--older-than", "0", "--compress"), False, None),
+    "scan-npm-cache": (npm_cache, ("--older-than", "0"), False, None),
+    "scan-worktrees": (worktrees, ("--older-than", "0"), False, None),
+    "scan-verbose": (many_outputs, ("--older-than", "0", "-v"), False, None),
+    "scan-json": (many_outputs, ("--older-than", "0", "--json"), False, None),
+    "clean-one": (ONE, CLEAN, True, None),
+    "clean-many": (many_outputs, CLEAN, True, None),
+    "clean-huge": (huge_outputs, CLEAN, True, None),
+    "clean-repositories": (small_repositories, CLEAN, True, None),
+    "clean-worktrees": (worktrees, CLEAN, True, None),
+    "compress-small": (SMALL_LOGS, (*PACK, "--large", "64KiB"), True, None),
+    "compress-large": (LARGE_LOGS, PACK, True, None),
+    "compress-media": (media, PACK, True, None),
+    "pack-objects": (loose_objects, PACK, True, None),
+    "restore-small": (SMALL_LOGS, ("restore", "--yes"), True, (*PACK, "--large", "64KiB")),
+    "restore-large": (LARGE_LOGS, ("restore", "--yes"), True, PACK),
+    "restore-check": (LARGE_LOGS, ("restore", "--check"), False, PACK),
+}
+
+
+class Workspace:
+    def __init__(self, directory):
+        self.directory = directory
+        # Everything runs here, because linked worktrees hold absolute paths.
+        self.live = directory / "live"
+        home = directory / "home"
+        home.mkdir(parents=True, exist_ok=True)
+        self.env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
+        self.env.update(HOME=str(home), XDG_CONFIG_HOME=str(home), LC_ALL="C")
+
+    def execute(self, command):
+        """Run `command` and return its metrics and output."""
+        with tempfile.TemporaryFile(dir=self.directory) as out:
+            start = time.perf_counter()
+            child = os.posix_spawn(command[0], command, self.env, file_actions=[
+                (os.POSIX_SPAWN_OPEN, 0, os.devnull, os.O_RDONLY, 0),
+                (os.POSIX_SPAWN_DUP2, out.fileno(), 1), (os.POSIX_SPAWN_DUP2, out.fileno(), 2)])
+            os.waitid(os.P_PID, child, os.WEXITED | os.WNOWAIT)
+            wall = time.perf_counter() - start
+            # The counters of `rusage_info_v4` outlive the process until it is waited for.
+            counters = (ctypes.c_uint64 * 64)()
+            if MACOS:
+                ctypes.CDLL(None).proc_pid_rusage(child, 4, counters)
+            _, status, usage = os.wait4(child, 0)
+            out.seek(0)
+            output = out.read().decode(errors="replace")
+        if status:
+            raise RuntimeError(f"{' '.join(command)} failed:\n{output[-2000:]}")
+        peak = counters[30] if MACOS else usage.ru_maxrss << 10
+        return dict(zip(METRICS, (wall, usage.ru_utime + usage.ru_stime, counters[31], peak))), output
+
+    def copy(self, source, target):
+        flags = ["-cRp"] if MACOS else ["-a", "--reflink=auto"]
+        subprocess.run(["cp", *flags, str(source), str(target)], check=True)
+
+    def template(self, name, binary):
+        """The fixture of a scenario, made once and then only copied."""
+        fixture, _, _, prepare = SCENARIOS[name]
+        same = [other for other, (made, _, _, by) in SCENARIOS.items() if made is fixture and by == prepare]
+        template = self.directory / f"template-{same[0]}"
+        if not template.exists():
+            shutil.rmtree(self.live, ignore_errors=True)
+            self.live.mkdir()
+            fixture(self.live, random.Random(SEED))
+            if prepare:
+                self.execute([binary, *prepare, str(self.live)])
+            self.live.rename(template)
+        return template
+
+    def files(self):
+        """Every path below the live tree with its size, but not the log, which holds no fixed order."""
+        found = {}
+        for directory, names, files in os.walk(self.live):
+            names[:] = [name for name in names if name != ".buildshed"]
+            for name in names + files:
+                path = os.path.join(directory, name)
+                info = os.lstat(path)
+                # Git writes the time into indexes, and its threads make every pack a little different.
+                size = -1 if name in names or "/.git/" in path else info.st_size
+                found[re.sub(r"/pack-[0-9a-f]+", "/pack", path)] = size
+        return found
+
+
+def change(pairs, metric, rng):
+    """The mean paired change of `metric` and its 95% interval, in percent."""
+    logs = [math.log(b[metric] / a[metric]) for a, b in pairs if a[metric] and b[metric]]
+    if not logs:
+        return None
+
+    def middle(values):
+        values, cut = sorted(values), len(values) // 5
+        kept = values[cut:len(values) - cut]
+        return sum(kept) / len(kept)
+
+    means = sorted(middle(rng.choices(logs, k=len(logs))) for _ in range(4000))
+    return [100 * math.expm1(value) for value in (middle(logs), means[100], means[-101])]
+
+
+def show(name, pairs, rng):
+    row = f"{name:<20}"
+    for metric in METRICS:
+        found = change(pairs, metric, rng)
+        if found is None:
+            continue
+        middle = sorted(a[metric] for a, _ in pairs)[len(pairs) // 2]
+        base = {"wall": f"{middle * 1000:7.1f}ms", "cpu": f"{middle * 1000:7.1f}ms",
+                "instr": f"{middle / 1e6:7.0f}M", "peak": f"{middle / MIB:6.1f}MiB"}[metric]
+        mark = "*" if found[1] > 0 or found[2] < 0 else " "
+        row += f"  {metric} {base} {found[0]:+6.1f}%{mark}[{found[1]:+.1f},{found[2]:+.1f}]"
+    print(row, flush=True)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--baseline", type=Path, help="path to the baseline executable")
-    parser.add_argument("--candidate", type=Path, help="path to the candidate executable")
-    parser.add_argument("--seed", action="append", type=int,
-                        help=f"fixture seed, repeatable (default: {', '.join(map(str, DEFAULT_SEEDS))})")
-    parser.add_argument("--rounds", default=1, type=int, help="paired rounds per seed (default: 1)")
-    parser.add_argument("--describe", action="store_true", help="generate and list temporary fixtures; run no binaries")
-    parser.add_argument("--worktrees", action="store_true",
-                        help="include clean and dirty Git linked checkouts with a zero-day cutoff")
+    parser.add_argument("--baseline", type=Path, required=True)
+    parser.add_argument("--candidate", type=Path, required=True)
+    parser.add_argument("--rounds", type=int, default=10)
+    parser.add_argument("--corpus", type=Path, help="directory of real trees to preview")
+    parser.add_argument("--work", type=Path, help="keep the fixtures here for the next run")
+    parser.add_argument("--allow-difference", action="store_true")
+    parser.add_argument("scenarios", nargs="*", help=f"by default all of: {', '.join(SCENARIOS)}")
     args = parser.parse_args()
-    if args.rounds < 1:
-        parser.error("--rounds must be at least 1")
-    seeds = args.seed or DEFAULT_SEEDS
-    binaries = {}
-    if not args.describe:
-        for side in ("baseline", "candidate"):
-            path = getattr(args, side)
-            if path is None or not path.is_file() or not os.access(path, os.X_OK):
-                parser.error(f"--{side} must point to an executable file")
-            binaries[side] = path.resolve()
+    binaries = [str(path.resolve(strict=True)) for path in (args.baseline, args.candidate)]
+    real = {f"corpus/{path.name}": path for path in sorted((args.corpus or Path()).resolve().iterdir())
+            if path.is_dir()} if args.corpus else {}
+    chosen = args.scenarios or [*SCENARIOS, *real]
+    if unknown := set(chosen) - {*SCENARIOS, *real}:
+        parser.error(f"unknown scenario: {', '.join(unknown)}")
 
-    with tempfile.TemporaryDirectory(prefix="buildshed-bench-") as directory:
-        temp = Path(directory).resolve()
-        home = temp / "home"
-        home.mkdir()
-        env = {key: value for key, value in os.environ.items() if not key.upper().startswith("GIT_")}
-        env.update(HOME=str(home), XDG_CONFIG_HOME=str(home), LC_ALL="C")
-        if args.describe:
-            for index, seed in enumerate(seeds):
-                describe(temp / f"fixture-{index}", seed, env, args.worktrees)
-            return
-
-        print("                    command   baseline     candidate   paired ratio (candidate / baseline)",
-              flush=True)
-        samples = []
-        for seed, orders in zip(seeds, execution_orders(seeds, args.rounds)):
-            seed_samples = []
-            for round_number, order in enumerate(orders, start=1):
-                sample = benchmark_pair(binaries, seed, round_number, order, env, temp, args.worktrees)
-                seed_samples.append(sample)
-                samples.append(sample)
-            suffix = " (holdout)" if seed == HOLDOUT else ""
-            print_timings(f"Seed {seed}{suffix}", seed_samples)
-        print_timings(f"All ({len(samples)} pairs)", samples)
-        print("Verified identical scan stdout, reported deletions, and expected file trees.")
+    with tempfile.TemporaryDirectory(prefix="buildshed-bench-") as temporary:
+        space = Workspace((args.work or Path(temporary)).resolve())
+        rng, results, differing = random.Random(SEED), {name: [] for name in chosen}, set()
+        for number in range(args.rounds):
+            for name in rng.sample(chosen, len(chosen)):
+                changes, runs = False, [None, None]
+                if name in real:
+                    root, arguments = real[name], ("--older-than", "0")
+                else:
+                    _, arguments, changes, _ = SCENARIOS[name]
+                    root = template = space.template(name, binaries[0])
+                # Both orders equally often, so that what the first run warms up cancels out.
+                for side in ((0, 1) if (number + sum(name.encode())) % 2 else (1, 0)):
+                    if name in SCENARIOS:
+                        root = space.live
+                        shutil.rmtree(root, ignore_errors=True)
+                        space.copy(template, root) if changes else template.rename(root)
+                    metrics, output = space.execute([binaries[side], *arguments, str(root)])
+                    runs[side] = metrics, output, space.files() if changes else None
+                    if name in SCENARIOS and not changes:
+                        root.rename(template)
+                if runs[0][1:] != runs[1][1:]:
+                    if not args.allow_difference:
+                        for side, run in enumerate(runs):
+                            (space.directory / f"output-{side}").write_text(run[1])
+                        sys.exit(f"{name}: output or files differ")
+                    differing.add(name)
+                results[name].append((runs[0][0], runs[1][0]))
+        shutil.rmtree(space.live, ignore_errors=True)
+        for name, pairs in results.items():
+            show(name + ("!" if name in differing else ""), pairs, rng)
 
 
 if __name__ == "__main__":
     try:
         main()
-    except (OSError, RuntimeError, subprocess.TimeoutExpired) as error:
+    except (OSError, RuntimeError, subprocess.CalledProcessError) as error:
         sys.exit(f"bench: {error}")

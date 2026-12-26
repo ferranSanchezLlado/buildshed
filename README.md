@@ -268,7 +268,7 @@ copied out of the tree. It never overwrites a file and leaves the archives in pl
 | All tests | `cargo test --locked` |
 | Format and lint | `cargo fmt --check && cargo clippy --locked --all-targets -- -D warnings` |
 | Linux tests from macOS or Windows | `docker run --rm -v "$PWD":/src -w /src -e CARGO_TARGET_DIR=/tmp/target rust:1 cargo test --locked` |
-| Benchmark two release builds | `python3 tools/bench.py --baseline OLD --candidate NEW --rounds 3 --worktrees` |
+| Benchmark two release builds | `python3 tools/bench.py --baseline OLD --candidate NEW` |
 | Build a corpus of 71 open-source projects (macOS, about 20 GB) | `S=DIR tools/make_corpus.sh` |
 
 ## License
