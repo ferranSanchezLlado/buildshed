@@ -156,6 +156,8 @@ fn a_virtualenv_without_a_manifest_goes_only_if_its_list_restores_all_of_it() {
 
     for by_hand in [
         "bin/mine",
+        "bin/activate.local",
+        "bin/python-mine",
         "lib/notes.txt",
         "lib/python3.11/site-packages/mine.pth",
         "lib/python3.11/site-packages/ms/mine.py",

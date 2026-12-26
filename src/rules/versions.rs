@@ -163,23 +163,13 @@ pub(crate) fn restores_all(venv: &Path) -> Option<bool> {
             let entry = entry.ok()?;
             let (path, name) = (entry.path(), entry.file_name());
             let name = name.to_str()?;
-            let made = || {
-                let script = [
-                    "activate",
-                    "Activate",
-                    "deactivate",
-                    "pydoc.bat",
-                    "python",
-                    "𝜋thon",
-                ];
-                match dir.strip_prefix(venv).ok()?.to_str()? {
-                    "" => Some(true),
-                    "bin" | "Scripts" => Some(script.iter().any(|start| name.starts_with(start))),
-                    _ => {
-                        let module = super::python::bytecode_module(name)?;
-                        let source = dir.parent()?.join(format!("{module}.py"));
-                        Some(dir.ends_with("__pycache__") && recorded.contains(&source))
-                    }
+            let made = || match dir.strip_prefix(venv).ok()?.to_str()? {
+                "" => Some(true),
+                "bin" | "Scripts" => Some(is_venv_script(name)),
+                _ => {
+                    let module = super::python::bytecode_module(name)?;
+                    let source = dir.parent()?.join(format!("{module}.py"));
+                    Some(dir.ends_with("__pycache__") && recorded.contains(&source))
                 }
             };
             if entry.file_type().ok()?.is_dir() {
@@ -190,6 +180,29 @@ pub(crate) fn restores_all(venv: &Path) -> Option<bool> {
         }
     }
     Some(true)
+}
+
+/// Whether `venv`, virtualenv or uv writes `name` beside the commands of the packages.
+fn is_venv_script(name: &str) -> bool {
+    let interpreter = name
+        .strip_prefix("python")
+        .map(|rest| rest.strip_suffix(".exe").unwrap_or(rest));
+    let version = |rest: &str| {
+        rest.bytes()
+            .all(|b| b.is_ascii_digit() || b".tw".contains(&b))
+    };
+    let script = name.to_ascii_lowercase();
+    let shell = script
+        .strip_prefix("activate")
+        .or_else(|| script.strip_prefix("deactivate"));
+    interpreter.is_some_and(version)
+        || shell.is_some_and(|kind| {
+            let kinds = [
+                "", ".bat", ".csh", ".fish", ".nu", ".ps1", ".xsh", "_this.py",
+            ];
+            kinds.contains(&kind)
+        })
+        || matches!(name, "pydoc.bat" | "𝜋thon")
 }
 
 /// The line for one entry of `site-packages`, or `None` if it records no package.
