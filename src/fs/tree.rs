@@ -103,6 +103,7 @@ pub(crate) fn listed_size(
     match holds_git_data(dir, entries) {
         _ if kind == TreeKind::DownloadGit => (),
         Ok(false) => (),
+        Ok(true) if rules::inside::published_repository(dir) => (),
         Ok(true) => return Ok(Protected(Protection::GitAdministrativeDirectory)),
         Err(error) => return read_error(dir, &error),
     }

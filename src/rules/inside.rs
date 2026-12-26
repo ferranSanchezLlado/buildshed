@@ -8,9 +8,14 @@ use std::{ffi::OsStr, path::Path};
 /// Manifests a build tool wrote itself don't mark a nested project: CMake's
 /// Makefiles, and the CMake projects that Meson generates to look up dependencies,
 /// FetchContent to download them, and scikit-build to probe the linker. The
-/// first bytes of the file must say so. Dune copies those of the project.
+/// first bytes of the file must say so. Dune copies those of the project, and Gradle
+/// unpacks archives with some of their own.
 pub(crate) fn generated_manifest(dir: &Path, name: &OsStr) -> bool {
-    if dir.ancestors().any(dune_context) {
+    let unpacked = |dir: &Path| dir.ends_with("build/tmp/.cache/expanded");
+    if dir
+        .ancestors()
+        .any(|dir| unpacked(dir) || dune_context(dir))
+    {
         return true;
     }
     let start = || read_prefix(&dir.join(name), 2048).unwrap_or_default();
@@ -59,6 +64,16 @@ pub(crate) fn sandbox_guard(dir: &Path, name: &OsStr) -> bool {
                 && list(&path).is_ok_and(|entries| entries.len() == 1)
                 && read_regular(&path.join("requires"), 64)
                     .is_some_and(|text| text == b"Escaping the Dune sandbox"))
+}
+
+/// Whether `dir` is one of the repositories that npm's `current-git-branch` ships to
+/// test itself. TanStack's tools need that package.
+pub(crate) fn published_repository(dir: &Path) -> bool {
+    dir.ends_with("git")
+        && dir
+            .ancestors()
+            .nth(2)
+            .is_some_and(|dir| dir.ends_with("node_modules/current-git-branch/test/fixtures"))
 }
 
 #[cfg(test)]
@@ -111,6 +126,37 @@ mod tests {
             let project = write(dir, text);
             assert_eq!(measure(), Protected(Protection::ProjectManifest), "{dir}");
             fs::remove_dir_all(project).unwrap();
+        }
+    }
+
+    #[test]
+    fn what_a_package_or_an_archive_holds_is_not_the_users_own() {
+        let temp = tempfile::tempdir().unwrap();
+        let output = temp.path().join("output");
+        let measured = || tree_size(&output, TreeKind::BuildOutput).unwrap();
+        for (known, other, part, reason) in [
+            (
+                "node_modules/current-git-branch/test/fixtures/master/git",
+                "node_modules/current-git-branch/git",
+                &["HEAD", "objects/a", "refs/a"][..],
+                Protection::GitAdministrativeDirectory,
+            ),
+            (
+                "build/tmp/.cache/expanded/zip_1/META-INF",
+                "build/tmp/expanded/META-INF",
+                &["pom.xml"],
+                Protection::ProjectManifest,
+            ),
+        ] {
+            for name in part {
+                write(&output.join(known).join(name), "");
+            }
+            assert!(matches!(measured(), Bytes(_)), "{known}");
+            for name in part {
+                write(&output.join(other).join(name), "");
+            }
+            assert_eq!(measured(), Protected(reason), "{other}");
+            fs::remove_dir_all(&output).unwrap();
         }
     }
 }
