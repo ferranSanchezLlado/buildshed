@@ -40,8 +40,9 @@ pub(super) fn build_cache(ctx: &Context<'_>) -> Option<Match> {
     let readme = "README=This directory holds cached build artifacts from the Go build system.\n";
     let project = owner(ctx.parent, ctx.scope, &["go.mod"])?;
     let known = |name: &str| {
-        let files = ["README", "trim.txt", "testexpire.txt", "log.txt", "fuzz"];
-        files.contains(&name) || lower_hex(name.as_bytes(), 2)
+        let old = ["README", "trim.txt", "testexpire.txt", "log.txt", "fuzz"];
+        let since_1_28 = ["size.txt", "cache.log", "cache.1.log", "cache.2.log"];
+        old.contains(&name) || since_1_28.contains(&name) || lower_hex(name.as_bytes(), 2)
     };
     let found = !is_home(project)
         && all(ctx.output, &[readme, "trim.txt", "00/", "ff/"])
@@ -168,6 +169,8 @@ fn a_build_cache_inside_a_module_goes_without_fuzzing_inputs() {
     assert_eq!(found(), None);
     let readme = "This directory holds cached build artifacts from the Go build system.\n";
     fs::write(output.join("README"), readme).unwrap();
+    assert_eq!(found(), Some(None));
+    fs::write(output.join("cache.log"), "").unwrap();
     assert_eq!(found(), Some(None));
     fs::create_dir(output.join("golangci-lint")).unwrap();
     assert_eq!(found(), None);
