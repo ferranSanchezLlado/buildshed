@@ -84,7 +84,7 @@ Jekyll, Bootsnap, PHPUnit, Parcel, build_runner and `flutter test`, is in
 
 | `--only` | Covers |
 |---|---|
-| `cargo` | `target/`, a configured target directory, or the intermediate cache of a split build. Without an ordinary build, also a tagged target directory within `target/`, such as `llvm-cov-target/` or that of `cargo fuzz coverage`, which only the same tool brings back. Stays if `deploy/` holds the `*-keypair.json` of a Solana program |
+| `cargo` | `target/`, a configured target directory, or the intermediate cache of a split build. Without an ordinary build, also a tagged target directory within `target/`, such as `llvm-cov-target/` or that of `cargo fuzz coverage`, which only the same tool brings back. Stays if `deploy/` holds the `*-keypair.json` of a Solana program, and with what `cargo test-fuzz` keeps (`corpus/`, `afl/output/`) |
 | `dart` | `.dart_tool/`, also of workspace members, Flutter `build/`, build_runner and Flutter test caches |
 | `go` | Programs built from the module they are in, and `vendor/`, but not those of Go itself. A module cache (`pkg/mod/`) stays, contents included |
 | `java`, `ninja`, `object`, `scons`, `typescript` | Individual generated files (`.class`, Ninja logs, objects, `.sconsign.dblite`, `.tsbuildinfo`) |

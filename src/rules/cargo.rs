@@ -13,7 +13,7 @@ use std::{
 };
 
 use super::{
-    Context, Match, directory, file, marker, owner, plain_relative, python::has_valid_tag,
+    Context, Match, any, directory, file, marker, owner, plain_relative, python::has_valid_tag,
     read_text,
 };
 use crate::protection::Protection;
@@ -62,7 +62,13 @@ pub(super) fn recognize(ctx: &Context<'_>) -> Option<Match> {
     // Solana's tools write a random one if there is none, and it is the address of the
     // program. `anchor clean` keeps it, too.
     let key = marker(ctx.output, "deploy/*-keypair.json");
-    (expected == ctx.output).then(|| Match::build(hint).protected_if(key, Protection::SecretKey))
+    // What test-fuzz found, and the calls it recorded, with or without `target/` around it.
+    let inputs = ["corpus/", "afl/output/", "output/*/default/crashes/"];
+    (expected == ctx.output).then(|| {
+        Match::build(hint)
+            .protected_if(any(ctx.output, &inputs), Protection::LocalData)
+            .protected_if(key, Protection::SecretKey)
+    })
 }
 
 /// Detects Cargo's own bookkeeping: rustc metadata or one complete profile.
@@ -159,6 +165,19 @@ mod tests {
         assert_eq!(kept(), None);
         fs::write(target.join("deploy/demo-keypair.json"), "[1]").unwrap();
         assert_eq!(kept(), Some(Protection::SecretKey));
+        fs::remove_dir_all(target.join("deploy")).unwrap();
+        for (path, reason) in [
+            ("corpus/demo::parse", Some(Protection::LocalData)),
+            (
+                "afl/output/demo::parse/default/crashes",
+                Some(Protection::LocalData),
+            ),
+        ] {
+            let path = target.join(path);
+            fs::create_dir_all(&path).unwrap();
+            assert_eq!(kept(), reason, "{path:?}");
+            fs::remove_dir_all(path).unwrap();
+        }
 
         // A complete profile is still not evidence without the manifest.
         assert!(context().unwrap().is_some());
