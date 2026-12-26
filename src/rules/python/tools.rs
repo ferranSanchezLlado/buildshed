@@ -1,9 +1,10 @@
-//! Environments that tox and Snakemake name themselves; a container or generic
-//! virtualenv is insufficient.
+//! Environments that tox and Snakemake name themselves, where a container or generic
+//! virtualenv is insufficient, and the build
+//! directory of PyInstaller.
 use crate::{
     fs::read_regular,
     protection::Protection,
-    rules::{Context, Match, any, file, read_json},
+    rules::{Context, Match, all, any, file, read_json},
 };
 use md5::{Digest, Md5};
 use std::path::Path;
@@ -37,6 +38,20 @@ fn configures_tox(project: &Path) -> bool {
                 .and_then(|tool| tool.get("tox"))
                 .is_some_and(toml::Value::is_table)
         })
+}
+
+/// Matches PyInstaller's `build/NAME`, for the `NAME.spec` beside `build`: its report on
+/// that program's modules, which it writes last, names it too. The program is in `dist`.
+pub(crate) fn pyinstaller(ctx: &Context<'_>) -> Option<Match> {
+    let project = ctx.project(&["build"])?;
+    let name = ctx.name;
+    let markers = [
+        &format!("warn-{name}.txt=\nThis file lists modules PyInstaller was not able to find."),
+        &format!("xref-{name}.html"),
+        "Analysis-00.toc",
+    ];
+    (file(project, &format!("{name}.spec")) && all(ctx.output, &markers))
+        .then(|| Match::build("rerun PyInstaller with the .spec file"))
 }
 
 /// Matches `.snakemake/conda/HASH_`, which Snakemake installed from `HASH_.yaml`.

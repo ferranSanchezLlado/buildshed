@@ -2,7 +2,7 @@
 //! The CLI integration verifies the externally visible candidate behavior.
 use crate::common::{candidates, clean, write};
 use md5::{Digest, Md5};
-use std::fs;
+use std::{fs, path::Path};
 use tempfile::tempdir;
 
 fn tox_info(path: &std::path::Path, value: &str) {
@@ -125,4 +125,23 @@ fn snakemake_environments_must_match_their_name_and_place() {
     install("dependencies: [sqlite]\n", "");
     fs::rename(&project, &moved).unwrap();
     assert!(candidates(&moved).is_empty());
+}
+
+#[test]
+fn pyinstaller_builds_go_with_the_spec_file_of_their_name() {
+    let temp = tempdir().unwrap();
+    let root = temp.path();
+    let build = root.join("build/app");
+    write(&build.join("xref-app.html"), "");
+    write(&build.join("Analysis-00.toc"), "");
+    let warnings = build.join("warn-app.txt");
+    let text = "\nThis file lists modules PyInstaller was not able to find. This";
+    write(&warnings, text);
+    write(&root.join("dist/app"), "");
+    write(&root.join("other.spec"), "");
+    assert!(candidates(root).is_empty());
+    write(&root.join("app.spec"), "");
+    assert_eq!(candidates(root), [Path::new("build/app")]);
+    write(&warnings, "");
+    assert!(candidates(root).is_empty());
 }

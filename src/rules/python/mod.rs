@@ -30,7 +30,7 @@ pub(super) fn recognize(ctx: &Context<'_>) -> crate::Result<Option<Match>> {
         }
         ".ruff_cache"
             if has_valid_tag(ctx.output)?
-                // Before 0.4, only the configuration tells that it is Ruff's.
+                // Before 0.3, only the configuration tells that it is Ruff's.
                 && (marker(ctx.output, ".gitignore=# Automatically created by ruff.")
                     || any(
                         ctx.parent,

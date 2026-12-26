@@ -62,7 +62,7 @@ tox and nox accept only environments that they made themselves, so for theirs
 | Candidate | Evidence |
 |---|---|
 | `.mypy_cache/` | The `CACHEDIR.TAG` says that mypy made it |
-| `.ruff_cache/` | `CACHEDIR.TAG`, and a `.gitignore` that says that Ruff made it. Ruff before 0.4 did not write that: then a `pyproject.toml`, `setup.cfg`, `ruff.toml` or `.ruff.toml` beside it |
+| `.ruff_cache/` | `CACHEDIR.TAG`, and a `.gitignore` that says that Ruff made it. Ruff before 0.3 did not write that: then a `pyproject.toml`, `setup.cfg`, `ruff.toml` or `.ruff.toml` beside it |
 | `.pytest_cache/` | `CACHEDIR.TAG` and pytest's `README.md` |
 
 `.hypothesis/` stays: it holds the failing examples that Hypothesis found.

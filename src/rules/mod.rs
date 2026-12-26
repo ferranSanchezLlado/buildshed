@@ -641,6 +641,7 @@ const RULES: &[(&str, Rule)] = &[
         "snakemake",
         Rule::Holding(&["conda-meta"], python::tools::snakemake),
     ),
+    ("pyinstaller", Rule::Check(python::tools::pyinstaller)),
     // After Pixi and Snakemake, whose environments are Conda's too.
     ("python", Rule::Holding(&["conda-meta"], python::conda)),
     ("sphinx", Rule::Check(sphinx::recognize)),
