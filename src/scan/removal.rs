@@ -1,14 +1,15 @@
 //! Whether a recognized directory may be removed, and its removal.
 //!
-//! Discovery calls [`inspect`]; cleanup calls [`Removal::revalidate`], which
-//! repeats the same checks on the live tree, and then [`remove_tree`]. A
-//! repository state that cannot be verified protects the candidate.
+//! [`inspect`] is the only definition of eligibility. Discovery calls it, and
+//! cleanup calls it again on the live tree through [`Removal::revalidate`],
+//! which accepts only the same answer, and then [`remove_tree`]. A repository
+//! state that cannot be verified protects the candidate.
 
 use crate::protection::{self, Cutoff, Protection};
 use crate::{
     Result,
     fs::{
-        contains_working_directory,
+        Identity, contains_working_directory,
         list::Entry,
         tree::{Measurement, TreeKind, tree_size},
         unreadable,
@@ -28,14 +29,18 @@ pub(crate) enum Decision {
 }
 
 /// A recognized, measured output, kept so cleanup can confirm nothing changed.
+#[derive(PartialEq)]
 pub(crate) struct Removal {
     /// Logical bytes measured during discovery.
     pub(crate) bytes: u64,
     rule: rules::Recognized,
+    /// Detects a directory replaced after discovery.
+    identity: Identity,
 }
 
 /// Recognize `path`, then check protection and measure it if `tools` selects it.
-/// `entries` lists `path`, unless it could not be read.
+/// `entries` lists `path`, unless it could not be read. Discovery goes on past a
+/// repository that cannot be queried, which protects; cleanup is `strict` and fails.
 pub(crate) fn inspect(
     root: &Path,
     path: &Path,
@@ -43,6 +48,7 @@ pub(crate) fn inspect(
     verified: &vcs::VerifiedWorktrees,
     tools: &ToolFilter,
     cutoff: Cutoff,
+    strict: bool,
 ) -> Result<Decision> {
     let rule = match rules::recognize_listed(path, root, entries) {
         Ok(Some(rule)) => rule,
@@ -63,15 +69,23 @@ pub(crate) fn inspect(
     if contains_working_directory(path)? {
         return Ok(Decision::Protected(Protection::WorkingDirectory));
     }
-    if let Some(reason) = verified.protection_during_scan(path) {
+    let kept = if strict {
+        verified.protection(path)?
+    } else {
+        verified.protection_during_scan(path)
+    };
+    if let Some(reason) = kept {
         return Ok(Decision::Protected(reason));
     }
+    // Read before the tree, so that a directory put in its place later differs.
+    let identity = Identity::from_metadata(&path.symlink_metadata()?);
     Ok(match tree_size(path, tree_kind(&rule))? {
         Measurement::Bytes(size) => match protection::staleness(size.newest, cutoff) {
             Some(reason) => Decision::Protected(reason),
             None => Decision::Eligible(Removal {
                 bytes: size.bytes,
                 rule,
+                identity,
             }),
         },
         Measurement::Protected(reason) => Decision::Protected(reason),
@@ -96,11 +110,12 @@ impl Removal {
         self.rule.rule.first
     }
 
-    /// Check `path` again on the live tree. `verified` must not date from
-    /// discovery, whose Git state may be out of date.
+    /// [`inspect`] `path` again on the live tree, and accept only the answer that
+    /// discovery got. `verified` must not date from discovery, whose Git state
+    /// may be out of date.
     ///
     /// # Errors
-    /// Fails if the rule, VCS protection, size, or age changed.
+    /// Fails if the directory, its rule, VCS protection, size, or age changed.
     pub(crate) fn revalidate(
         &self,
         root: &Path,
@@ -108,27 +123,11 @@ impl Removal {
         verified: &vcs::VerifiedWorktrees,
         cutoff: Cutoff,
     ) -> Result<()> {
-        let changed = || format!("candidate changed or is no longer eligible: {path:?}");
-        if contains_working_directory(path)?
-            || rules::recognize(path, root)?.as_ref() != Some(&self.rule)
-        {
-            return Err(changed().into());
+        match inspect(root, path, None, verified, &ToolFilter::All, cutoff, true)? {
+            Decision::Eligible(now) if now == *self => Ok(()),
+            Decision::Protected(reason) => Err(format!("{path:?}: {reason}").into()),
+            _ => Err(format!("candidate changed or is no longer eligible: {path:?}").into()),
         }
-        let refused = |reason| Err(format!("{path:?}: {reason}").into());
-        if let Some(reason) = verified.protection(path)? {
-            return refused(reason);
-        }
-        let size = match tree_size(path, tree_kind(&self.rule))? {
-            Measurement::Bytes(size) => size,
-            Measurement::Protected(reason) => return refused(reason),
-        };
-        if let Some(reason) = protection::staleness(size.newest, cutoff) {
-            return refused(reason);
-        }
-        if size.bytes != self.bytes {
-            return Err(changed().into());
-        }
-        Ok(())
     }
 }
 

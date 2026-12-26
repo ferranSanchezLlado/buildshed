@@ -323,17 +323,12 @@ impl Walker<'_> {
                 &self.verified,
                 self.tools,
                 self.scope.cutoff,
+                false,
             )?;
             match decision {
                 Decision::Eligible(removal) => {
-                    let item = DirectoryCandidate {
-                        path: self.relative(path)?,
-                        identity: Identity::from_metadata(
-                            &path.symlink_metadata().map_err(at(path))?,
-                        ),
-                        removal,
-                    };
-                    let candidate = Candidate::Directory(item);
+                    let path = self.relative(path)?;
+                    let candidate = Candidate::Directory(DirectoryCandidate { path, removal });
                     return Ok(vec![Found::Finding(Finding::Candidate(candidate))]);
                 }
                 // A recognized output is generated content: whether it is kept

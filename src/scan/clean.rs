@@ -7,8 +7,8 @@
 //!                   Git metadata, and recognized outputs; a linked worktree
 //!                   on it still registered to the same owner, and not locked
 //!  worktree         still registered, clean, and inactive (Measured::remove)
-//!  directory        not a checkout; same identity, rule, VCS status, size,
-//!                   and age (Removal::revalidate)
+//!  directory        not a checkout; inspected again as in discovery, with the
+//!                   same identity, rule and size (Removal::revalidate)
 //!  file             same identity, size, and rule; not recent; not protected
 //!  compression      same stamp; neither name protected, before the archive gets
 //!                   its name and again before the source goes
@@ -298,9 +298,6 @@ impl Plan {
         let path = scope.recheck(&item.path, RouteTarget::Directory)?;
         if vcs::opaque_checkout(&path)? {
             return Err(format!("candidate is a Git checkout: {path:?}").into());
-        }
-        if Identity::from_metadata(&path.symlink_metadata()?) != item.identity {
-            return Err(format!("candidate directory changed: {path:?}").into());
         }
         item.removal
             .revalidate(&scope.root, &path, verified, scope.cutoff)?;

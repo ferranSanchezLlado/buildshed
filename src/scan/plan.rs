@@ -39,8 +39,6 @@ pub(super) enum Candidate {
 pub(super) struct DirectoryCandidate {
     pub(super) path: RelativePath,
     pub(super) removal: Removal,
-    /// Detects a directory replaced after discovery.
-    pub(super) identity: Identity,
 }
 
 pub(super) struct FileCandidate {
