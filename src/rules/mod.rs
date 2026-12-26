@@ -369,9 +369,12 @@ fn plain_relative(path: &Path) -> bool {
 }
 
 /// `path` as tools write it: on Windows, scanned paths are verbatim (`\\?\C:\…`).
-fn plain(path: &Path) -> &Path {
+pub(crate) fn plain(path: &Path) -> &Path {
     path.to_str()
+        .filter(|_| cfg!(windows))
         .and_then(|path| path.strip_prefix(r"\\?\"))
+        // The rest of a network path, `\\?\UNC\…`, is not one.
+        .filter(|path| !path.starts_with(r"UNC\"))
         .map_or(path, Path::new)
 }
 

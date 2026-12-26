@@ -1,7 +1,7 @@
 //! The commands that `restore` prints for the user to run. Their paths come from an
 //! untrusted log or tree, so what cannot be quoted is only described.
 
-use crate::fs::present;
+use crate::{fs::present, rules::plain};
 use std::{ffi::OsStr, path::Path};
 
 /// How to use the log in `root`.
@@ -73,8 +73,9 @@ pub(crate) fn reinstall(
 }
 
 /// `text` as one literal argument for the shell of this system: PowerShell on Windows.
+/// Git refuses verbatim paths there.
 fn quoted(text: impl AsRef<OsStr>) -> Option<String> {
-    quote(text.as_ref().to_str()?, cfg!(windows))
+    quote(plain(Path::new(&text)).to_str()?, cfg!(windows))
 }
 
 /// [`quoted`], unless `text` holds characters that change how a terminal shows the
@@ -95,6 +96,17 @@ fn quote(text: &str, powershell: bool) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::quote;
+
+    #[cfg(windows)]
+    #[test]
+    fn git_gets_no_verbatim_path() {
+        for (path, shown) in [
+            (r"\\?\C:\a b", r"'C:\a b'"),
+            (r"\\?\UNC\server\a", r"'\\?\UNC\server\a'"),
+        ] {
+            assert_eq!(super::quoted(path).as_deref(), Some(shown));
+        }
+    }
 
     #[test]
     fn a_quoted_argument_is_literal_or_refused() {
