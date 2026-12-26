@@ -2,7 +2,8 @@
 //! failed test.
 use super::{Context, Match, any, begins_with, file, file::read_prefix, marker, read_text};
 use crate::{fs::holds_only, protection::Protection};
-use std::{fs, path::Path};
+use rayon::prelude::*;
+use std::{fs, io, path::Path};
 
 const HARDHAT: &[&str] = &[
     "hardhat.config.ts",
@@ -71,14 +72,13 @@ fn foundry(ctx: &Context<'_>, key: &str, default: &str) -> bool {
 }
 
 /// Whether `written` holds for every file below `dir`, and nothing else is there.
-fn all_files(dir: &Path, written: &dyn Fn(&Path) -> bool) -> bool {
-    fs::read_dir(dir).is_ok_and(|mut entries| {
-        entries.all(|entry| {
-            entry.is_ok_and(|entry| {
-                let path = entry.path();
-                entry.file_type().is_ok_and(|kind| {
-                    kind.is_dir() && all_files(&path, written) || kind.is_file() && written(&path)
-                })
+fn all_files(dir: &Path, written: &(dyn Fn(&Path) -> bool + Sync)) -> bool {
+    let entries = fs::read_dir(dir).and_then(Iterator::collect::<io::Result<Vec<_>>>);
+    entries.is_ok_and(|entries| {
+        entries.par_iter().all(|entry| {
+            let path = entry.path();
+            entry.file_type().is_ok_and(|kind| {
+                kind.is_dir() && all_files(&path, written) || kind.is_file() && written(&path)
             })
         })
     })
