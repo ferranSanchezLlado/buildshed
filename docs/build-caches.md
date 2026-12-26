@@ -94,7 +94,7 @@ Jekyll, Bootsnap, PHPUnit, Parcel, build_runner and `flutter test`, is in
 |---|---|
 | `cargo` | `target/`, any other target directory that Cargo created, such as `target-wasm/`, or the intermediate cache of a split build. Without an ordinary build, also one within `target/`, such as `llvm-cov-target/` or that of `cargo fuzz coverage`, which only the same tool brings back. Stays if `deploy/` holds the `*-keypair.json` of a Solana program, and with what `cargo test-fuzz` keeps (`corpus/`, `afl/output/`) |
 | `dart` | `.dart_tool/`, also of workspace members, Flutter `build/`, build_runner and Flutter test caches |
-| `go` | Programs built from the module they are in, and `vendor/`, but not those of Go itself. A module cache (`pkg/mod/`) stays, contents included |
+| `go` | Programs built from the module they are in, a build cache (`GOCACHE`) below its `go.mod` unless it holds inputs that fuzzing found, and `vendor/`, but not those of Go itself. A module cache (`pkg/mod/`) stays, contents included |
 | `java`, `ninja`, `object`, `scons`, `typescript` | Individual generated files (`.class`, Ninja logs, objects, `.sconsign.dblite`, `.tsbuildinfo`) |
 | `node` | `node_modules/` (npm, pnpm, Bun, Deno, and Yarn including `nodeLinker: pnpm` since 4.17), project npm and Yarn caches and pnpm stores, Turborepo, Angular, Parcel, Next.js, Vite and bundler caches, and the outputs of web frameworks and monorepo tools above |
 | `php` | Composer `vendor/`, the PHPUnit cache and Symfony's |

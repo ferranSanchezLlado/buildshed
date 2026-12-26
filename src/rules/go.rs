@@ -1,5 +1,7 @@
 //! Go's vendored dependencies, its module cache, and programs it built.
-use super::{Context, Match, all, directory, file, file::Hint, holds, layout, owner, read_text};
+use super::{
+    Context, Match, all, directory, file, file::Hint, holds, is_home, layout, owner, read_text,
+};
 use crate::protection::Protection;
 use std::{
     fs::File,
@@ -30,6 +32,16 @@ pub(super) fn is_module_cache(dir: &Path) -> bool {
 pub(super) fn module_cache(ctx: &Context<'_>) -> Option<Match> {
     is_module_cache(ctx.output)
         .then(|| Match::cache("go mod download").protected(Protection::InstalledPackage))
+}
+
+/// Matches the build cache of a `GOCACHE` inside a project, but not the user's own. What
+/// fuzzing found is in `fuzz/`.
+pub(super) fn build_cache(ctx: &Context<'_>) -> Option<Match> {
+    let readme = "README=This directory holds cached build artifacts from the Go build system.\n";
+    let project = owner(ctx.parent, ctx.scope, &["go.mod"])?;
+    let found = !is_home(project) && all(ctx.output, &[readme, "trim.txt", "00/", "ff/"]);
+    let inputs = directory(ctx.output, "fuzz");
+    found.then(|| Match::cache("go build").protected_if(inputs, Protection::LocalData))
 }
 
 /// Where releases are kept, such as those of GoReleaser.
@@ -133,4 +145,26 @@ fn build_record(file: &File) -> Option<u64> {
     let name = b"__go_buildinfo\0";
     let at = commands.windows(name.len()).position(|part| part == name)?;
     number(32 + at as u64 + 48, 4)
+}
+
+#[test]
+fn a_build_cache_inside_a_module_goes_without_fuzzing_inputs() {
+    use crate::rules::tests::matched;
+    use std::fs;
+    let root = tempfile::tempdir().unwrap();
+    let output = root.path().join(".gocache");
+    let found = || matched(&output, root.path()).map(|rule| rule.protection);
+    fs::create_dir_all(output.join("00")).unwrap();
+    fs::create_dir(output.join("ff")).unwrap();
+    fs::write(output.join("trim.txt"), "1798284598").unwrap();
+    fs::write(output.join("README"), "Mine").unwrap();
+    fs::write(root.path().join("go.mod"), "").unwrap();
+    assert_eq!(found(), None);
+    let readme = "This directory holds cached build artifacts from the Go build system.\n";
+    fs::write(output.join("README"), readme).unwrap();
+    assert_eq!(found(), Some(None));
+    fs::create_dir(output.join("fuzz")).unwrap();
+    assert_eq!(found(), Some(Some(Protection::LocalData)));
+    fs::remove_file(root.path().join("go.mod")).unwrap();
+    assert_eq!(found(), None);
 }
