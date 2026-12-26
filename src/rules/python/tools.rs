@@ -15,10 +15,13 @@ pub(crate) fn recognize(ctx: &Context<'_>) -> Option<Match> {
         return None;
     }
     let value = read_json(&ctx.output.join(".tox-info.json"), 16 * 1024)?;
-    // tox's virtualenv runner records its interpreter; tox-uv's runner does not.
+    // tox's virtualenvs, also `.pkg` to build the project, record their interpreter;
+    // those of tox-uv do not.
     let runner = match value["ToxEnv"]["type"].as_str()? {
-        "VirtualEnvRunner" => value["Python"]["executable"].is_string(),
-        "UvVenvRunner" => true,
+        "VirtualEnvRunner" | "Pep517VirtualEnvPackager" => {
+            value["Python"]["executable"].is_string()
+        }
+        "UvVenvRunner" | "UvVenvPep517Packager" => true,
         _ => false,
     };
     (runner && value["ToxEnv"]["name"].as_str() == Some(ctx.name))
