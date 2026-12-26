@@ -613,6 +613,18 @@ const RULES: &[(&str, Rule)] = &[
     ("vcpkg", Rule::Check(native::vcpkg::recognize)),
     ("verilator", Rule::Check(native::verilator::recognize)),
     ("clangd", Rule::Check(table::clangd)),
+    (
+        "mdbook",
+        Rule::build(
+            "book",
+            &["book.toml"],
+            &[
+                ".nojekyll=This file makes sure that Github Pages doesn't process mdBook's output.",
+                "index.html",
+            ],
+            "mdbook build",
+        ),
+    ),
     ("cocoapods", Rule::Check(cocoapods::recognize)),
     ("pixi", Rule::Check(pixi::recognize)),
     (
@@ -846,7 +858,7 @@ const PROJECT_MANIFESTS: &[&str] = &[
     "pixi.toml",
     "platformio.ini",
     "vcpkg.json",
-    // PureScript, shadow-cljs, fpm, ReScript, Gleam, Elm. Mill copies its own into `out/`.
+    // PureScript, shadow-cljs, fpm, ReScript, Gleam, Elm, mdBook. Mill copies its own into `out/`.
     "spago.yaml",
     "spago.dhall",
     "shadow-cljs.edn",
@@ -855,6 +867,7 @@ const PROJECT_MANIFESTS: &[&str] = &[
     "bsconfig.json",
     "gleam.toml",
     "elm.json",
+    "book.toml",
     // Snakemake, Godot, Unity, Serverless Framework
     "Snakefile",
     "project.godot",
