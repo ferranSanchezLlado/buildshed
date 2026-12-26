@@ -222,7 +222,7 @@ pub(crate) fn recognize(ctx: &Context<'_>) -> crate::Result<Option<Match>> {
     }
     let bun = file(parent, "bun.lock") && directory(output, ".bun/node_modules");
     if bun && bun_install(output)? {
-        return Ok(Some(Match::cache("bun install --frozen-lockfile")));
+        return Ok(Some(install("bun install --frozen-lockfile", output)));
     }
     let locked = INSTALLS.iter().any(|(lockfile, ..)| file(parent, lockfile))
         || any(parent, &["bun.lock", "bun.lockb"]);
@@ -360,7 +360,11 @@ fn relative(project: &Path, path: &Path) -> Option<String> {
 fn install(hint: &'static str, modules: &Path) -> Match {
     // `pnpm patch` unpacks the package to edit here until `patch-commit`.
     let patching = directory(modules, ".pnpm_patches");
-    Match::cache(hint).protected_if(patching, Protection::UnexpectedEntry)
+    // The results that Evalite got from language models, which cost money.
+    let results = directory(modules, ".evalite");
+    Match::cache(hint)
+        .protected_if(results, Protection::LocalData)
+        .protected_if(patching, Protection::UnexpectedEntry)
 }
 
 /// Returns the command that restores the `node_modules` of a workspace member, if the
@@ -651,6 +655,8 @@ mod tests {
         assert_eq!(protection(), None);
         fs::create_dir_all(output.join(".pnpm_patches/is-odd@3.0.1")).unwrap();
         assert_eq!(protection(), Some(Protection::UnexpectedEntry));
+        fs::rename(output.join(".pnpm_patches"), output.join(".evalite")).unwrap();
+        assert_eq!(protection(), Some(Protection::LocalData));
     }
 
     #[test]

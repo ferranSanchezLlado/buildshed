@@ -30,6 +30,9 @@ An unfinished `pnpm patch` keeps `node_modules`. `bun patch` leaves nothing to
 tell it by, so run `bun patch --commit` before the edits are older than
 `--older-than`, or add a `.buildshedkeep`.
 
+Evalite's results in `node_modules/.evalite/` keep it, too: they are its only record of what
+the language models answered.
+
 ### An npm install without a lockfile
 
 Then only `node_modules/.package-lock.json`, npm's own record, knows the installed
