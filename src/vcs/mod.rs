@@ -326,7 +326,8 @@ fn ignored(ignore: &mut Option<IgnoreProcess>, root: &Path, relative: &OsStr) ->
         let mut path = relative.to_owned();
         path.push("/");
         path.push(entry?.file_name());
-        bytes += path.len();
+        // With `./` before it and a NUL after.
+        bytes += path.len() + 3;
         paths.push(path);
         if bytes >= QUERY_BYTES {
             if !all_ignored(ignore, root, &paths)? {
