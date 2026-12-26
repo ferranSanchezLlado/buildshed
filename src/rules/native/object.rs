@@ -48,7 +48,7 @@ pub(crate) fn generated_object(path: &Path, scope: &Path) -> bool {
         else {
             continue;
         };
-        return literal_make_rule(&makefile, owner, path) || recorded_source(owner, path);
+        return recorded_source(owner, path) || literal_make_rule(&makefile, owner, path);
     }
     false
 }
