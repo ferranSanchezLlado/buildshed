@@ -233,13 +233,12 @@ pub(crate) fn check_root_boundary(dir: &Path) -> io::Result<bool> {
     Ok(EntryMetadata::read_child(dir, &parent, EntryKind::is_dir)?.is_some())
 }
 
-/// Reports whether the working directory lies inside `dir`.
+/// Reports whether the working directory lies inside `dir`, which must be canonical.
 ///
-/// Compares physical paths: either may have been reached through a symlink,
-/// or carry a Windows extended-length prefix.
+/// Compares physical paths: the working directory may have been reached through a
+/// symlink, or lack the Windows extended-length prefix.
 pub(crate) fn contains_working_directory(dir: &Path) -> io::Result<bool> {
-    let cwd = std::env::current_dir()?.canonicalize()?;
-    Ok(cwd.starts_with(dir.canonicalize()?))
+    Ok(std::env::current_dir()?.canonicalize()?.starts_with(dir))
 }
 
 /// Reports whether `path` is spelled exactly as its canonical physical path.
