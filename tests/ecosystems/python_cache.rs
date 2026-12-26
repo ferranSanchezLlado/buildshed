@@ -1,4 +1,4 @@
-use crate::common::{buildshed, clean, ok, run_ok};
+use crate::common::{buildshed, candidates, clean, ok, run_ok, write};
 use std::{fs, path::Path};
 use tempfile::tempdir;
 
@@ -34,4 +34,22 @@ fn cli_scans_and_removes_only_real_pip_cache_entry() {
     assert!(!entry.exists());
     assert!(root.join("pyproject.toml").exists());
     assert!(Path::new("tests/fixtures/pip-wheel.whl").exists());
+}
+
+#[test]
+fn mypy_and_ruff_sign_their_caches() {
+    let temp = tempdir().unwrap();
+    let root = temp.path();
+    let tag = "Signature: 8a477f597d28d172789f06886806bc55";
+    write(&root.join(".ruff_cache/CACHEDIR.TAG"), tag);
+    write(&root.join(".mypy_cache/CACHEDIR.TAG"), tag);
+    assert!(candidates(root).is_empty());
+    let text = "# Automatically created by ruff.\n*\n";
+    write(&root.join(".ruff_cache/.gitignore"), text);
+    let text = "# This file is a cache directory tag automatically created by mypy.";
+    write(
+        &root.join(".mypy_cache/CACHEDIR.TAG"),
+        format!("{tag}\n{text}\n"),
+    );
+    assert_eq!(candidates(root).len(), 2);
 }

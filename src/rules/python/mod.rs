@@ -6,7 +6,7 @@ pub(super) mod cache;
 pub(super) mod pre_commit;
 pub(super) mod tools;
 
-use super::{Context, Match, any, digits, file, read_text};
+use super::{Context, Match, any, digits, file, marker, read_text};
 use crate::protection::Protection;
 use std::{fs, io::Read, path::Path};
 
@@ -20,20 +20,22 @@ pub(super) fn recognize(ctx: &Context<'_>) -> crate::Result<Option<Match>> {
         }
         "__pycache__" => bytecode(ctx)?,
         ".mypy_cache"
-            if has_valid_tag(ctx.output)?
-                && any(
-                    ctx.parent,
-                    &["pyproject.toml", "setup.cfg", "mypy.ini", ".mypy.ini"],
-                ) =>
+            if marker(
+                ctx.output,
+                "CACHEDIR.TAG=Signature: 8a477f597d28d172789f06886806bc55\n\
+                 # This file is a cache directory tag automatically created by mypy.",
+            ) =>
         {
             Some(Match::build("rerun mypy to recreate its cache"))
         }
         ".ruff_cache"
             if has_valid_tag(ctx.output)?
-                && any(
-                    ctx.parent,
-                    &["pyproject.toml", "setup.cfg", "ruff.toml", ".ruff.toml"],
-                ) =>
+                // Before 0.4, only the configuration tells that it is Ruff's.
+                && (marker(ctx.output, ".gitignore=# Automatically created by ruff.")
+                    || any(
+                        ctx.parent,
+                        &["pyproject.toml", "setup.cfg", "ruff.toml", ".ruff.toml"],
+                    )) =>
         {
             Some(Match::build("rerun Ruff to recreate its cache"))
         }
