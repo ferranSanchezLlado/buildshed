@@ -1,8 +1,8 @@
 //! What Node.js frameworks, bundlers and task runners build and cache.
 use crate::protection::Protection;
 use crate::rules::{
-    Context, Match, all, any, directory, file, holds, holds_only, layout, lower_hex, read_json,
-    read_text,
+    Context, Match, all, any, directory, file, holds, holds_only, layout, lower_hex, owner,
+    read_json, read_text,
 };
 use serde_json::Value;
 use std::{ffi::OsStr, fs, io, path::Path};
@@ -188,8 +188,7 @@ fn electron_builder(ctx: &Context<'_>) -> bool {
             ctx.output,
             &["LICENSE.electron.txt", "resources.pak", "resources/"],
         )
-        && ctx
-            .project(&["*"])
+        && owner(ctx.parent, ctx.scope, &["package.json"])
             .is_some_and(|project| package_has_dependency(project, "electron-builder"))
 }
 

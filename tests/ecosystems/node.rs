@@ -342,6 +342,11 @@ fn an_unpacked_electron_application_goes_but_not_its_installer() {
     let manifest = r#"{"devDependencies": {"electron-builder": "^26"}}"#;
     write(&root.join("package.json"), manifest);
     assert_eq!(candidates(root), [Path::new("dist/linux-unpacked")]);
+    fs::create_dir(root.join("release")).unwrap();
+    fs::rename(root.join("dist"), root.join("release/build")).unwrap();
+    let nested = Path::new("release/build/linux-unpacked");
+    assert_eq!(candidates(root), [nested]);
+    fs::rename(root.join("release/build"), root.join("dist")).unwrap();
     // The installer is of an older version, or there is none.
     let installer = root.join("dist/app.AppImage");
     set_modified(&installer, SystemTime::UNIX_EPOCH);
