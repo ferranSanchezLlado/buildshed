@@ -167,12 +167,13 @@ fn incompressible(file: &mut File, length: u64) -> io::Result<bool> {
         return Ok(false);
     }
     let (mut sample, mut saved) = (vec![0; SAMPLE], 0);
+    let mut compressor = zstd::bulk::Compressor::new(1)?;
     for i in 0..SAMPLES {
         file.seek(SeekFrom::Start(
             (length - SAMPLE as u64) / (SAMPLES - 1) * i,
         ))?;
         file.read_exact(&mut sample)?;
-        saved += SAMPLE.saturating_sub(zstd::bulk::compress(&sample, 1)?.len());
+        saved += SAMPLE.saturating_sub(compressor.compress(&sample)?.len());
         if saved > SAMPLES as usize * SAMPLE / 200 {
             file.rewind()?;
             return Ok(false);
