@@ -41,8 +41,13 @@ fn hardhat_file(path: &Path) -> bool {
 
 /// Matches the `out` directory of Foundry: each file in it starts like those of `forge`.
 pub(super) fn foundry_out(ctx: &Context<'_>) -> Option<Match> {
-    let written =
-        |path: &Path| begins_with(path, br#"{"abi":["#) || begins_with(path, br#"{"id":""#);
+    // A contract in Yul has no ABI.
+    let starts = [r#"{"abi":["#, r#"{"abi":null,"#, r#"{"id":""#];
+    let written = |path: &Path| {
+        starts
+            .iter()
+            .any(|start| begins_with(path, start.as_bytes()))
+    };
     foundry(ctx, "out", "out").then(|| compiled("forge build", all_files(ctx.output, &written)))
 }
 

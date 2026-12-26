@@ -71,6 +71,10 @@ fn foundry_outputs_go_but_not_deployments_or_failed_inputs() {
     for out in ["out", "deployed"] {
         write(&root.join(out).join("build-info/a.json"), r#"{"id":"a"}"#);
         write(&root.join(out).join("A.sol/A.json"), r#"{"abi":[]}"#);
+        write(
+            &root.join(out).join("B.yul/B.json"),
+            r#"{"abi":null,"id":1}"#,
+        );
     }
     for cache in ["cache", "cache_forge"] {
         write(
