@@ -36,11 +36,31 @@ fn nested_project_gates_cover_build_outputs_but_not_dependency_or_env_dirs() {
         "Makefile",
         "makefile",
         "GNUmakefile",
+        "Snakefile",
+        "project.godot",
+        "ProjectVersion.txt",
+        "serverless.yml",
     ] {
         assert!(is_project_manifest(OsStr::new(name)), "{name}");
     }
     for name in ["README.md", "package-lock.json", "project.assets.json"] {
         assert!(!is_project_manifest(OsStr::new(name)), "{name}");
+    }
+}
+
+/// What a rule takes for a project must also protect that project in the output of
+/// another.
+#[test]
+fn every_manifest_in_the_table_marks_a_project() {
+    for (tool, rule) in super::RULES {
+        // Node projects have a `package.json`, and Mill copies its manifest to its output.
+        if let super::Rule::Entry(entry) = rule
+            && !["node", "mill"].contains(tool)
+        {
+            for manifest in entry.manifests {
+                assert!(is_project_manifest(OsStr::new(manifest)), "{manifest}");
+            }
+        }
     }
 }
 

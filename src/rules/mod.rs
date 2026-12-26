@@ -867,6 +867,10 @@ const PROJECT_MANIFESTS: &[&str] = &[
     "SConstruct",
     "build.xml",
     "wscript",
+    // Hpack for Stack, xmake, Buck2
+    "package.yaml",
+    "xmake.lua",
+    ".buckconfig",
     // JVM, CMake, Swift, Autoconf, Make
     "pom.xml",
     "build.gradle",
@@ -905,6 +909,12 @@ const PROJECT_MANIFESTS: &[&str] = &[
     "bsconfig.json",
     "gleam.toml",
     "elm.json",
+    // Snakemake, Godot, Unity, Serverless Framework
+    "Snakefile",
+    "project.godot",
+    "ProjectVersion.txt",
+    "serverless.yml",
+    "serverless.yaml",
 ];
 
 /// Reports whether a filename marks a project, including .NET and Cabal project files.
