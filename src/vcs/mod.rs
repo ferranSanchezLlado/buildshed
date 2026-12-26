@@ -60,6 +60,9 @@ pub(crate) const OTHER_VCS: [&str; 9] = [
     "_FOSSIL_",
 ];
 
+/// How many bytes of names Git is asked about at once, which fit into any pipe.
+const QUERY_BYTES: usize = 4096;
+
 /// Caches repository checks while discovering paths that may be modified.
 #[derive(Default)]
 pub(crate) struct VerifiedWorktrees {
@@ -304,31 +307,58 @@ fn ignored(ignore: &mut Option<IgnoreProcess>, root: &Path, relative: &OsStr) ->
     let Ok(entries) = std::fs::read_dir(root.join(relative)) else {
         return Ok(false);
     };
+    let (mut paths, mut bytes) = (Vec::new(), 0);
     for entry in entries {
         let mut path = relative.to_owned();
         path.push("/");
         path.push(entry?.file_name());
-        if query(ignore, root, &path)? != Some(true) {
-            return Ok(false);
+        bytes += path.len();
+        paths.push(path);
+        if bytes >= QUERY_BYTES {
+            if !all_ignored(ignore, root, &paths)? {
+                return Ok(false);
+            }
+            (paths, bytes) = (Vec::new(), 0);
         }
     }
-    Ok(true)
+    all_ignored(ignore, root, &paths)
 }
 
-/// Ask the worktree's reusable ignore stream; `None` if no pattern matches. A failed
-/// stream is an error and is discarded, so a later query starts a new one.
+fn all_ignored(
+    ignore: &mut Option<IgnoreProcess>,
+    root: &Path,
+    paths: &[OsString],
+) -> Result<bool> {
+    let paths: Vec<_> = paths.iter().map(OsString::as_os_str).collect();
+    let answers = query_all(ignore, root, &paths)?;
+    Ok(answers.iter().all(|answer| *answer == Some(true)))
+}
+
+/// Ask the worktree's reusable ignore stream about one path; `None` if no pattern matches.
 fn query(
     ignore: &mut Option<IgnoreProcess>,
     root: &Path,
     relative: &OsStr,
 ) -> Result<Option<bool>> {
-    let answer = ignore
-        .as_mut()
-        .and_then(|process| process.query(relative.as_encoded_bytes()));
-    if answer.is_none() {
+    Ok(query_all(ignore, root, &[relative])?[0])
+}
+
+/// [`query`] for several paths at once. A failed stream is an error and is discarded, so
+/// a later query starts a new one.
+fn query_all(
+    ignore: &mut Option<IgnoreProcess>,
+    root: &Path,
+    relative: &[&OsStr],
+) -> Result<Vec<Option<bool>>> {
+    let paths: Vec<_> = relative
+        .iter()
+        .map(|path| path.as_encoded_bytes())
+        .collect();
+    let answers = ignore.as_mut().and_then(|process| process.query(&paths));
+    if answers.is_none() {
         *ignore = None;
     }
-    answer.ok_or_else(|| format!("git check-ignore failed at {root:?}").into())
+    answers.ok_or_else(|| format!("git check-ignore failed at {root:?}").into())
 }
 
 /// Return whether `path` has no protecting VCS ancestor.

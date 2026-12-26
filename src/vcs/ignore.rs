@@ -17,8 +17,8 @@ const RESPONSE_TIMEOUT: Duration = Duration::from_secs(5);
 /// or for one cleanup batch.
 pub(super) struct IgnoreProcess {
     child: Child,
-    requests: Sender<Vec<u8>>,
-    replies: Receiver<Option<Option<bool>>>,
+    requests: Sender<Vec<Vec<u8>>>,
+    replies: Receiver<Option<Vec<Option<bool>>>>,
 }
 
 impl IgnoreProcess {
@@ -48,18 +48,19 @@ impl IgnoreProcess {
         )?;
         let mut input = child.stdin.take().expect("piped stdin");
         let mut output = BufReader::new(child.stdout.take().expect("piped stdout"));
-        let (requests, incoming) = mpsc::channel::<Vec<u8>>();
+        let (requests, incoming) = mpsc::channel::<Vec<Vec<u8>>>();
         let (outgoing, replies) = mpsc::channel();
         // A stalled Git must not block discovery or prevent Drop from killing it.
         let worker = thread::Builder::new().spawn(move || {
-            for path in incoming {
-                let result = input
-                    .write_all(&path)
-                    .and_then(|()| input.write_all(b"\0"))
-                    .and_then(|()| input.flush())
-                    .ok()
-                    .and_then(|()| read_response(&mut output, &path));
-                if outgoing.send(result).is_err() || result.is_none() {
+            for paths in incoming {
+                let lines = paths.iter().flat_map(|path| path.iter().chain(b"\0"));
+                let lines: Vec<u8> = lines.copied().collect();
+                let result = input.write_all(&lines).ok().and_then(|()| {
+                    let answers = paths.iter().map(|path| read_response(&mut output, path));
+                    answers.collect::<Option<Vec<_>>>()
+                });
+                let failed = result.is_none();
+                if outgoing.send(result).is_err() || failed {
                     break;
                 }
             }
@@ -75,16 +76,16 @@ impl IgnoreProcess {
         })
     }
 
-    /// Query whether the pattern that decides about a relative path ignores it, if any
-    /// matches; return `None` on protocol failure.
-    pub(super) fn query(&mut self, relative: &[u8]) -> Option<Option<bool>> {
-        if relative.len() > MAX_PATH_BYTES || relative.contains(&0) {
+    /// Query for each relative path whether the pattern that decides about it ignores it,
+    /// if any matches; return `None` on protocol failure. The paths must fit into a pipe:
+    /// Git answers each before it reads all of them.
+    pub(super) fn query(&mut self, relative: &[&[u8]]) -> Option<Vec<Option<bool>>> {
+        let invalid = |path: &&[u8]| path.len() > MAX_PATH_BYTES || path.contains(&0);
+        if relative.iter().any(invalid) {
             return None;
         }
-        let mut path = Vec::with_capacity(relative.len() + 2);
-        path.extend_from_slice(b"./");
-        path.extend_from_slice(relative);
-        self.requests.send(path).ok()?;
+        let paths = relative.iter().map(|path| [b"./", *path].concat());
+        self.requests.send(paths.collect()).ok()?;
         self.replies.recv_timeout(RESPONSE_TIMEOUT).ok()?
     }
 }
@@ -150,16 +151,17 @@ mod tests {
         );
         fs::write(root.join(".gitignore"), "*.tmp\n!keep.tmp\n\\!literal\n").unwrap();
         let mut process = IgnoreProcess::start(root).unwrap();
-        for (path, expected) in [
-            ("absent", None),
-            ("keep.tmp", Some(false)),
-            ("drop.tmp", Some(true)),
-            ("!literal", Some(true)),
-        ] {
-            assert_eq!(process.query(path.as_bytes()), Some(expected), "{path}");
+        let paths = ["absent", "keep.tmp", "drop.tmp", "!literal"].map(str::as_bytes);
+        let expected = [None, Some(false), Some(true), Some(true)];
+        assert_eq!(process.query(&paths), Some(expected.to_vec()));
+        for (path, expected) in paths.iter().zip(expected) {
+            assert_eq!(process.query(&[path]), Some(vec![expected]));
         }
         #[cfg(unix)]
-        assert_eq!(process.query(b"with\nnewline.tmp"), Some(Some(true)));
+        assert_eq!(
+            process.query(&[b"with\nnewline.tmp"]),
+            Some(vec![Some(true)])
+        );
     }
 
     #[test]
