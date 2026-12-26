@@ -169,6 +169,10 @@ fn a_framework_project_loses_its_obj_and_the_packages_that_nuget_org_signed() {
     let package = Path::new("packages/Dapper.1.50.2");
     let obj = Path::new("src/App/obj");
     assert_eq!(candidates(root), [package, obj]);
+    let website = root.join("src/App/obj/x86/Release/Package/App.zip");
+    write(&website, "PK");
+    assert_eq!(candidates(root), [package]);
+    fs::remove_file(website).unwrap();
     // Signed by a company for its own feed, or without a signature, as before 2018.
     write(&root.join(package).join(".signature.p7s"), b"\x30\x82");
     assert_eq!(candidates(root), [obj]);

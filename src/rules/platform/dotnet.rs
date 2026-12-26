@@ -5,6 +5,7 @@
 //! `bin/`, so `bin/` has to be deleted before `obj/`.
 use crate::{
     fs::{EntryKind, EntryMetadata, list::list, read_regular},
+    protection::Protection,
     rules::{
         Context, Match, directory, ends_with_ci, file, holds, plain_relative, read_json, read_text,
     },
@@ -74,7 +75,19 @@ pub(crate) fn obj(ctx: &Context<'_>) -> Option<Match> {
         Some(artifacts) => artifacts_project(artifacts, ctx).is_some(),
         None => beside_project(ctx.parent),
     };
-    found.then(|| Match::build("dotnet restore, then dotnet build"))
+    found.then(|| {
+        Match::build("dotnet restore, then dotnet build")
+            .protected_if(web_package(ctx.output), Protection::ReleaseBuild)
+    })
+}
+
+/// Whether a website was packaged for Web Deploy, which puts it in `obj/Release/Package/`.
+fn web_package(obj: &Path) -> bool {
+    let package = |path: &Path| {
+        path.extension() == Some(OsStr::new("zip"))
+            && path.parent().is_some_and(|dir| dir.ends_with("Package"))
+    };
+    holds(obj, package, 3)
 }
 
 /// Matches the `obj` directory of a project without restore assets: one of the .NET
@@ -86,7 +99,9 @@ pub(crate) fn classic_obj(ctx: &Context<'_>) -> Option<Match> {
             .is_some_and(|project| is_project(Path::new(project)) && file(ctx.parent, project))
     };
     // `obj/<configuration>/`, or `obj/<platform>/<configuration>/`.
-    (ctx.name == "obj" && holds(ctx.output, list, 2)).then(|| Match::build("msbuild"))
+    (ctx.name == "obj" && holds(ctx.output, list, 2)).then(|| {
+        Match::build("msbuild").protected_if(web_package(ctx.output), Protection::ReleaseBuild)
+    })
 }
 
 /// Matches one package that NuGet unpacked beside a solution, if nuget.org signed it and
