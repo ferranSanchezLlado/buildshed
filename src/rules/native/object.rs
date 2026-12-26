@@ -88,7 +88,10 @@ pub(super) fn recorded_source(owner: &Path, output: &Path) -> bool {
         };
         let source = prerequisites.split_whitespace().find(|word| *word != "\\");
         // Automake calls the object `TARGET-SOURCE.o` if the target has its own flags.
-        Path::new(target).with_extension("") == relative
+        let target = Path::new(target);
+        let same = target.extension() == output.extension();
+        target.with_extension("") == relative
+            && (same || target.extension() == Some("lo".as_ref()))
             && source.is_some_and(|source| {
                 let source = Path::new(source);
                 let name = source.file_stem().and_then(|name| name.to_str());
@@ -237,6 +240,15 @@ mod tests {
         fs::write(root.join("src/unit.c"), "").unwrap();
         fs::write(root.join("src/lib_la-unit.c"), "").unwrap();
         assert!(!generated_object(&output, root));
+        let other = root.join("src/lib_la-unit.obj");
+        fs::write(&other, elf).unwrap();
+        fs::write(
+            root.join("src/lib_la-unit.d"),
+            "src/lib_la-unit.o: src/unit.c",
+        )
+        .unwrap();
+        assert!(generated_object(&output, root) && !generated_object(&other, root));
+        fs::remove_file(root.join("src/lib_la-unit.d")).unwrap();
         let deps = root.join("src/.deps/lib_la-unit.Plo");
         for (text, expected) in [
             ("src/lib_la-unit.lo: src/unit.c /usr/include/a.h\n", true),
