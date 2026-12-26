@@ -11,7 +11,10 @@ use std::{ffi::OsStr, path::Path};
 /// first bytes of the file must say so. Dune copies those of the project, and Gradle
 /// unpacks archives with some of their own.
 pub(crate) fn generated_manifest(dir: &Path, name: &OsStr) -> bool {
-    let unpacked = |dir: &Path| dir.ends_with("build/tmp/.cache/expanded");
+    // The first is that of Gradle 7 and earlier.
+    let unpacked = |dir: &Path| {
+        dir.ends_with("build/tmp/expandedArchives") || dir.ends_with("build/tmp/.cache/expanded")
+    };
     if dir
         .ancestors()
         .any(|dir| unpacked(dir) || dune_context(dir))
@@ -140,6 +143,12 @@ mod tests {
                 "node_modules/current-git-branch/git",
                 &["HEAD", "objects/a", "refs/a"][..],
                 Protection::GitAdministrativeDirectory,
+            ),
+            (
+                "build/tmp/expandedArchives/agent.jar_1/META-INF",
+                "build/tmp/agent.jar_1/META-INF",
+                &["pom.xml"],
+                Protection::ProjectManifest,
             ),
             (
                 "build/tmp/.cache/expanded/zip_1/META-INF",
