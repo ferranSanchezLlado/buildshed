@@ -581,6 +581,7 @@ const RULES: &[(&str, Rule)] = &[
     ("python", Rule::Holding(&["pyvenv.cfg"], python::virtualenv)),
     ("go", Rule::Check(go::vendor)),
     ("go", Rule::Holding(&["cache"], go::module_cache)),
+    ("sam", Rule::Check(table::sam)),
     (
         "cdk",
         Rule::cache(
