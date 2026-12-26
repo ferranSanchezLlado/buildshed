@@ -125,6 +125,19 @@ An APK, app bundle, `mapping.txt` or `native-debug-symbols.zip` of any variant b
 `outputs/` keeps the directory: a new build does not reproduce what was shipped, and its crash
 reports need those files. So does the `.dSYM` of a Kotlin/Native release under `bin/`.
 
+### Data in a JVM build
+
+Some tools keep data in `target/` or `build/` between runs, and a new build does not bring it
+back. A Maven, sbt or Gradle output with any of these stays:
+
+| Tool | In the output |
+|---|---|
+| JHipster, Ktor's tutorial | An H2 database in `h2db/db/` or at the top (`*.mv.db`) |
+| App Engine's development server | `<application>/WEB-INF/appengine-generated/local_db.bin` |
+| Corda's `deployNodes` | `nodes/<name>/persistence.mv.db` |
+| Lagom | `embedded-cassandra/` |
+| JQF | `fuzz-results/`, with the inputs that made a test fail |
+
 ### .NET
 
 The list lies in `obj/`, so `clean` deletes `bin/` first. Once `obj/` alone is gone, for

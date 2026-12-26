@@ -25,6 +25,21 @@ const GRADLE_STATE: &[&[&str]] = &[
     ],
 ];
 
+/// What development servers and fuzzers keep in the build directory between runs.
+const DATA: &[&str] = &[
+    // The databases of JHipster and of Ktor's tutorial.
+    "h2db/db/*.mv.db",
+    "*.mv.db",
+    // The local Datastore of App Engine, in the unpacked application.
+    "*/WEB-INF/appengine-generated/local_db.bin",
+    // A test network of Corda.
+    "nodes/*/persistence.mv.db",
+    // Lagom's Cassandra.
+    "embedded-cassandra/",
+    // The inputs that JQF found.
+    "fuzz-results/",
+];
+
 /// Tests for the state of a Kotlin 2.4 or later compiler task in `output`:
 /// `compileKotlin`, or `compileKotlinJvm` and the like in a multiplatform project.
 /// Kotlin 2.4 keeps the classpath snapshot in its own directory, Kotlin 2.5
@@ -64,6 +79,7 @@ pub(super) fn gradle(ctx: &Context<'_>) -> Option<Match> {
             || holds(&ctx.output.join("bin"), symbols, 4);
         Match::build("use the project's Gradle build task")
             .protected_if(released, Protection::ReleaseBuild)
+            .protected_if(any(ctx.output, DATA), Protection::LocalData)
     })
 }
 
@@ -97,6 +113,14 @@ pub(super) fn lies_in(path: &Path, output: &Path, named: impl Fn(&str) -> bool) 
         dirs.iter()
             .any(|dir| named(&dir.to_string_lossy().to_ascii_lowercase()))
     })
+}
+
+/// Matches the `target` of a project with a `build.sbt`.
+pub(super) fn sbt(ctx: &Context<'_>) -> Option<Match> {
+    (ctx.name == "target" && file(ctx.parent, "build.sbt") && directory(ctx.output, "streams"))
+        .then(|| {
+            Match::build("sbt compile").protected_if(any(ctx.output, DATA), Protection::LocalData)
+        })
 }
 
 /// Matches an sbt meta-build's `project/target` beside `build.properties`,
@@ -140,8 +164,10 @@ pub(super) fn maven(ctx: &Context<'_>) -> Option<Match> {
         let name = jar.lines().find_map(|l| l.strip_prefix("artifactId="));
         name.is_some() && name == artifact.as_deref()
     };
-    (project.join(directory) == ctx.output && jar.is_none_or(packaged))
-        .then(|| Match::build("use the project's Maven wrapper or mvn package"))
+    (project.join(directory) == ctx.output && jar.is_none_or(packaged)).then(|| {
+        Match::build("use the project's Maven wrapper or mvn package")
+            .protected_if(any(ctx.output, DATA), Protection::LocalData)
+    })
 }
 
 /// Reads the project's own `artifactId` and `build.directory` from `pom.xml`, the
@@ -193,6 +219,42 @@ mod tests {
     use super::*;
     use crate::rules::tests::matched;
     use std::fs;
+
+    #[test]
+    fn databases_and_found_inputs_protect_every_jvm_build() {
+        for (output, files) in [
+            ("target", ["pom.xml=<project/>", "target/maven-status/a"]),
+            ("target", ["build.sbt=", "target/streams/a"]),
+            ("build", ["build.gradle=", "build/intermediates/a"]),
+        ] {
+            let project = tempfile::tempdir().unwrap();
+            let output = project.path().join(output);
+            let write = |path: &Path, text: &str| {
+                fs::create_dir_all(path.parent().unwrap()).unwrap();
+                fs::write(path, text).unwrap();
+            };
+            for file in files {
+                let (path, text) = file.split_once('=').unwrap_or((file, ""));
+                write(&project.path().join(path), text);
+            }
+            for (path, kept) in [
+                ("h2db/testdb/shop.mv.db", false),
+                ("h2db/db/shop.mv.db", true),
+                ("db.mv.db", true),
+                ("shop-1.0/WEB-INF/appengine-generated/local_db.bin", true),
+                ("nodes/PartyA/persistence.mv.db", true),
+                ("embedded-cassandra/data/a", true),
+                ("fuzz-results/ShopTest/order/failures/id_000000", true),
+            ] {
+                write(&output.join(path), "");
+                let found = matched(&output, project.path()).unwrap().protection;
+                assert_eq!(found, kept.then_some(Protection::LocalData), "{path}");
+                fs::remove_dir_all(output.join(path.split('/').next().unwrap()))
+                    .or_else(|_| fs::remove_file(output.join(path)))
+                    .unwrap();
+            }
+        }
+    }
 
     #[test]
     fn an_android_release_protects_the_gradle_build() {

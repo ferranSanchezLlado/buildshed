@@ -434,10 +434,7 @@ const RULES: &[(&str, Rule)] = &[
         "maven",
         Rule::Holding(&["maven-status", "maven-archiver"], jvm::maven),
     ),
-    (
-        "sbt",
-        Rule::build("target", &["build.sbt"], &["streams/"], "sbt compile"),
-    ),
+    ("sbt", Rule::Check(jvm::sbt)),
     ("sbt", Rule::Check(jvm::sbt_meta_build)),
     ("sbt", Rule::Check(jvm::sbt_subproject)),
     ("gradle", Rule::Check(jvm::gradle)),
