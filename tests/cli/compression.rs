@@ -126,11 +126,11 @@ fn a_compressible_part_anywhere_in_a_file_is_noticed() {
         fs::write(tmp.path().join(name), bytes).unwrap();
     }
     fs::write(tmp.path().join("noise"), &noise).unwrap();
-    run_ok("clean", tmp.path(), COMPRESS);
+    let report = run_ok("clean", tmp.path(), COMPRESS);
     for name in ["start", "middle", "end"] {
         assert!(
             tmp.path().join(name).with_extension("zst").exists(),
-            "{name}"
+            "{name}: {report}"
         );
     }
     assert!(tmp.path().join("noise").exists());
