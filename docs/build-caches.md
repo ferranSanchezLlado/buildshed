@@ -69,6 +69,7 @@ Jekyll, Bootsnap, PHPUnit, Parcel, build_runner and `flutter test`, is in
 | Next.js static export | `node` | `out/` | `.next/export-detail.json` names this very directory, which holds the `_next/static/<build ID>/` of the build in `.next/`, and `.next/` itself qualifies |
 | VitePress | `node` | `.vitepress/dist/` | A VitePress configuration beside it, plus its `hashmap.json`, `404.html` and `assets/` |
 | Docusaurus | `node` | `build/` | `docusaurus.config.*`, and a `404.html` that names Docusaurus as its generator |
+| Docusaurus | `node` | `.docusaurus/` | A Docusaurus configuration, plus the copy of it that Docusaurus marks as generated, and `site-metadata.json` |
 | Storybook | `node` | `storybook-static/` | `.storybook/main.*`, plus its `index.json`, `iframe.html` and `sb-manager/` |
 | Gatsby | `node` | `.cache/` | `gatsby-config.*`, plus Gatsby's saved state and LMDB cache. `public/` stays, because Gatsby keeps files that were put there |
 | React Router | `node` | `build/` | `react-router.config.*`, plus the route manifest in `client/assets/` |

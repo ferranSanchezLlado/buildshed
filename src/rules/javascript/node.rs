@@ -108,7 +108,7 @@ const HIDDEN: &[&str] = &[
     ".vitest",
 ];
 
-const DOCUSAURUS: &[&str] = &[
+pub(crate) const DOCUSAURUS: &[&str] = &[
     "docusaurus.config.ts",
     "docusaurus.config.js",
     "docusaurus.config.mjs",
