@@ -1,5 +1,5 @@
 //! Lookup of the paths listed in a Git index.
-use super::git_read;
+use super::{git, git_read};
 use crate::{Result, fs::read_regular};
 use std::{
     ffi::{OsStr, OsString},
@@ -7,8 +7,7 @@ use std::{
     path::Path,
 };
 
-/// The largest index that is read. For others, every query starts a Git process
-/// that reads it.
+/// The largest index that is read. For others, Git lists the paths.
 const INDEX_LIMIT: u64 = 128 * 1024 * 1024;
 
 /// Tracked paths, ASCII-lowercased and sorted, packed into one buffer.
@@ -21,11 +20,29 @@ pub(super) struct TrackedPaths {
 impl TrackedPaths {
     /// Read the index file at `path`, unless it is in a format that is not known here.
     pub(super) fn read(path: &Path) -> Option<Self> {
-        let mut tracked = Self::parse(&read_regular(path, INDEX_LIMIT)?)?;
-        let Self { names, paths } = &mut tracked;
+        Some(Self::parse(&read_regular(path, INDEX_LIMIT)?)?.sorted())
+    }
+
+    /// Let Git list the index of the worktree at `root`, in whatever format it is.
+    pub(super) fn list(root: &Path) -> Result<Self> {
+        let output = git(root, &["ls-files", "-z"], None)?;
+        if !output.status.success() {
+            return Err(format!("git ls-files failed at {root:?}").into());
+        }
+        let (names, mut start) = (output.stdout, 0);
+        let mut paths = Vec::new();
+        for (end, _) in names.iter().enumerate().filter(|(_, byte)| **byte == 0) {
+            paths.push(start..end);
+            start = end + 1;
+        }
+        Ok(Self { names, paths }.sorted())
+    }
+
+    fn sorted(mut self) -> Self {
+        let Self { names, paths } = &mut self;
         names.make_ascii_lowercase();
         paths.sort_unstable_by(|a, b| names[a.clone()].cmp(&names[b.clone()]));
-        Some(tracked)
+        self
     }
 
     /// Decode versions 2 to 4 of `gitformat-index`, with SHA-1 names. Everything up to

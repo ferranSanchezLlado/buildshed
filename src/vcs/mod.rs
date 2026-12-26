@@ -74,18 +74,9 @@ pub(crate) struct VerifiedWorktrees {
 /// What is known about one worktree, and its running ignore stream.
 #[derive(Default)]
 struct Worktree {
-    index: IndexCache,
+    /// None until Git confirmed the worktree.
+    index: Option<TrackedPaths>,
     ignore: Option<IgnoreProcess>,
-}
-
-#[derive(Default)]
-enum IndexCache {
-    /// Not yet confirmed as a worktree by `git rev-parse`.
-    #[default]
-    Unverified,
-    Ready(TrackedPaths),
-    /// Verified, but not loaded: every query asks Git.
-    Unavailable,
 }
 
 /// Spell a path as Git does. An index can still spell it differently on a
@@ -204,7 +195,7 @@ impl VerifiedWorktrees {
         let mut worktree = lock(&worktree);
         worktree.load(root)?;
         let Worktree { index, ignore } = &mut *worktree;
-        if index.tracks(root, relative)? {
+        if tracks(index.as_ref(), root, relative)? {
             return Ok(Some(Protection::TrackedFiles));
         }
         Ok((check_ignore && !ignored(ignore, root, relative)?).then_some(Protection::NotIgnored))
@@ -217,41 +208,39 @@ impl Worktree {
         if self.ignore.is_none() {
             self.ignore = Some(IgnoreProcess::start(root)?);
         }
-        if let IndexCache::Unverified = self.index {
-            self.index = IndexCache::load(root, &mut self.ignore)?;
+        if self.index.is_none() {
+            self.index = Some(read_index(root, &mut self.ignore)?);
         }
         Ok(())
     }
 }
 
-impl IndexCache {
-    /// Read the index of the worktree at `root` once Git confirms the repository.
-    fn load(root: &Path, ignore: &mut Option<IgnoreProcess>) -> Result<Self> {
-        if let Some(paths) = own_index(root).and_then(|index| TrackedPaths::read(&index)) {
-            // Any answer will do.
-            query(ignore, root, OsStr::new("."))?;
-            return Ok(Self::Ready(paths));
-        }
-        let index = verify(root)?;
-        Ok(TrackedPaths::read(&index).map_or(Self::Unavailable, Self::Ready))
+/// Read the index of the worktree at `root` once Git confirms the repository.
+fn read_index(root: &Path, ignore: &mut Option<IgnoreProcess>) -> Result<TrackedPaths> {
+    if let Some(paths) = own_index(root).and_then(|index| TrackedPaths::read(&index)) {
+        // Any answer will do.
+        query(ignore, root, OsStr::new("."))?;
+        return Ok(paths);
     }
+    let index = verify(root)?;
+    TrackedPaths::read(&index).map_or_else(|| TrackedPaths::list(root), Ok)
+}
 
-    /// Whether the worktree at `root` tracks `relative` or anything beneath it.
-    fn tracks(&self, root: &Path, relative: &OsStr) -> Result<bool> {
-        let key = relative.as_encoded_bytes();
-        if let Self::Ready(paths) = self
-            && !key.is_empty()
-        {
-            if key.is_ascii() {
-                return Ok(paths.contains(key));
-            }
-            // Leave other pathspecs to Git, including platform-specific normalization.
-            if !paths.may_contain(key) {
-                return Ok(false);
-            }
+/// Whether the worktree at `root` tracks `relative` or anything beneath it.
+fn tracks(index: Option<&TrackedPaths>, root: &Path, relative: &OsStr) -> Result<bool> {
+    let key = relative.as_encoded_bytes();
+    if let Some(paths) = index
+        && !key.is_empty()
+    {
+        if key.is_ascii() {
+            return Ok(paths.contains(key));
         }
-        git_tracked(root, relative)
+        // Leave other pathspecs to Git, including platform-specific normalization.
+        if !paths.may_contain(key) {
+            return Ok(false);
+        }
     }
+    git_tracked(root, relative)
 }
 
 /// The index of an ordinary repository at `root`, for which nothing in `.git` names
@@ -582,6 +571,8 @@ mod tests {
         run_git(&root.join("other"), &["add", "--force", "--", "a"]);
         for repo in [root.to_owned(), root.join("other")] {
             assert!(read(&repo).is_none(), "{repo:?}");
+            let listed = TrackedPaths::list(&repo).unwrap();
+            assert!(listed.contains(b"a/x") && !listed.contains(b"a/y"));
             let repo = repo.canonicalize().unwrap();
             let protection = VerifiedWorktrees::default().protection(&repo.join("a"));
             assert_eq!(protection.unwrap(), Some(Protection::TrackedFiles));
@@ -631,10 +622,7 @@ mod tests {
         let discovery = VerifiedWorktrees::default();
         assert_eq!(discovery.protection(&root.join("first")).unwrap(), None);
         assert_eq!(discovery.protection(&root.join("second")).unwrap(), None);
-        assert!(matches!(
-            lock(&discovery.worktree(&root)).index,
-            IndexCache::Ready(_)
-        ));
+        assert!(lock(&discovery.worktree(&root)).index.is_some());
         // Even the first lookups use the ignore stream.
         assert!(lock(&discovery.worktree(&root)).ignore.is_some());
         assert_eq!(
@@ -690,7 +678,7 @@ mod tests {
         // This Git command exits immediately without speaking the ignore protocol.
         let process = IgnoreProcess::spawn(git_command(&root, &["version"])).unwrap();
         *lock(&discovery.worktree(&root)) = Worktree {
-            index: IndexCache::Ready(index),
+            index: Some(index),
             ignore: Some(process),
         };
 
