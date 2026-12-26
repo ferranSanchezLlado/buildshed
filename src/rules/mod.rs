@@ -749,6 +749,14 @@ const RULES: &[(&str, Rule)] = &[
         ),
     ),
     (
+        "foundry",
+        Rule::Holding(&["build-info"], solidity::foundry_out),
+    ),
+    (
+        "foundry",
+        Rule::Holding(&["solidity-files-cache.json"], solidity::foundry_cache),
+    ),
+    (
         "mill",
         Rule::build(
             "out",
@@ -929,12 +937,13 @@ const PROJECT_MANIFESTS: &[&str] = &[
     "gleam.toml",
     "elm.json",
     "book.toml",
-    // Snakemake, Godot, Unity, Serverless Framework
+    // Snakemake, Godot, Unity, Serverless Framework, Foundry
     "Snakefile",
     "project.godot",
     "ProjectVersion.txt",
     "serverless.yml",
     "serverless.yaml",
+    "foundry.toml",
     // dbt, MkDocs
     "dbt_project.yml",
     "mkdocs.yml",

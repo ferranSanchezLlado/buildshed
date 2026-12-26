@@ -1,6 +1,7 @@
-//! What Hardhat compiled from Solidity, never a record of a deployment.
-use super::{Context, Match, any, file::read_prefix};
-use crate::protection::Protection;
+//! What Hardhat and Foundry compiled from Solidity, never a record of a deployment or of a
+//! failed test.
+use super::{Context, Match, any, begins_with, file, file::read_prefix, marker, read_text};
+use crate::{fs::holds_only, protection::Protection};
 use std::{fs, path::Path};
 
 const HARDHAT: &[&str] = &[
@@ -37,8 +38,36 @@ fn hardhat_file(path: &Path) -> bool {
         })
 }
 
+/// Matches the `out` directory of Foundry: each file in it starts like those of `forge`.
+pub(super) fn foundry_out(ctx: &Context<'_>) -> Option<Match> {
+    let written =
+        |path: &Path| begins_with(path, br#"{"abi":["#) || begins_with(path, br#"{"id":""#);
+    foundry(ctx, "out", "out").then(|| compiled("forge build", all_files(ctx.output, &written)))
+}
+
+/// Matches Foundry's cache with nothing but the index of `out`. The inputs that made tests
+/// fail and the private part of a deployment's record may be there too.
+pub(super) fn foundry_cache(ctx: &Context<'_>) -> Option<Match> {
+    let index = "solidity-files-cache.json={\"_format\":\"\",\"paths\":{\"artifacts\":";
+    let known = |name: &str| matches!(name, "solidity-files-cache.json" | "lint-cache.json");
+    (foundry(ctx, "cache_path", "cache") && marker(ctx.output, index))
+        .then(|| compiled("forge build", holds_only(ctx.output, known)))
+}
+
 fn compiled(hint: &'static str, all: bool) -> Match {
     Match::build(hint).protected_if(!all, Protection::UnexpectedEntry)
+}
+
+/// Whether the default profile in the `foundry.toml` beside it names the output as `key`.
+fn foundry(ctx: &Context<'_>, key: &str, default: &str) -> bool {
+    file(ctx.parent, "foundry.toml")
+        && read_text(&ctx.parent.join("foundry.toml"), 1024 * 1024)
+            .and_then(|text| text.parse::<toml::Table>().ok())
+            .is_some_and(|config| {
+                let profile = config.get("profile").and_then(|all| all.get("default"));
+                let path = profile.and_then(|profile| profile.get(key)?.as_str());
+                path.unwrap_or(default).trim_start_matches("./") == ctx.name
+            })
 }
 
 /// Whether `written` holds for every file below `dir`, and nothing else is there.

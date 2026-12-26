@@ -63,3 +63,31 @@ fn hardhat_outputs_go_unless_a_file_in_them_is_not_its_own() {
         check(&root, &["artifacts", "cache"], &foreign);
     }
 }
+
+#[test]
+fn foundry_outputs_go_but_not_deployments_or_failed_inputs() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    for out in ["out", "deployed"] {
+        write(&root.join(out).join("build-info/a.json"), r#"{"id":"a"}"#);
+        write(&root.join(out).join("A.sol/A.json"), r#"{"abi":[]}"#);
+    }
+    for cache in ["cache", "cache_forge"] {
+        write(
+            &root.join(cache).join("solidity-files-cache.json"),
+            r#"{"_format":"","paths":{"artifacts":"out"}}"#,
+        );
+    }
+    write(&root.join("broadcast/A.s.sol/1/run-latest.json"), "{}");
+    assert!(candidates(root).is_empty());
+    let config = root.join("foundry.toml");
+    write(&config, "[profile.default]\nsrc = 'contracts'\n");
+    let foreign = [
+        "out/deployed.json",
+        "cache/fuzz/failures",
+        "cache/A.s.sol/1/run-latest.json",
+    ];
+    check(root, &["cache", "out"], &foreign);
+    write(&config, "[profile.default]\ncache_path = './cache_forge'\n");
+    check(root, &["cache_forge", "out"], &[]);
+}
