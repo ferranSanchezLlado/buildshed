@@ -12,10 +12,10 @@
 //!                                                          answer, even None
 //! ```
 //!
-//! Register each rule under a tool name from [`TOOLS`], and each project marker
-//! in [`PROJECT_MANIFESTS`]. Use [`Match::build`] when a nested project must
-//! survive, or [`Match::cache`] when manifests are expected contents (such as
-//! installed dependencies).
+//! Register each rule under its tool name, which `--only` then accepts and the
+//! documentation must list, and each project marker in [`PROJECT_MANIFESTS`].
+//! Use [`Match::build`] when a nested project must survive, or [`Match::cache`]
+//! when manifests are expected contents (such as installed dependencies).
 //!
 //! Recognizers are grouped by ecosystem in [`javascript`], [`python`],
 //! [`native`] and [`platform`]; single-ecosystem modules stay at this level,
@@ -78,70 +78,18 @@ impl<'a> Context<'a> {
     }
 }
 
-/// Every `--only` name, sorted: directory rules, [`file::Hint`] tools and [`WORKTREE`].
-pub(crate) const TOOLS: &[&str] = &[
-    "autoconf",
-    "bazel",
-    "buck2",
-    "cabal",
-    "cargo",
-    "cdk",
-    "cmake",
-    "cocoapods",
-    "dart",
-    "dotnet",
-    "dune",
-    "elm",
-    "esp-idf",
-    "fpm",
-    "gleam",
-    "go",
-    "godot",
-    "gradle",
-    "java",
-    "julia",
-    "lean",
-    "leiningen",
-    "maven",
-    "meson",
-    "mill",
-    "mix",
-    "msbuild",
-    "ninja",
-    "node",
-    "object",
-    "php",
-    "pixi",
-    "platformio",
-    "pre-commit",
-    "purescript",
-    "python",
-    "r",
-    "rebar3",
-    "rescript",
-    "ruby",
-    "rustup",
-    "sbt",
-    "scons",
-    "shadow-cljs",
-    "snakemake",
-    "sphinx",
-    "stack",
-    "swift",
-    "terraform",
-    "typescript",
-    "unity",
-    "vcpkg",
-    "vscode",
-    "waf",
-    WORKTREE,
-    "xcode",
-    "xmake",
-    "zig",
-];
-
 /// The tool name of linked Git worktrees.
 pub(crate) const WORKTREE: &str = "worktree";
+
+/// Every `--only` name, sorted: those of [`RULES`], of [`file::Hint`] and [`WORKTREE`].
+pub(crate) fn tools() -> Vec<&'static str> {
+    let rules = RULES.iter().map(|(tool, _)| *tool);
+    let files = file::Hint::ALL.map(file::Hint::tool);
+    let mut tools: Vec<_> = rules.chain(files).chain([WORKTREE]).collect();
+    tools.sort_unstable();
+    tools.dedup();
+    tools
+}
 
 /// The tools whose outputs may become candidates (`--only`).
 #[derive(Debug, Default)]
@@ -153,7 +101,7 @@ pub(crate) enum ToolFilter {
 }
 
 impl ToolFilter {
-    /// Select `names`, already validated against [`TOOLS`] by the CLI; an empty list selects every tool.
+    /// Select `names`, already validated against [`tools`] by the CLI; an empty list selects every tool.
     pub(crate) fn new(names: &[String]) -> Self {
         if names.is_empty() {
             Self::All

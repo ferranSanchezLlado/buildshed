@@ -24,7 +24,6 @@ pub(crate) enum Hint {
 const GO_PROGRAM: u64 = 1 << 20;
 
 impl Hint {
-    #[cfg(test)]
     pub(crate) const ALL: [Self; 8] = [
         Self::CompilerObject,
         Self::NinjaLog,

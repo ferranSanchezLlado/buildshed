@@ -446,25 +446,22 @@ fn evidence_symlinks_and_symlinked_intermediate_components_do_not_match() {
 }
 
 #[test]
-fn tools_list_exactly_the_names_rules_use() {
-    use super::{RULES, TOOLS, ToolFilter, WORKTREE, file::Hint};
-    use std::collections::BTreeSet;
+fn every_tool_name_is_plain_and_documented() {
+    use super::{ToolFilter, WORKTREE, tools};
 
-    assert!(TOOLS.windows(2).all(|pair| pair[0] < pair[1]), "{TOOLS:?}");
-    let used: BTreeSet<&str> = RULES
+    let docs = concat!(env!("CARGO_MANIFEST_DIR"), "/docs");
+    let docs: String = ["build-caches.md", "python-caches.md", "web-caches.md"]
         .iter()
-        .map(|(tool, _)| *tool)
-        .chain(Hint::ALL.map(Hint::tool))
-        .chain([WORKTREE])
+        .map(|name| fs::read_to_string(Path::new(docs).join(name)).unwrap())
         .collect();
-    for tool in &used {
+    for tool in tools() {
         assert!(
             tool.bytes()
                 .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-'),
             "{tool}"
         );
+        assert!(docs.contains(&format!("`{tool}`")), "undocumented: {tool}");
     }
-    assert_eq!(used, TOOLS.iter().copied().collect());
 
     let only = ToolFilter::new(&["cargo".into(), WORKTREE.into()]);
     assert!(only.selects("cargo") && only.selects(WORKTREE) && !only.selects("node"));

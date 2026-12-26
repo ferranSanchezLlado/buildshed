@@ -202,12 +202,12 @@ struct ScanArgs {
         long,
         value_name = "TOOL",
         value_delimiter = ',',
-        value_parser = clap::builder::PossibleValuesParser::new(crate::rules::TOOLS),
+        value_parser = clap::builder::PossibleValuesParser::new(crate::rules::tools()),
         hide_possible_values = true,
         long_help = format!(
             "Only delete outputs of these tools (comma-separated or repeated). Large files are \
              still listed and, with --compress, compressed.\n\nTools: {}",
-            crate::rules::TOOLS.join(", ")
+            crate::rules::tools().join(", ")
         )
     )]
     only: Vec<String>,
