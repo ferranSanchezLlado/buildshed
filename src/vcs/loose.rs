@@ -201,14 +201,17 @@ fn pack_objects(root: &Path, before: &Loose) -> Result<u64> {
         }
     }
     compression::sync_dirs(published.iter().map(|path| &**path))?;
-    for id in ids.iter().filter(|id| packed.contains(id.as_str())) {
-        let (dir, name) = id.split_at(2);
-        let dir = objects.join(dir);
-        match fs::remove_file(dir.join(name)) {
-            Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error.into()),
-            // Fails until the last of them is gone.
-            _ => _ = fs::remove_dir(dir),
+    // Those of one directory follow each other.
+    for ids in ids.chunk_by(|a, b| a[..2] == b[..2]) {
+        let dir = objects.join(&ids[0][..2]);
+        for id in ids.iter().filter(|id| packed.contains(id.as_str())) {
+            match fs::remove_file(dir.join(&id[2..])) {
+                Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error.into()),
+                _ => (),
+            }
         }
+        // Fails if anything else is in it.
+        let _ = fs::remove_dir(dir);
     }
     let after = count(&objects)?;
     Ok((before.bytes + before.packed).saturating_sub(after.bytes + after.packed))
