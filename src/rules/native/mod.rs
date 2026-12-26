@@ -4,6 +4,7 @@ pub(super) mod bazel_zig;
 pub(crate) mod cmake;
 pub(super) mod meson;
 pub(crate) mod object;
+pub(super) mod vcpkg;
 
 use super::{Context, plain_relative, regular_relative};
 use std::path::Path;

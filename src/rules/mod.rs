@@ -608,6 +608,7 @@ const RULES: &[(&str, Rule)] = &[
             "vcpkg install (slow without a binary cache)",
         ),
     ),
+    ("vcpkg", Rule::Check(native::vcpkg::recognize)),
     ("cocoapods", Rule::Check(cocoapods::recognize)),
     ("pixi", Rule::Check(pixi::recognize)),
     (
