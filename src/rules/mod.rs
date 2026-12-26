@@ -28,6 +28,7 @@ use crate::{
 use std::{
     ffi::OsStr,
     path::{Component, Path},
+    sync::{Arc, Mutex},
 };
 
 mod beam;
@@ -1093,6 +1094,33 @@ fn read_text(path: &Path, limit: u64) -> Option<String> {
 /// Parses a regular JSON file of at most `limit` bytes.
 fn read_json(path: &Path, limit: u64) -> Option<serde_json::Value> {
     serde_json::from_slice(&read_regular(path, limit)?).ok()
+}
+
+/// What was last parsed from a file that many outputs share, such as a lockfile.
+struct Last<T>(Mutex<Option<(Vec<u8>, Arc<T>)>>);
+
+impl<T> Last<T> {
+    const fn new() -> Self {
+        Self(Mutex::new(None))
+    }
+
+    /// Reads a regular file of at most `limit` bytes, and parses it unless it is the same
+    /// as the last one, byte for byte.
+    fn read(
+        &self,
+        path: &Path,
+        limit: u64,
+        parse: impl FnOnce(&[u8]) -> Option<T>,
+    ) -> Option<Arc<T>> {
+        let bytes = read_regular(path, limit)?;
+        let mut last = self.0.lock().ok()?;
+        if let Some((_, parsed)) = last.as_ref().filter(|(parsed, _)| *parsed == bytes) {
+            return Some(Arc::clone(parsed));
+        }
+        let parsed = Arc::new(parse(&bytes)?);
+        *last = Some((bytes, Arc::clone(&parsed)));
+        Some(parsed)
+    }
 }
 
 /// Tests for a regular file beneath `dir`, or a directory when `name` ends in `/`.

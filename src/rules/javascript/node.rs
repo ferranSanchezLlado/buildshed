@@ -1,13 +1,13 @@
 //! Node.js dependency installs and selected bundler caches.
 use crate::protection::Protection;
 use crate::rules::{
-    Context, Match, all, any, directory, file, holds, holds_only, layout, lower_hex, owner,
+    Context, Last, Match, all, any, directory, file, holds, holds_only, layout, lower_hex, owner,
     read_json, read_text, remote,
 };
 use rayon::prelude::*;
 use serde_json::Value;
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{BTreeSet, HashMap, HashSet, hash_map::Entry},
     ffi::OsStr,
     fs, io,
     path::{MAIN_SEPARATOR, Path},
@@ -403,23 +403,32 @@ fn member_install(ctx: &Context<'_>) -> Option<&'static str> {
     let (lock, state, hint) = WORKSPACES
         .iter()
         .find(|(lock, state, _)| file(root, lock) && file(root, state))?;
-    let mut state = read_text(&root.join(state), STATE_LIMIT)?;
-    let mut links = HashSet::new();
-    if *lock == PNPM_LOCK {
-        links = pnpm_links(root, &relative(root, ctx.parent)?)?;
-        // The packages of `nodeLinker: hoisted`, in YAML before pnpm 11.
-        state = state.replace("\n    - ", "\n\"").replace('\n', "\"");
-    }
-    let path = format!("\"{}", relative(root, ctx.output)?);
+    // Every member needs both files.
+    static STATES: [Last<BTreeSet<String>>; 2] = [Last::new(), Last::new()];
+    let pnpm = *lock == PNPM_LOCK;
+    let paths = |state: &[u8]| listed_paths(state, pnpm);
+    let state = STATES[usize::from(pnpm)].read(&root.join(state), STATE_LIMIT, paths)?;
+    static LOCK: Last<HashMap<String, HashSet<String>>> = Last::new();
+    let lock = if pnpm {
+        Some(LOCK.read(&root.join(PNPM_LOCK), STATE_LIMIT, pnpm_links)?)
+    } else {
+        None
+    };
+    let links = match &lock {
+        Some(members) => Some(members.get(&relative(root, ctx.parent)?)?),
+        None => None,
+    };
+    let path = relative(root, ctx.output)?;
     // Yarn Classic lists the directories, the others each package.
-    let listed = state.contains(&format!("{path}\""));
+    let listed = state.contains(&path);
+    let below = format!("{path}/");
     let packages: HashSet<_> = state
-        .split(&format!("{path}/"))
-        .skip(1)
-        .filter_map(|rest| rest.split('"').next())
+        .range(below.clone()..)
+        .map_while(|path| path.strip_prefix(&below))
         .collect();
     let package = |name: &str| {
-        packages.contains(name) || links.contains(name) && ctx.output.join(name).is_symlink()
+        packages.contains(name)
+            || links.is_some_and(|links| links.contains(name)) && ctx.output.join(name).is_symlink()
     };
     let known = |name: &str| {
         HIDDEN.contains(&name)
@@ -430,25 +439,52 @@ fn member_install(ctx: &Context<'_>) -> Option<&'static str> {
                     package(&format!("{name}/{inner}"))
                 })
     };
-    let any = listed || !packages.is_empty() || !links.is_empty();
+    let any = listed || !packages.is_empty() || links.is_some_and(|links| !links.is_empty());
     (any && holds_only(ctx.output, known)).then_some(hint)
 }
 
-/// The packages that pnpm links into the `node_modules` of `member`, from `importers` in
-/// its lockfile.
-fn pnpm_links(root: &Path, member: &str) -> Option<HashSet<String>> {
-    let lock = read_text(&root.join(PNPM_LOCK), STATE_LIMIT)?;
+/// The paths in quotes in a state file. That of `pnpm` is JSON since version 11, and YAML
+/// before, where the packages of `nodeLinker: hoisted` are the items of lists.
+fn listed_paths(state: &[u8], pnpm: bool) -> Option<BTreeSet<String>> {
+    let state = std::str::from_utf8(state).ok()?;
+    let quoted = state.lines().flat_map(|line| {
+        let item = line.strip_prefix("    - ").filter(|_| pnpm);
+        item.into_iter().chain(line.split('"').skip(1))
+    });
+    let paths = quoted.filter(|path| path.contains("node_modules"));
+    Some(paths.map(str::to_owned).collect())
+}
+
+/// The packages that pnpm links into the `node_modules` of each member, from `importers`
+/// in its lockfile.
+fn pnpm_links(lock: &[u8]) -> Option<HashMap<String, HashSet<String>>> {
     let key = |line: &str, indent| {
         let line = line.strip_prefix(indent)?;
         let (key, _) = line.split_once(':')?;
         (!key.starts_with(' ')).then(|| key.trim_matches('\'').to_owned())
     };
     // pnpm's own version is locked first, in a document of the same form.
-    let (_, importers) = lock.rsplit_once("\nimporters:")?;
-    let mut lines = importers.lines();
-    lines.find(|line| key(line, "  ").is_some_and(|key| key == member))?;
-    let section = lines.take_while(|line| line.starts_with("    "));
-    Some(section.filter_map(|line| key(line, "      ")).collect())
+    let (_, importers) = std::str::from_utf8(lock)
+        .ok()?
+        .rsplit_once("\nimporters:")?;
+    let (mut members, mut member) = (HashMap::new(), None);
+    for line in importers.lines().skip(1) {
+        if let Some(name) = key(line, "  ") {
+            member = match members.entry(name) {
+                Entry::Vacant(entry) => Some(entry.insert(HashSet::new())),
+                Entry::Occupied(_) => None,
+            };
+        } else if line.starts_with("    ") {
+            if let (Some(links), Some(name)) = (&mut member, key(line, "      ")) {
+                links.insert(name);
+            }
+        } else if line.is_empty() || line.starts_with(' ') {
+            member = None;
+        } else {
+            break;
+        }
+    }
+    Some(members)
 }
 
 /// Tests for the `common/temp` that `rush install` filled for this very `project`,

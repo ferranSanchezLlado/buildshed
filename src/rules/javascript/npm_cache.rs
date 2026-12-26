@@ -1,8 +1,5 @@
 //! npm's project-owned cacache content blobs.
-use crate::{
-    fs::read_regular,
-    rules::{Context, Match, hex, layout, owner, read_text},
-};
+use crate::rules::{Context, Last, Match, hex, layout, owner, read_text};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use sha2::{Digest, Sha512};
 use std::{
@@ -10,7 +7,6 @@ use std::{
     fs,
     io::Read,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex},
 };
 
 const LOCK_LIMIT: u64 = 32 * 1024 * 1024;
@@ -28,7 +24,9 @@ pub(crate) fn recognize(ctx: &Context<'_>) -> Option<Match> {
     }
     let cacache = layout(ctx.output, &["content-v2", "sha512", "*", "*"])?;
     let project = project_for_cache(cacache, ctx.scope)?;
-    let expected = lock_hashes(project)?;
+    // Every shard of a cache needs it.
+    static LOCK: Last<HashSet<[u8; 64]>> = Last::new();
+    let expected = LOCK.read(&project.join("package-lock.json"), LOCK_LIMIT, lock_hashes)?;
     if !ctx.output.symlink_metadata().ok()?.is_dir() {
         return None;
     }
@@ -101,26 +99,8 @@ fn npmrc_cache(project: &Path) -> Option<PathBuf> {
     Some(value.into())
 }
 
-type Hashes = HashSet<[u8; 64]>;
-
-/// Reads the lockfile of `project`, and parses it unless it equals the last one: every shard
-/// of a cache needs it.
-fn lock_hashes(project: &Path) -> Option<Arc<Hashes>> {
-    static LAST: Mutex<Option<(Vec<u8>, Arc<Hashes>)>> = Mutex::new(None);
-    let lockfile = read_regular(&project.join("package-lock.json"), LOCK_LIMIT)?;
-    let mut last = LAST.lock().ok()?;
-    if let Some((parsed, hashes)) = &*last
-        && *parsed == lockfile
-    {
-        return Some(Arc::clone(hashes));
-    }
-    let hashes = Arc::new(parse_lock(&lockfile)?);
-    *last = Some((lockfile, Arc::clone(&hashes)));
-    Some(hashes)
-}
-
 /// Collects SHA-512 integrity digests of public-registry packages in a `package-lock.json`.
-fn parse_lock(lockfile: &[u8]) -> Option<Hashes> {
+fn lock_hashes(lockfile: &[u8]) -> Option<HashSet<[u8; 64]>> {
     let value: serde_json::Value = serde_json::from_slice(lockfile).ok()?;
     let mut hashes = HashSet::new();
     for (name, entry) in value.get("packages")?.as_object()? {
