@@ -131,32 +131,7 @@ pub(crate) fn restores_all(venv: &Path) -> Option<bool> {
     {
         return Some(false);
     }
-    let mut recorded = HashSet::new();
-    for site in site_packages(venv).ok()? {
-        recorded.extend(["_virtualenv.py", "_virtualenv.pth"].map(|name| site.join(name)));
-        for entry in fs::read_dir(&site).ok()? {
-            let info = entry.ok()?.path();
-            if info.extension().is_none_or(|kind| kind != "dist-info") {
-                continue;
-            }
-            let installer = read_text(&info.join("INSTALLER"), 1024)?;
-            if !matches!(installer.trim(), "pip" | "uv") {
-                return Some(false);
-            }
-            // `PATH,HASH,SIZE`, with quotes around a path that has a comma.
-            for line in read_text(&info.join("RECORD"), 32 * 1024 * 1024)?.lines() {
-                let mut file = site.clone();
-                let path = line.rsplitn(3, ',').nth(2)?.trim_matches('"');
-                for part in Path::new(path).components() {
-                    match part {
-                        Component::ParentDir => _ = file.pop(),
-                        part => file.push(part),
-                    }
-                }
-                recorded.insert(file);
-            }
-        }
-    }
+    let recorded = recorded_files(venv)?;
     let mut rest = vec![venv.to_owned()];
     while let Some(dir) = rest.pop() {
         for entry in fs::read_dir(&dir).ok()? {
@@ -180,6 +155,38 @@ pub(crate) fn restores_all(venv: &Path) -> Option<bool> {
         }
     }
     Some(true)
+}
+
+/// Every file that `pip` or uv recorded for a package in `venv`, and those of virtualenv
+/// beside them. `None` if anything else installed one, or a record cannot be read.
+fn recorded_files(venv: &Path) -> Option<HashSet<PathBuf>> {
+    let mut recorded = HashSet::new();
+    for site in site_packages(venv).ok()? {
+        recorded.extend(["_virtualenv.py", "_virtualenv.pth"].map(|name| site.join(name)));
+        for entry in fs::read_dir(&site).ok()? {
+            let info = entry.ok()?.path();
+            if info.extension().is_none_or(|kind| kind != "dist-info") {
+                continue;
+            }
+            let installer = read_text(&info.join("INSTALLER"), 1024)?;
+            if !matches!(installer.trim(), "pip" | "uv") {
+                return None;
+            }
+            // `PATH,HASH,SIZE`, with quotes around a path that has a comma.
+            for line in read_text(&info.join("RECORD"), 32 * 1024 * 1024)?.lines() {
+                let mut file = site.clone();
+                let path = line.rsplitn(3, ',').nth(2)?.trim_matches('"');
+                for part in Path::new(path).components() {
+                    match part {
+                        Component::ParentDir => _ = file.pop(),
+                        part => file.push(part),
+                    }
+                }
+                recorded.insert(file);
+            }
+        }
+    }
+    Some(recorded)
 }
 
 /// Whether `venv`, virtualenv or uv writes `name` beside the commands of the packages.

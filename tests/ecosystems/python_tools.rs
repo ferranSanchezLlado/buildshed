@@ -1,8 +1,12 @@
 //! Python manager evidence reviewed alongside tool-specific recognition.
 //! The CLI integration verifies the externally visible candidate behavior.
-use crate::common::{candidates, clean, git, write};
+use crate::common::{candidates, clean, git, set_modified, write};
 use md5::{Digest, Md5};
-use std::{fs, path::Path};
+use std::{
+    fs,
+    path::Path,
+    time::{Duration, SystemTime},
+};
 use tempfile::tempdir;
 
 fn tox_info(path: &std::path::Path, value: &str) {
@@ -225,15 +229,7 @@ fn a_coverage_report_goes_only_while_the_data_of_that_run_is_there() {
     assert!(candidates(root).is_empty());
     let data = root.join(".coverage");
     write(&data, "SQLite format 3\0");
-    let age = |seconds| {
-        let time = std::time::SystemTime::now() - std::time::Duration::from_secs(seconds);
-        fs::File::options()
-            .write(true)
-            .open(&data)
-            .unwrap()
-            .set_modified(time)
-            .unwrap();
-    };
+    let age = |seconds| set_modified(&data, SystemTime::now() - Duration::from_secs(seconds));
     age(60);
     assert_eq!(candidates(root), [Path::new("htmlcov")]);
     write(&report.join("notes.txt"), "");

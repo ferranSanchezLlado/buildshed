@@ -92,12 +92,12 @@ pub(super) fn regular(path: &Path) -> bool {
 }
 
 fn ninja_log(path: &Path) -> bool {
-    let Some(bytes) = read_prefix(path, 16) else {
-        return false;
-    };
-    bytes.starts_with(b"# ninja log v5\n")
-        || bytes.starts_with(b"# ninja log v6\n")
-        || bytes.starts_with(b"# ninja log v7\n")
+    read_prefix(path, 15).is_some_and(|start| {
+        matches!(
+            &start[..],
+            b"# ninja log v5\n" | b"# ninja log v6\n" | b"# ninja log v7\n"
+        )
+    })
 }
 
 fn ninja_deps(path: &Path) -> bool {

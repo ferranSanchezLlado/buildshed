@@ -1,4 +1,4 @@
-//! Maven and Gradle build output.
+//! Build output of Maven, Gradle and sbt.
 use super::{
     Context, Match, all, any, directory, ends_with_ci, file, holds, owner, plain_relative,
     read_text,

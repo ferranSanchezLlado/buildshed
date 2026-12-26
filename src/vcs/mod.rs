@@ -344,8 +344,7 @@ fn all_ignored(
     root: &Path,
     paths: &[OsString],
 ) -> Result<bool> {
-    let paths: Vec<_> = paths.iter().map(OsString::as_os_str).collect();
-    let answers = query_all(ignore, root, &paths)?;
+    let answers = query_all(ignore, root, paths)?;
     Ok(answers.iter().all(|answer| *answer == Some(true)))
 }
 
@@ -363,11 +362,11 @@ fn query(
 fn query_all(
     ignore: &mut Option<IgnoreProcess>,
     root: &Path,
-    relative: &[&OsStr],
+    relative: &[impl AsRef<OsStr>],
 ) -> Result<Vec<Option<bool>>> {
     let paths: Vec<_> = relative
         .iter()
-        .map(|path| path.as_encoded_bytes())
+        .map(|path| path.as_ref().as_encoded_bytes())
         .collect();
     let answers = ignore.as_mut().and_then(|process| process.query(&paths));
     if answers.is_none() {

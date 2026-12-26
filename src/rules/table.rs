@@ -1,4 +1,5 @@
 //! Fixed on-disk signatures: an output name, a manifest beside it, and markers inside it.
+//! Below them are the rules of tools that need only a little more than that.
 use super::{Context, Match, all, any, file, file::read_prefix, hex, is_home, marker};
 use crate::fs::list::{Entry as Listed, list};
 use crate::protection::Protection;
