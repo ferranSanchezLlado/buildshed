@@ -49,8 +49,9 @@ fn hex_packages_go_if_they_are_the_locked_ones_and_unedited() {
     write(&root.join("mix.lock"), &lock);
     set_modified(&record, SystemTime::now() - Duration::from_secs(60));
     let report = run_ok("scan", root, &["-v"]);
-    let reason = "\"deps/plug\"  [contains a dependency changed since its download]";
-    assert!(report.contains(reason), "{report}");
+    let plug = Path::new("deps").join("plug");
+    let reason = format!("{plug:?}  [contains a dependency changed since its download]");
+    assert!(report.contains(&reason), "{report}");
 }
 
 #[test]

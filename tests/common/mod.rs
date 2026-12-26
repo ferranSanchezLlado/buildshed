@@ -187,10 +187,9 @@ pub fn repo(path: &Path) {
 
 /// Adds a linked worktree at `path` on a new `branch` of `owner`.
 pub fn linked(owner: &Path, path: &Path, branch: &str) {
-    git(
-        owner,
-        &["worktree", "add", "-b", branch, path.to_str().unwrap()],
-    );
+    // Git for Windows refuses verbatim paths.
+    let path = path.to_str().unwrap().trim_start_matches(r"\\?\");
+    git(owner, &["worktree", "add", "-b", branch, path]);
 }
 
 /// Makes `repo` a partial clone whose remote runs `git init fetched` in the repository.

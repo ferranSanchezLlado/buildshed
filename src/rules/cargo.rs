@@ -170,6 +170,10 @@ mod tests {
                 Some(Protection::LocalData),
             ),
         ] {
+            // Windows allows no `:` in a name.
+            if cfg!(windows) {
+                continue;
+            }
             let path = target.join(path);
             fs::create_dir_all(&path).unwrap();
             assert_eq!(kept(), reason, "{path:?}");

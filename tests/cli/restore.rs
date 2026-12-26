@@ -182,8 +182,10 @@ fn restore_names_every_other_log_that_has_something_left() {
     write(&root.join("b.csv"), data());
     run_ok("clean", &root, COMPRESS);
     let report = |args: &[&str], dir: &Path| ok(bin().arg("restore").args(args).arg(dir));
-    let other =
-        |dir: &Path, why| format!("OTHER LOG buildshed restore '{}'  [{why}]\n", dir.display());
+    let other = |dir: &Path, why| {
+        let dir = dir.to_str().unwrap().trim_start_matches(r"\\?\");
+        format!("OTHER LOG buildshed restore '{dir}'  [{why}]\n")
+    };
     let below = other(&app, "has its own log");
     assert!(report(&["--check"], &root).ends_with(&below));
     assert!(report(&["--yes"], &root).ends_with(&below));
@@ -353,9 +355,11 @@ fn a_file_stays_unless_its_archive_is_recorded() {
     // Room for the plan, but not for what became of it.
     let full = fs::File::create(log(root)).unwrap();
     full.set_len((64 << 20) - 60).unwrap();
+    drop(full);
     let output = run("clean", root, COMPRESS);
     let stderr = text(&output.stderr);
-    assert!(!output.status.success() && stderr.contains("the log is full"));
+    assert!(!output.status.success());
+    assert!(stderr.contains("the log is full"), "{stderr}");
     assert!(!stderr.contains("nothing changed"), "{stderr}");
     assert_eq!(fs::read(root.join("a.csv")).unwrap(), data());
 }
