@@ -238,12 +238,19 @@ impl IndexCache {
 
     /// Whether the worktree at `root` tracks `relative` or anything beneath it.
     fn tracks(&self, root: &Path, relative: &OsStr) -> Result<bool> {
-        // Leave non-ASCII pathspecs to Git, including platform-specific normalization.
         let key = relative.as_encoded_bytes();
-        match self {
-            Self::Ready(paths) if !key.is_empty() && key.is_ascii() => Ok(paths.contains(key)),
-            _ => git_tracked(root, relative),
+        if let Self::Ready(paths) = self
+            && !key.is_empty()
+        {
+            if key.is_ascii() {
+                return Ok(paths.contains(key));
+            }
+            // Leave other pathspecs to Git, including platform-specific normalization.
+            if !paths.may_contain(key) {
+                return Ok(false);
+            }
         }
+        git_tracked(root, relative)
     }
 }
 
@@ -507,11 +514,23 @@ mod tests {
             ("MIXED", true),
         ] {
             assert_eq!(index.contains(key.as_bytes()), expected, "{key}");
+            assert_eq!(index.may_contain(key.as_bytes()), expected, "{key}");
             assert_eq!(
                 git_tracked(root, OsStr::new(key)).unwrap(),
                 expected,
                 "{key}"
             );
+        }
+        // Whatever Git may spell otherwise can be any name.
+        for (key, expected) in [
+            ("é", true),
+            ("é/DEEP", true),
+            ("Mixed/e\u{301}", true),
+            ("out/é/file", true),
+            ("out/é/other", false),
+            ("é/é/é/é", false),
+        ] {
+            assert_eq!(index.may_contain(key.as_bytes()), expected, "{key}");
         }
     }
 
@@ -635,10 +654,21 @@ mod tests {
         );
         assert_eq!(discovery.protection(&root.join("café")).unwrap(), None);
         run_git(&root, &["add", "--force", "--", "café/file"]);
-        assert_eq!(
-            discovery.protection(&root.join("café")).unwrap(),
-            Some(Protection::TrackedFiles)
-        );
+        for (name, expected) in [
+            ("café", Some(Protection::TrackedFiles)),
+            ("cafe\u{301}", Some(Protection::TrackedFiles)),
+            ("café/other", None),
+        ] {
+            let fresh = VerifiedWorktrees::default();
+            // Only macOS spells both names alike.
+            if name.contains("fé") || cfg!(target_os = "macos") {
+                assert_eq!(
+                    fresh.protection(&root.join(name)).unwrap(),
+                    expected,
+                    "{name}"
+                );
+            }
+        }
 
         run_git(&root, &["add", "--force", "--", "second/file"]);
         assert_eq!(

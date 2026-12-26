@@ -91,6 +91,19 @@ impl TrackedPaths {
         self.paths.len()
     }
 
+    /// Whether a tracked path could be `key` or lie beneath it, however Git spells the
+    /// components that are not ASCII.
+    pub(super) fn may_contain(&self, key: &[u8]) -> bool {
+        let folded = key.to_ascii_lowercase();
+        self.paths.iter().any(|path| {
+            let mut names = self.names[path.clone()].split(|&byte| byte == b'/');
+            folded.split(|&byte| byte == b'/').all(|wanted| {
+                let name = names.next();
+                name.is_some_and(|name| !wanted.is_ascii() || name == wanted)
+            })
+        })
+    }
+
     /// Test whether `key` exactly matches a tracked path or is its directory prefix.
     pub(super) fn contains(&self, key: &[u8]) -> bool {
         let mut folded = key.to_ascii_lowercase();
