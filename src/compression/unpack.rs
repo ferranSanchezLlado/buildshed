@@ -2,9 +2,10 @@
 //!
 //! This works on Linux, macOS, and Windows. The source archive is never removed.
 
+use super::BUFFER;
 use std::{
     fs::File,
-    io::{self, Write},
+    io::{self, BufReader, Write},
     path::{Path, PathBuf},
 };
 use tempfile::NamedTempFile;
@@ -48,7 +49,7 @@ pub(crate) fn test(archive: &Path, expected: Option<u64>) -> crate::Result<()> {
 
 fn decompress(archive: &File, mut to: impl Write, expected: Option<u64>) -> crate::Result<()> {
     let bytes = zstd::stream::Decoder::new(archive)
-        .and_then(|mut decoder| io::copy(&mut decoder, &mut to))
+        .and_then(|decoder| io::copy(&mut BufReader::with_capacity(BUFFER, decoder), &mut to))
         .map_err(|error| format!("not a valid zstd archive: {error}"))?;
     match expected {
         Some(size) if size != bytes => Err(format!("holds {bytes} bytes instead of {size}").into()),

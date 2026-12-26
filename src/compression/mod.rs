@@ -53,6 +53,9 @@ const WINDOW_LOG: u32 = 27;
 const SAMPLES: u64 = 64;
 const SAMPLE: usize = 16 * 1024;
 
+/// Reads and writes of this size take the fewest instructions; [`io::copy`] uses 8 KiB.
+const BUFFER: usize = 128 * 1024;
+
 /// Keep temporary files, archives, and keep markers outside the compression plan.
 pub(crate) fn reserved(path: &Path) -> bool {
     path.extension()
@@ -131,7 +134,7 @@ pub(crate) fn pack(
     encoder.window_log(WINDOW_LOG)?;
     // Each thread buffers its own part of the file, so memory grows with them.
     encoder.multithread(rayon::current_num_threads().min(4) as u32)?;
-    io::copy(&mut source, &mut encoder)?;
+    io::copy(&mut BufReader::with_capacity(BUFFER, &source), &mut encoder)?;
     encoder.finish()?;
     if !sys::copy_metadata(&source, compressed.as_file())? {
         return Ok(None);
@@ -262,10 +265,9 @@ fn parent_dir(path: &Path) -> &Path {
 fn verify(source: &mut File, archive: &mut File) -> crate::Result<()> {
     source.seek(SeekFrom::Start(0))?;
     archive.seek(SeekFrom::Start(0))?;
-    let reader = BufReader::new(archive);
+    let reader = BufReader::with_capacity(BUFFER, archive);
     let mut decoder = zstd::stream::read::Decoder::with_buffer(reader)?.single_frame();
-    let mut expected = [0_u8; 64 * 1024];
-    let mut actual = [0_u8; 64 * 1024];
+    let (mut expected, mut actual) = (vec![0; BUFFER], vec![0; BUFFER]);
     loop {
         let n = source.read(&mut expected)?;
         if n == 0 {
