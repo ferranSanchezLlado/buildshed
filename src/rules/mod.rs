@@ -457,6 +457,7 @@ const RULES: &[(&str, Rule)] = &[
     ),
     ("libtool", Rule::Check(native::libtool::recognize)),
     ("node", Rule::Fallible(javascript::node::recognize)),
+    ("node", Rule::Fallible(javascript::install::recognize)),
     // Nitro, also under Nuxt, SolidStart and TanStack Start.
     (
         "node",

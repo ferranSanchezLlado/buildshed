@@ -5,7 +5,7 @@
 //! web address becomes a comment, with quotes and escapes, so nothing in it can
 //! start a second line or an option, or name a variable for `pip` to fill in.
 
-use super::{digits, directory, file, javascript::node, read_json, read_text};
+use super::{digits, directory, file, javascript::install, read_json, read_text};
 use crate::{
     Result,
     fs::{present, read_regular},
@@ -28,8 +28,8 @@ pub(crate) fn origin(output: &Path, hint: &str) -> Result<Origin> {
     if file(output, "pyvenv.cfg") {
         return virtualenv(output);
     }
-    if hint == node::UNLOCKED {
-        let lock = read_regular(&output.join(node::HIDDEN_LOCK), node::STATE_LIMIT);
+    if hint == install::UNLOCKED {
+        let lock = read_regular(&output.join(install::HIDDEN_LOCK), install::STATE_LIMIT);
         let lock = lock.ok_or("cannot read npm's list of packages")?;
         return Ok((None, Some(("json", lock))));
     }
