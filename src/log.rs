@@ -16,7 +16,7 @@
 //! beneath the root without passing through a link.
 
 use crate::{
-    Result,
+    Result, compression,
     fs::{RelativePath, is_canonical, open_append, present, read_regular},
     protection::metadata_name,
     rules::versions::{is_made_with, plain},
@@ -130,8 +130,8 @@ fn own_directory(root: &Path) -> Result<PathBuf> {
     Ok(dir)
 }
 
-/// Durably write `list`, the versions installed in `output`, to a new file of
-/// `root`, and return its name: plain ASCII, whatever the output is called.
+/// Write `list`, the versions installed in `output`, to a new file of `root`, and return
+/// its name: plain ASCII, whatever the output is called. Durable after [`append`].
 ///
 /// # Errors
 /// `clean` must not change anything if this fails.
@@ -151,9 +151,9 @@ pub(crate) fn save(root: &Path, output: &Path, extension: &str, list: &[u8]) -> 
             }
         };
         file.write_all(list)?;
-        file.sync_all()?;
+        compression::sync_before(&file)?;
         #[cfg(unix)]
-        fs::File::open(&dir)?.sync_all()?;
+        compression::sync_before(&fs::File::open(&dir)?)?;
         Ok(name)
     };
     write().map_err(|error| format!("cannot save the versions in {output:?}: {error}").into())
@@ -184,10 +184,12 @@ pub(crate) fn append<'a>(root: &Path, records: impl Iterator<Item = Record<'a>>)
             return Err("the log is full; move it away to start another".into());
         }
         log.write_all(&lines)?;
-        log.sync_all()?;
+        compression::sync_before(&log)?;
         #[cfg(unix)]
-        for dir in [&root.join(DIR), root] {
-            fs::File::open(dir)?.sync_all()?;
+        {
+            compression::sync_before(&fs::File::open(root.join(DIR))?)?;
+            // Now everything synced before is durable, too.
+            fs::File::open(root)?.sync_all()?;
         }
         Ok(())
     };

@@ -238,6 +238,12 @@ pub(crate) fn rename(from: &Path, to: &Path) -> io::Result<()> {
     sys::rename(from, to)
 }
 
+/// Write `file` to the device before anything that is written later. It is durable once
+/// any file or directory there is synced in full, as by [`sync_dirs`].
+pub(crate) fn sync_before(file: &File) -> io::Result<()> {
+    sys::sync_before_publishing(file)
+}
+
 /// Make the names of `files` durable, by syncing each of their directories once.
 pub(crate) fn sync_dirs<'a>(files: impl Iterator<Item = &'a Path>) -> io::Result<()> {
     let dirs: BTreeSet<_> = files.map(parent_dir).collect();
