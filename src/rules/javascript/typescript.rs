@@ -1,8 +1,9 @@
-//! TypeScript 5/6 incremental state (`.tsbuildinfo`) where the owning
-//! `tsconfig.json` puts it, still matching the hash of a local root source.
+//! TypeScript 5 to 7 incremental state (`.tsbuildinfo`) where the owning
+//! `tsconfig.json` puts it, still matching the hash of a local root source. For
+//! version 7, whose hash is XXH3, only its form is checked.
 use crate::{
     fs::{EntryKind, EntryMetadata, read_regular},
-    rules::read_text,
+    rules::{lower_hex, read_text},
 };
 use serde::{Deserialize, Deserializer, de::IgnoredAny};
 use sha2::{Digest, Sha256};
@@ -262,7 +263,7 @@ fn local_source(project: &Path, info_dir: &Path, source: &str) -> Option<PathBuf
 }
 
 /// Matches build info its owning config claims, recorded consistently by TypeScript,
-/// whose first readable local root source still has the recorded hash.
+/// whose first readable local root source still has the recorded hash, if that is SHA-256.
 pub(crate) fn matches(path: &Path, scope: &Path) -> bool {
     let Some((project, layout)) = owning_project(path, scope) else {
         return false;
@@ -282,7 +283,7 @@ pub(crate) fn matches(path: &Path, scope: &Path) -> bool {
         return false;
     };
     let version = info.version.split_once('.').is_some_and(|(major, rest)| {
-        matches!(major, "5" | "6")
+        matches!(major, "5" | "6" | "7")
             && rest.split_once('.').is_some_and(|(minor, patch)| {
                 crate::rules::digits(minor) && crate::rules::digits(patch)
             })
@@ -333,7 +334,11 @@ pub(crate) fn matches(path: &Path, scope: &Path) -> bool {
         };
         if let Some(bytes) = read_regular(&source, 4 * 1024 * 1024) {
             // Stale roots are kept for manual review.
-            matching_source = Some(*hash == format!("{:x}", Sha256::digest(&bytes)));
+            matching_source = Some(if info.version.starts_with('7') {
+                lower_hex(hash.as_bytes(), 32)
+            } else {
+                *hash == format!("{:x}", Sha256::digest(&bytes))
+            });
         }
     }
     matching_source == Some(true)

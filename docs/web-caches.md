@@ -157,8 +157,8 @@ beside the sources:
 ```
 
 Buildshed considers **only `cache/build.tsbuildinfo`** under this configuration.
-The TypeScript 5 or 6 metadata must name that output and a local root source whose
-SHA-256 matches. `cache/` itself, adjacent cache files from older configurations,
+The metadata of TypeScript 5, 6 or 7 must name that output and a local root source whose
+SHA-256 matches; for version 7, which uses another hash, only its form is checked. `cache/` itself, adjacent cache files from older configurations,
 and emitted JavaScript are not authorized by this rule.
 
 Buildshed reads JSONC configs (comments and trailing commas) and strict JSON

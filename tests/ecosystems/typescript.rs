@@ -89,10 +89,20 @@ fn adjacent_default_is_removed_when_config_and_hash_still_match() {
     );
     let root = tmp.path();
     // tsc's plain default-path metadata omits options.tsBuildInfoFile.
-
+    assert_eq!(candidates(root), [Path::new("tsconfig.tsbuildinfo")]);
+    let info = root.join("tsconfig.tsbuildinfo");
+    let text = fs::read_to_string(&info).unwrap();
+    let text = text.replace("5.9.3", "7.1.2");
+    write(&info, &text);
+    assert!(candidates(root).is_empty(), "SHA-256 in version 7");
+    let hashes = SOURCES.map(|(_, source)| source_hash(source));
+    let text = hashes
+        .iter()
+        .fold(text, |text, hash| text.replace(hash, &hash[..32]));
+    write(&info, text);
     assert_eq!(candidates(root), [Path::new("tsconfig.tsbuildinfo")]);
     clean(root);
-    assert!(!root.join("tsconfig.tsbuildinfo").exists());
+    assert!(!info.exists());
 }
 
 #[test]
