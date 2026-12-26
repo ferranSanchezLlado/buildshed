@@ -347,10 +347,11 @@ fn an_unpacked_electron_application_goes_but_not_its_installer() {
     let nested = Path::new("release/build/linux-unpacked");
     assert_eq!(candidates(root), [nested]);
     fs::rename(root.join("release/build"), root.join("dist")).unwrap();
-    // The installer is of an older version, or there is none.
+    // The installer is of an older version, or there is only one for Windows.
     let installer = root.join("dist/app.AppImage");
     set_modified(&installer, SystemTime::UNIX_EPOCH);
     assert!(candidates(root).is_empty());
     fs::remove_file(installer).unwrap();
+    write(&root.join("dist/App Setup.exe"), "MZ");
     assert!(candidates(root).is_empty());
 }

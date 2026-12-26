@@ -149,32 +149,26 @@ fn next_output(project: &Path, output: &Path) -> bool {
         .any(|&(dir, wanted)| directory(project, dir) && holds(&project.join(dir), wanted, 4))
 }
 
-/// What electron-builder makes of an unpacked application.
-const INSTALLERS: &[&str] = &[
-    ".exe",
-    ".msi",
-    ".appx",
-    ".AppImage",
-    ".deb",
-    ".rpm",
-    ".snap",
-    ".flatpak",
-    ".pacman",
-    ".zip",
-    ".7z",
-    ".gz",
-    ".xz",
-];
+/// What electron-builder makes of an unpacked application for Windows, for Linux, and
+/// for either.
+const WINDOWS: &[&str] = &[".exe", ".msi", ".appx"];
+const LINUX: &[&str] = &[".AppImage", ".deb", ".rpm", ".snap", ".flatpak", ".pacman"];
+const ARCHIVES: &[&str] = &[".zip", ".7z", ".gz", ".xz"];
 
-/// Whether `dir` holds an installer that is newer than the application in `unpacked`.
-/// Without one, as with `--dir`, that is all there is of its version.
+/// Whether `dir` holds an installer for the system of the application in `unpacked`, and
+/// newer than it. Without one, as with `--dir`, that is all there is of its version.
 fn packaged(dir: &Path, unpacked: &Path) -> bool {
     let written = |path: &Path| path.metadata().ok()?.modified().ok();
     let own = ["app.asar", "app"].map(|name| written(&unpacked.join("resources").join(name)));
     let application = own.into_iter().flatten().max();
+    let windows = unpacked
+        .file_name()
+        .is_some_and(|name| name.as_encoded_bytes().starts_with(b"win"));
+    let installers = if windows { WINDOWS } else { LINUX };
     let newer = |path: &Path| {
         let name = path.to_string_lossy();
-        INSTALLERS.iter().any(|kind| name.ends_with(kind)) && written(path) >= application
+        let mut kinds = installers.iter().chain(ARCHIVES);
+        kinds.any(|kind| name.ends_with(kind)) && written(path) >= application
     };
     application.is_some() && holds(dir, newer, 0)
 }
