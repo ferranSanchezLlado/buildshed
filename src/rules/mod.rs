@@ -97,11 +97,10 @@ pub(crate) const AUTOMATIC: &[&str] = &[
     "bootsnap",
 ];
 
-/// Every `--only` name, sorted: those of [`RULES`], of [`file::Hint`] and [`WORKTREE`].
+/// Every `--only` name, sorted: those of [`RULES`], [`file::TOOLS`] and [`WORKTREE`].
 pub(crate) fn tools() -> Vec<&'static str> {
     let rules = RULES.iter().map(|(tool, _)| *tool);
-    let files = file::Hint::ALL.map(file::Hint::tool);
-    let mut tools: Vec<_> = rules.chain(files).chain([WORKTREE]).collect();
+    let mut tools: Vec<_> = rules.chain(file::TOOLS).chain([WORKTREE]).collect();
     tools.sort_unstable();
     tools.dedup();
     tools

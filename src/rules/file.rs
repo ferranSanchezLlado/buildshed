@@ -7,18 +7,24 @@ use std::{fs, io::Read, path::Path};
 
 use super::{go, javascript::typescript, native::object, python::tools::cython};
 
+/// The `--only` names of generated files.
+pub(crate) const TOOLS: [&str; 7] = [
+    "cython",
+    "go",
+    "java",
+    "ninja",
+    "object",
+    "scons",
+    "typescript",
+];
+
 /// The kind of generated file a [`recognize`] match found.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum Hint {
-    CompilerObject,
-    NinjaLog,
-    NinjaDeps,
-    SConsign,
-    JavaClass,
-    TypeScriptBuildInfo,
-    GoProgram,
-    GoTest,
-    Cython,
+pub(crate) struct Hint {
+    /// One of [`TOOLS`].
+    pub(crate) tool: &'static str,
+    /// Human-readable description for reports, different for each kind.
+    pub(crate) label: &'static str,
 }
 
 /// A Go program is larger than this; other large files are rarely named like one.
@@ -26,48 +32,6 @@ const GO_PROGRAM: u64 = 1 << 20;
 
 /// What Cython makes of an empty file is larger than this, but few other sources are.
 const CYTHON_SOURCE: u64 = 1 << 16;
-
-impl Hint {
-    pub(crate) const ALL: [Self; 9] = [
-        Self::CompilerObject,
-        Self::NinjaLog,
-        Self::NinjaDeps,
-        Self::SConsign,
-        Self::JavaClass,
-        Self::TypeScriptBuildInfo,
-        Self::GoProgram,
-        Self::GoTest,
-        Self::Cython,
-    ];
-
-    /// The `--only` name selecting this kind of file.
-    pub(crate) fn tool(self) -> &'static str {
-        match self {
-            Self::CompilerObject => "object",
-            Self::NinjaLog | Self::NinjaDeps => "ninja",
-            Self::SConsign => "scons",
-            Self::JavaClass => "java",
-            Self::TypeScriptBuildInfo => "typescript",
-            Self::GoProgram | Self::GoTest => "go",
-            Self::Cython => "cython",
-        }
-    }
-
-    /// Human-readable description for reports.
-    pub(crate) fn label(self) -> &'static str {
-        match self {
-            Self::CompilerObject => "compiler object",
-            Self::NinjaLog => "Ninja build log",
-            Self::NinjaDeps => "Ninja dependency database",
-            Self::SConsign => "SCons signature database",
-            Self::JavaClass => "Java class output",
-            Self::TypeScriptBuildInfo => "TypeScript incremental build info",
-            Self::GoProgram => "go build, with the project's own flags",
-            Self::GoTest => "go test -c, with the project's own flags",
-            Self::Cython => "rebuild the extension modules, with Cython",
-        }
-    }
-}
 
 /// Filter ordinary source and data files before inspecting their mount and contents.
 pub(crate) fn possible_name(path: &Path, bytes: u64) -> bool {
@@ -93,33 +57,33 @@ fn possible_program(path: &Path) -> bool {
 pub(crate) fn recognize(path: &Path, scope: &Path) -> Option<Hint> {
     let parent = path.parent()?;
     let name = path.file_name()?.to_str()?;
-    if object::generated_object(path, scope) {
-        return Some(Hint::CompilerObject);
-    }
-    if !regular(path) {
-        return None;
-    }
-    let hint = match name {
-        ".ninja_log" if regular(&parent.join("build.ninja")) && ninja_log(path) => Hint::NinjaLog,
+    let (tool, label) = match name {
+        _ if object::generated_object(path, scope) => ("object", "compiler object"),
+        _ if !regular(path) => return None,
+        ".ninja_log" if regular(&parent.join("build.ninja")) && ninja_log(path) => {
+            ("ninja", "Ninja build log")
+        }
         ".ninja_deps" if regular(&parent.join("build.ninja")) && ninja_deps(path) => {
-            Hint::NinjaDeps
+            ("ninja", "Ninja dependency database")
         }
         ".sconsign.dblite" if regular(&parent.join("SConstruct")) && sconsign_format(path) => {
-            Hint::SConsign
+            ("scons", "SCons signature database")
         }
         _ if name.ends_with(".class") && java_class(path) && java_source_evidence(path, scope) => {
-            Hint::JavaClass
+            ("java", "Java class output")
         }
         _ if name.ends_with(".tsbuildinfo") && typescript::matches(path, scope) => {
-            Hint::TypeScriptBuildInfo
+            ("typescript", "TypeScript incremental build info")
         }
         _ if name.ends_with(".c") || name.ends_with(".cpp") => {
-            return cython(path).then_some(Hint::Cython);
+            let label = "rebuild the extension modules, with Cython";
+            cython(path).then_some(("cython", label))?
         }
-        _ if possible_program(path) => go::program(path, scope)?,
+        _ if possible_program(path) => ("go", go::program(path, scope)?),
         _ => return None,
     };
-    Some(hint)
+    debug_assert!(TOOLS.contains(&tool));
+    Some(Hint { tool, label })
 }
 
 /// Tests whether `path` itself, not a link to it, is a regular file.
@@ -216,6 +180,10 @@ mod tests {
     use super::*;
     use std::{fs, path::Path};
 
+    fn label(path: &Path, scope: &Path) -> Option<&'static str> {
+        recognize(path, scope).map(|hint| hint.label)
+    }
+
     fn write_ninja(root: &Path) {
         fs::write(root.join("build.ninja"), "rule cc\n").unwrap();
         fs::write(root.join(".ninja_log"), b"# ninja log v7\n").unwrap();
@@ -231,12 +199,12 @@ mod tests {
         let root = temp.path();
         write_ninja(root);
         assert_eq!(
-            recognize(&root.join(".ninja_log"), root),
-            Some(Hint::NinjaLog)
+            label(&root.join(".ninja_log"), root),
+            Some("Ninja build log")
         );
         assert_eq!(
-            recognize(&root.join(".ninja_deps"), root),
-            Some(Hint::NinjaDeps)
+            label(&root.join(".ninja_deps"), root),
+            Some("Ninja dependency database")
         );
         fs::write(root.join(".ninja_log"), "not a log").unwrap();
         assert!(recognize(&root.join(".ninja_log"), root).is_none());
@@ -255,8 +223,8 @@ mod tests {
         fs::write(root.join("wscript"), "").unwrap();
         fs::write(root.join(".wafpickle-0"), [0x80, 5, 0xff]).unwrap();
         assert_eq!(
-            recognize(&root.join(".sconsign.dblite"), root),
-            Some(Hint::SConsign)
+            label(&root.join(".sconsign.dblite"), root),
+            Some("SCons signature database")
         );
         assert_eq!(recognize(&root.join(".wafpickle-0"), root), None);
     }
@@ -273,8 +241,8 @@ mod tests {
         )
         .unwrap();
         assert_eq!(
-            recognize(&root.join("Hello.class"), root),
-            Some(Hint::JavaClass)
+            label(&root.join("Hello.class"), root),
+            Some("Java class output")
         );
         fs::remove_file(root.join("Hello.java")).unwrap();
         assert!(recognize(&root.join("Hello.class"), root).is_none());
@@ -294,8 +262,8 @@ mod tests {
         )
         .unwrap();
         assert_eq!(
-            recognize(&root.join("target/classes/com/acme/App.class"), root),
-            Some(Hint::JavaClass)
+            label(&root.join("target/classes/com/acme/App.class"), root),
+            Some("Java class output")
         );
     }
 }

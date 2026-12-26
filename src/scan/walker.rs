@@ -410,7 +410,7 @@ impl Walker<'_> {
         let Some(hint) = file_rules::recognize(path, &self.scope.root) else {
             return Ok(FileDecision::Other);
         };
-        if !self.tools.selects(hint.tool()) {
+        if !self.tools.selects(hint.tool) {
             return Ok(FileDecision::Unselected);
         }
         if self.verified.protection_during_scan(path).is_some() {

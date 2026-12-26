@@ -363,7 +363,7 @@ impl<'a> Event<'a> {
             Candidate::File(item) => Self::Candidate {
                 path,
                 bytes,
-                hint: item.hint.label(),
+                hint: item.hint.label,
             },
         }
     }
@@ -573,7 +573,10 @@ mod tests {
                         path: path.try_into().unwrap(),
                         bytes,
                         identity: crate::fs::Identity::from_metadata(&metadata),
-                        hint: Hint::CompilerObject,
+                        hint: Hint {
+                            tool: "object",
+                            label: "compiler object",
+                        },
                     })
                 })
                 .collect(),

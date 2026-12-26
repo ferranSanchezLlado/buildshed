@@ -119,7 +119,7 @@ impl Plan {
             let path = item.path(root).into();
             let hint = match item {
                 Candidate::Directory(item) => item.removal.hint(),
-                Candidate::File(item) => item.hint.label(),
+                Candidate::File(item) => item.hint.label,
                 Candidate::Worktree(item) => {
                     return Record::Worktree {
                         path,
@@ -199,7 +199,7 @@ impl Plan {
                     path,
                     bytes: item.bytes(),
                     hint: match item {
-                        Candidate::File(item) => Some(item.hint.label()),
+                        Candidate::File(item) => Some(item.hint.label),
                         _ => None,
                     },
                 })?;

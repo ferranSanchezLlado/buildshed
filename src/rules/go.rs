@@ -1,7 +1,6 @@
 //! Go's vendored dependencies, its module cache, and programs it built.
 use super::{
-    Context, Match, all, directory, file, file::Hint, holds, is_home, layout, lower_hex, owner,
-    read_text,
+    Context, Match, all, directory, file, holds, is_home, layout, lower_hex, owner, read_text,
 };
 use crate::{fs::holds_only, protection::Protection};
 use std::{
@@ -56,8 +55,8 @@ const RELEASE_DIRS: &[&str] = &["dist", "release", "releases", "download", "down
 
 /// Recognizes a program that Go built from the module around it, whose source is
 /// still there. It must be in a Git repository, whose ignore rules then tell it
-/// from one that was put there.
-pub(super) fn program(path: &Path, scope: &Path) -> Option<Hint> {
+/// from one that was put there. Returns how to build it again.
+pub(super) fn program(path: &Path, scope: &Path) -> Option<&'static str> {
     let module = owner(path.parent()?, scope, &["go.mod"])?;
     let kept = |name: &std::ffi::OsStr| RELEASE_DIRS.iter().any(|dir| name == *dir);
     if path.strip_prefix(module).ok()?.iter().any(kept)
@@ -70,20 +69,20 @@ pub(super) fn program(path: &Path, scope: &Path) -> Option<Hint> {
     let name = text.lines().find_map(|line| line.strip_prefix("module "))?;
     let name = name.split("//").next()?.trim().trim_matches('"');
     // `go test -c` links a package that it names after the tested one.
-    let (package, hint) = match package.strip_suffix(".test") {
-        Some(tested) => (tested, Hint::GoTest),
-        None => (&*package, Hint::GoProgram),
-    };
-    let below = package.strip_prefix(name)?;
+    let tested = package.strip_suffix(".test");
+    let below = tested.unwrap_or(&package).strip_prefix(name)?;
     let source = |path: &Path| {
         let stem = path.to_str().and_then(|path| path.strip_suffix(".go"));
-        stem.is_some_and(|stem| stem.ends_with("_test") == (hint == Hint::GoTest))
+        stem.is_some_and(|stem| stem.ends_with("_test") == tested.is_some())
     };
     let found = match below.strip_prefix('/') {
         Some(dir) => directory(module, dir) && holds(&module.join(dir), source, 0),
         None => below.is_empty() && holds(module, source, 0),
     };
-    (built_from == name && found).then_some(hint)
+    (built_from == name && found).then_some(match tested {
+        Some(_) => "go test -c, with the project's own flags",
+        None => "go build, with the project's own flags",
+    })
 }
 
 /// The package that a Go program was linked from, and its module if that was a
