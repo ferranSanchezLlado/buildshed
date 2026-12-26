@@ -1,6 +1,7 @@
 //! C++ that Verilator generated from a hardware design, and what was compiled from it.
 use crate::protection::Protection;
-use crate::rules::{Context, Match, any, marker, read_text};
+use crate::rules::{Context, Match, directory, holds, marker, read_text};
+use std::path::Path;
 
 /// Matches `obj_dir` while a source of the design that Verilator recorded is still
 /// there. The project's test benches may write waveforms and coverage beside the code.
@@ -12,7 +13,7 @@ pub(in crate::rules) fn recognize(ctx: &Context<'_>) -> Option<Match> {
     // `S <size and times> "<path from where Verilator ran>"`
     let source = |line: &str| {
         let path = line.strip_prefix("S ")?.split('"').nth(1)?;
-        let own = !path.starts_with("obj_dir/") && std::path::Path::new(path).is_relative();
+        let own = !path.starts_with("obj_dir/") && Path::new(path).is_relative();
         Some(own && ctx.parent.join(path).is_file())
     };
     let designed = std::fs::read_dir(ctx.output).ok()?.flatten().any(|entry| {
@@ -23,10 +24,14 @@ pub(in crate::rules) fn recognize(ctx: &Context<'_>) -> Option<Match> {
             && read_text(&entry.path(), 1024 * 1024)
                 .is_some_and(|text| text.lines().any(|line| source(line) == Some(true)))
     });
-    let results = ["*.vcd", "*.fst", "*.saif", "coverage.dat", "logs/"];
+    let result = |path: &Path| {
+        let kind = path.extension().and_then(|kind| kind.to_str());
+        matches!(kind, Some("vcd" | "fst" | "saif")) || path.ends_with("coverage.dat")
+    };
+    let results = directory(ctx.output, "logs") || holds(ctx.output, result, 4);
     designed.then(|| {
         Match::build("rerun Verilator, as the project's Makefile or script does")
-            .protected_if(any(ctx.output, &results), Protection::LocalData)
+            .protected_if(results, Protection::LocalData)
     })
 }
 
@@ -46,9 +51,10 @@ fn a_verilated_design_goes_while_its_source_is_there() {
     fs::create_dir(root.path().join("rtl")).unwrap();
     fs::write(root.path().join("rtl/top.v"), "").unwrap();
     assert_eq!(found(), Some(None));
-    fs::write(output.join("trace.vcd"), "").unwrap();
+    fs::create_dir_all(output.join("runs/184")).unwrap();
+    fs::write(output.join("runs/184/trace.vcd"), "").unwrap();
     assert_eq!(found(), Some(Some(Protection::LocalData)));
-    fs::remove_file(output.join("trace.vcd")).unwrap();
+    fs::remove_file(output.join("runs/184/trace.vcd")).unwrap();
     fs::write(&record, text.replace("Verilator", "My")).unwrap();
     assert_eq!(found(), None);
 }
