@@ -250,7 +250,7 @@ pub(crate) fn package_has_dependency(project: &Path, package: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::rules::tests::matched;
+    use crate::rules::tests::{matched, write};
     use std::fs;
 
     #[test]
@@ -369,8 +369,7 @@ mod tests {
         let next = r#"{"dependencies":{"next":"^16"}}"#;
         let layout = root.join("src/app/[lang]/layout.tsx");
         fs::write(&manifest, next).unwrap();
-        fs::create_dir_all(layout.parent().unwrap()).unwrap();
-        fs::write(&layout, "").unwrap();
+        write(&layout, "");
         fs::create_dir_all(output.join("server")).unwrap();
         let decide = || matched(&output, root);
         let expected = Some(Match::cache("next build or next dev"));

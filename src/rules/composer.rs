@@ -188,7 +188,7 @@ fn configured_vendor_dir(project: &Path) -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::rules::tests::matched;
+    use crate::rules::tests::{matched, write};
     use std::fs;
 
     #[test]
@@ -243,11 +243,7 @@ mod tests {
         let project = tempfile::tempdir().unwrap();
         let parent = project.path().canonicalize().unwrap();
         let output = parent.join("lib");
-        let write = |name: &str, text: &str| {
-            let path = parent.join(name);
-            fs::create_dir_all(path.parent().unwrap()).unwrap();
-            fs::write(path, text).unwrap();
-        };
+        let write = |name: &str, text: &str| write(&parent.join(name), text);
         write("composer.json", r#"{"config":{"vendor-dir":"lib"}}"#);
         write("composer.lock", "{}");
         write(

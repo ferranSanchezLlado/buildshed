@@ -10,6 +10,12 @@ pub(super) fn matched(output: &Path, scope: &Path) -> Option<Match> {
     recognize(output, scope).unwrap().map(|found| found.rule)
 }
 
+/// Write `text` to `path`, and create the directories above it.
+pub(super) fn write(path: &Path, text: impl AsRef<[u8]>) {
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(path, text).unwrap();
+}
+
 #[test]
 fn nested_project_gates_cover_build_outputs_but_not_dependency_or_env_dirs() {
     for name in [
@@ -363,9 +369,8 @@ fn rules_accept_signatures_and_reject_near_misses() {
             if marker.ends_with('/') {
                 fs::create_dir_all(path).unwrap();
             } else {
-                fs::create_dir_all(path.parent().unwrap()).unwrap();
-                fs::write(
-                    path,
+                write(
+                    &path,
                     if marker.ends_with("composer.json") {
                         "{}"
                     } else if marker.ends_with("pom.xml") {
@@ -375,8 +380,7 @@ fn rules_accept_signatures_and_reject_near_misses() {
                     } else {
                         ""
                     },
-                )
-                .unwrap();
+                );
             }
         }
         let result = recognize(&output, &rule_parent)

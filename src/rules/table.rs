@@ -85,6 +85,7 @@ pub(super) fn clangd(ctx: &Context<'_>) -> Option<Match> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::rules::tests::{matched, write};
     use std::fs;
 
     #[test]
@@ -93,7 +94,7 @@ mod tests {
         let output = project.path().join("elm-stuff");
         fs::create_dir_all(output.join("lamdera")).unwrap();
         fs::write(project.path().join("elm.json"), "{}").unwrap();
-        let found = || crate::rules::tests::matched(&output, project.path());
+        let found = || matched(&output, project.path());
         assert_eq!(found(), None);
         fs::create_dir(output.join("0.19.1")).unwrap();
         fs::write(output.join("0.19.1/d.dat"), "").unwrap();
@@ -110,13 +111,8 @@ mod tests {
     ) {
         let temp = tempfile::tempdir().unwrap();
         let (root, scope) = (temp.path().to_owned(), temp.path().to_owned());
-        let write = move |path: &str, text: &str| {
-            let path = root.join(path);
-            fs::create_dir_all(path.parent().unwrap()).unwrap();
-            fs::write(path, text).unwrap();
-        };
-        let found =
-            move |path: &str| crate::rules::tests::matched(&scope.join(path), &scope).is_some();
+        let write = move |path: &str, text: &str| write(&root.join(path), text);
+        let found = move |path: &str| matched(&scope.join(path), &scope).is_some();
         (temp, write, found)
     }
 
@@ -178,26 +174,23 @@ mod tests {
             for manifest in entry.manifests {
                 assert!(entry.recognize(&ctx).is_none());
                 let manifest = project.join(manifest.replace('*', "pkg"));
-                fs::create_dir_all(manifest.parent().unwrap()).unwrap();
-                fs::write(manifest, "").unwrap();
+                write(&manifest, "");
             }
             for marker in entry.markers {
                 assert!(entry.recognize(&ctx).is_none(), "{name} before {marker}");
                 let (marker, text) = marker.split_once('=').unwrap_or((marker, ""));
                 let path = output.join(marker.trim_end_matches('/').replace('*', "pkg"));
                 if marker.ends_with('/') {
-                    fs::create_dir_all(path.parent().unwrap()).unwrap();
-                    fs::write(&path, "").unwrap();
+                    write(&path, "");
                     assert!(entry.recognize(&ctx).is_none(), "{name} file {marker}");
                     fs::remove_file(&path).unwrap();
                     fs::create_dir_all(path).unwrap();
                 } else {
-                    fs::create_dir_all(path.parent().unwrap()).unwrap();
                     if !text.is_empty() {
-                        fs::write(&path, "other").unwrap();
+                        write(&path, "other");
                         assert!(entry.recognize(&ctx).is_none(), "{name} other {marker}");
                     }
-                    fs::write(path, text).unwrap();
+                    write(&path, text);
                 }
             }
             assert_eq!(entry.recognize(&ctx), Some((entry.kind)(entry.hint)));

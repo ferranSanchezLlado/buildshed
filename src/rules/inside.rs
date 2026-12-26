@@ -66,6 +66,7 @@ mod tests {
     use crate::{
         fs::tree::{Measurement::*, TreeKind, tree_size},
         protection::Protection,
+        rules::tests::write,
     };
     use std::fs;
 
@@ -75,8 +76,7 @@ mod tests {
         let measure = || tree_size(temp.path(), TreeKind::BuildOutput).unwrap();
         let write = |dir: &str, text: &str| {
             let dir = temp.path().join(dir);
-            fs::create_dir_all(&dir).unwrap();
-            fs::write(dir.join("CMakeLists.txt"), text).unwrap();
+            write(&dir.join("CMakeLists.txt"), text);
             dir
         };
         let dependency =

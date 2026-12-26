@@ -90,17 +90,13 @@ fn flutter_test_kernel(output: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::rules::tests::matched;
+    use crate::rules::tests::{matched, write};
     use std::fs;
 
     #[test]
     fn a_flutter_build_goes_unless_it_holds_a_release() {
         let project = tempfile::tempdir().unwrap();
         let output = project.path().join("build");
-        let write = |path: &Path, text: &str| {
-            fs::create_dir_all(path.parent().unwrap()).unwrap();
-            fs::write(path, text).unwrap();
-        };
         let recognize = || matched(&output, project.path());
         write(&project.path().join("pubspec.yaml"), "name: example\n");
         let id = output.join("app/intermediates/flutter/debug/.last_build_id");

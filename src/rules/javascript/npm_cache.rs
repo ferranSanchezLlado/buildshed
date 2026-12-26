@@ -155,7 +155,7 @@ fn verify_blob(path: &Path, expected: &[u8; 64]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::rules::recognize;
+    use crate::rules::{recognize, tests::write};
     use std::{fs, path::Path};
     use tempfile::tempdir;
 
@@ -176,8 +176,7 @@ mod tests {
             &hex[2..4],
             &hex[4..]
         ));
-        fs::create_dir_all(blob.parent().unwrap()).unwrap();
-        fs::write(&blob, body).unwrap();
+        write(&blob, body);
         blob
     }
 

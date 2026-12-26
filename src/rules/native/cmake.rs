@@ -124,7 +124,7 @@ fn origin(build: &Path, record: &str, key: &str, source: &Path) -> Option<String
 #[cfg(test)]
 mod tests {
     use super::{Protection, conventional};
-    use crate::rules::Context;
+    use crate::rules::{Context, tests::write};
     use std::fs;
     use tempfile::tempdir;
 
@@ -164,8 +164,7 @@ mod tests {
             ("artifacts/../../elsewhere", false),
         ] {
             let list = owner.join(source).join("CMakeLists.txt");
-            fs::create_dir_all(list.parent().unwrap()).unwrap();
-            fs::write(&list, "").unwrap();
+            write(&list, "");
             let home = format!("DIRECTORY:INTERNAL={}", owner.display());
             let text = text.replace(&home, &format!("{home}/{source}"));
             fs::write(&cache, text).unwrap();

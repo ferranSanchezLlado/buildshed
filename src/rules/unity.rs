@@ -39,17 +39,13 @@ fn lmdb(path: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::Protection;
-    use crate::rules::tests::matched;
+    use crate::rules::tests::{matched, write};
     use std::{fs, path::Path};
 
     #[test]
     fn a_library_needs_a_closed_project_and_both_databases() {
         let root = tempfile::tempdir().unwrap();
-        let write = |path: &str, contents: &[u8]| {
-            let path = root.path().join(path);
-            fs::create_dir_all(path.parent().unwrap()).unwrap();
-            fs::write(path, contents).unwrap();
-        };
+        let write = |path: &str, contents: &[u8]| write(&root.path().join(path), contents);
         // The first bytes of a database that Unity 2021.3 wrote.
         let database = b"\0\0\0\0\0\0\0\0\0\0\x08\0\0\0\0\0\xde\xc0\xef\xbe\x01\0\0\0";
         let found =

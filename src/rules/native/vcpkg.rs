@@ -30,14 +30,9 @@ pub(in crate::rules) fn recognize(ctx: &Context<'_>) -> Option<Match> {
 
 #[test]
 fn build_trees_go_unless_a_source_was_unpacked_for_editing() {
-    use crate::rules::tests::matched;
-    use std::fs;
+    use crate::rules::tests::{matched, write};
     let root = tempfile::tempdir().unwrap();
-    let write = |path: &str| {
-        let path = root.path().join(path);
-        fs::create_dir_all(path.parent().unwrap()).unwrap();
-        fs::write(path, "").unwrap();
-    };
+    let write = |path: &str| write(&root.path().join(path), "");
     let found = |name: &str| {
         let found = matched(&root.path().join(name), root.path());
         found.map(|rule| rule.protection)

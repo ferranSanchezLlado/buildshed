@@ -217,7 +217,7 @@ fn children<'a, 'i>(node: Node<'a, 'i>, tag: &str) -> impl Iterator<Item = Node<
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::rules::tests::matched;
+    use crate::rules::tests::{matched, write};
     use std::fs;
 
     #[test]
@@ -229,10 +229,6 @@ mod tests {
         ] {
             let project = tempfile::tempdir().unwrap();
             let output = project.path().join(output);
-            let write = |path: &Path, text: &str| {
-                fs::create_dir_all(path.parent().unwrap()).unwrap();
-                fs::write(path, text).unwrap();
-            };
             for file in files {
                 let (path, text) = file.split_once('=').unwrap_or((file, ""));
                 write(&project.path().join(path), text);
@@ -295,8 +291,7 @@ mod tests {
             ("bundle/release/app-release.aab", true),
         ] {
             let path = output.join("outputs").join(path);
-            fs::create_dir_all(path.parent().unwrap()).unwrap();
-            fs::write(&path, "").unwrap();
+            write(&path, "");
             let found = matched(&output, project.path()).unwrap();
             let expected = released.then_some(Protection::ReleaseBuild);
             assert_eq!(found.protection, expected, "{path:?}");
