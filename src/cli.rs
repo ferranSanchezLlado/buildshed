@@ -1,7 +1,7 @@
 //! Command-line arguments and dispatch. A bare `buildshed` previews; `clean`
 //! previews, confirms, then applies.
 
-use crate::{Result, compression::unpack, log, scan};
+use crate::{Result, compression::unpack, restore, scan};
 use clap::{Args, CommandFactory, Parser, Subcommand};
 use std::{
     io::{BufRead, IsTerminal, Write},
@@ -38,7 +38,7 @@ pub(crate) fn run() -> Result<()> {
             }
             Err(problems.join("\nerror: ").into())
         }
-        Action::Restore { root, check, .. } if check => log::Restore::read(&root)?
+        Action::Restore { root, check, .. } if check => restore::Restore::read(&root)?
             .check(std::io::stdout())
             .map_err(|error| error.to_string().into()),
         Action::Restore { root, yes, .. } => restore(&root, yes),
@@ -55,7 +55,7 @@ pub(crate) fn run() -> Result<()> {
 
 /// Preview, confirm, then unpack what `clean` compressed beneath `root`.
 fn restore(root: &Path, yes: bool) -> Result<()> {
-    let restore = log::Restore::read(root)?;
+    let restore = restore::Restore::read(root)?;
     let mut stdout = std::io::stdout();
     for path in &restore.archived {
         writeln!(stdout, "UNPACK    {path:?}")?;

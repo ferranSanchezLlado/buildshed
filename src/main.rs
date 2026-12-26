@@ -24,7 +24,8 @@
 //! | [`fs`]                | Link-safe filesystem primitives                       |
 //! | [`fs::tree`]          | Tree sizing that refuses protected entries            |
 //! | [`compression`]       | Optional zstd archiving of large files                |
-//! | [`log`]               | Record of what `clean` changed, and its restoration   |
+//! | [`log`]               | Record of what `clean` changed                        |
+//! | [`restore`]           | Undoing what that record says, as far as possible     |
 //! | [`shell`]             | Commands that `restore` prints for the user           |
 //!
 //! To support a new tool, register a recognizer in [`rules`] (or
@@ -36,6 +37,7 @@ mod compression;
 mod fs;
 mod log;
 mod protection;
+mod restore;
 mod rules;
 mod scan;
 mod shell;
