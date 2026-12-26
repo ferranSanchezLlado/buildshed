@@ -93,7 +93,14 @@ const WORKSPACES: &[(&str, &str, &str)] = &[
         "node_modules/.yarn-integrity",
         "yarn install --frozen-lockfile in the workspace root (Yarn Classic)",
     ),
+    (
+        PNPM_LOCK,
+        "node_modules/.modules.yaml",
+        "pnpm install --frozen-lockfile in the workspace root",
+    ),
 ];
+
+const PNPM_LOCK: &str = "pnpm-lock.yaml";
 
 /// What Finder, npm, Yarn and common tools keep in `node_modules` beside packages. No
 /// package starts with a dot.
@@ -390,12 +397,18 @@ fn install(hint: &'static str, modules: &Path) -> Match {
 /// Returns the command that restores the `node_modules` of a workspace member, if the
 /// state file in the root's names it and every package at its top.
 fn member_install(ctx: &Context<'_>) -> Option<&'static str> {
-    let locks = ["package-lock.json", "yarn.lock"];
+    let locks = ["package-lock.json", "yarn.lock", PNPM_LOCK];
     let root = owner(ctx.parent.parent()?, ctx.scope, &locks)?;
-    let (_, state, hint) = WORKSPACES
+    let (lock, state, hint) = WORKSPACES
         .iter()
         .find(|(lock, state, _)| file(root, lock) && file(root, state))?;
-    let state = read_text(&root.join(state), STATE_LIMIT)?;
+    let mut state = read_text(&root.join(state), STATE_LIMIT)?;
+    let mut links = HashSet::new();
+    if *lock == PNPM_LOCK {
+        links = pnpm_links(root, &relative(root, ctx.parent)?)?;
+        // The packages of `nodeLinker: hoisted`, in YAML before pnpm 11.
+        state = state.replace("\n    - ", "\n\"").replace('\n', "\"");
+    }
     let path = format!("\"{}", relative(root, ctx.output)?);
     // Yarn Classic lists the directories, the others each package.
     let listed = state.contains(&format!("{path}\""));
@@ -404,16 +417,37 @@ fn member_install(ctx: &Context<'_>) -> Option<&'static str> {
         .skip(1)
         .filter_map(|rest| rest.split('"').next())
         .collect();
+    let package = |name: &str| {
+        packages.contains(name) || links.contains(name) && ctx.output.join(name).is_symlink()
+    };
     let known = |name: &str| {
         HIDDEN.contains(&name)
             || listed && !name.starts_with('.')
-            || packages.contains(name)
+            || package(name)
             || name.starts_with('@')
                 && holds_only(&ctx.output.join(name), |inner| {
-                    packages.contains(format!("{name}/{inner}").as_str())
+                    package(&format!("{name}/{inner}"))
                 })
     };
-    ((listed || !packages.is_empty()) && holds_only(ctx.output, known)).then_some(hint)
+    let any = listed || !packages.is_empty() || !links.is_empty();
+    (any && holds_only(ctx.output, known)).then_some(hint)
+}
+
+/// The packages that pnpm links into the `node_modules` of `member`, from `importers` in
+/// its lockfile.
+fn pnpm_links(root: &Path, member: &str) -> Option<HashSet<String>> {
+    let lock = read_text(&root.join(PNPM_LOCK), STATE_LIMIT)?;
+    let key = |line: &str, indent| {
+        let line = line.strip_prefix(indent)?;
+        let (key, _) = line.split_once(':')?;
+        (!key.starts_with(' ')).then(|| key.trim_matches('\'').to_owned())
+    };
+    // pnpm's own version is locked first, in a document of the same form.
+    let (_, importers) = lock.rsplit_once("\nimporters:")?;
+    let mut lines = importers.lines();
+    lines.find(|line| key(line, "  ").is_some_and(|key| key == member))?;
+    let section = lines.take_while(|line| line.starts_with("    "));
+    Some(section.filter_map(|line| key(line, "      ")).collect())
 }
 
 /// Tests for the `common/temp` that `rush install` filled for this very `project`,

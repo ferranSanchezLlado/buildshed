@@ -136,6 +136,48 @@ fn members_of_a_workspace_go_before_the_state_file_that_names_them() {
 }
 
 #[test]
+fn members_of_a_pnpm_workspace_go_if_the_lockfile_or_the_state_names_all_in_them() {
+    let lock = "---\nimporters:\n\n  .: {}\n\n---\ncatalogs:\n\n  packages/a:\n    ms:\n\nimporters:\n\n  packages/a:\n    dependencies:\n      '@types/ms':\n        specifier: 1.0.0\n      ms:\n        specifier: 2.1.3\n\n  packages/b:\n    dependencies:\n      other:\n        specifier: 1.0.0\n";
+    let yaml = "hoistedLocations:\n  ms@2.1.2:\n    - packages/a/node_modules/real\n";
+    let json = r#"{"hoistedLocations": {"ms@2.1.2": ["packages/a/node_modules/real"]}}"#;
+    for state in [yaml, json] {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        for file in [
+            "package.json",
+            "packages/a/package.json",
+            "packages/b/package.json",
+        ] {
+            write(&root.join(file), "{}");
+        }
+        write(&root.join("pnpm-lock.yaml"), lock);
+        write(&root.join("node_modules/.modules.yaml"), state);
+        let (outer, member) = (
+            Path::new("node_modules"),
+            Path::new("packages/a/node_modules"),
+        );
+        write(&root.join(member).join("real/index.js"), lock);
+        #[cfg(unix)]
+        for name in ["ms", "@types/ms"] {
+            let link = root.join(member).join(name);
+            fs::create_dir_all(link.parent().unwrap()).unwrap();
+            std::os::unix::fs::symlink("nowhere", link).unwrap();
+        }
+        assert_eq!(candidates(root), [member, outer]);
+        // Unknown, of another member, and what pnpm replaces with a link.
+        for by_hand in [".ignored_ms", "mine", "other", "@types/node"] {
+            write(&root.join(member).join(by_hand).join("a.js"), "");
+            assert_eq!(candidates(root), [outer], "{by_hand}");
+            fs::remove_dir_all(root.join(member).join(by_hand)).unwrap();
+        }
+        #[cfg(unix)]
+        fs::remove_file(root.join(member).join("ms")).unwrap();
+        write(&root.join(member).join("ms/index.js"), "");
+        assert_eq!(candidates(root), [outer]);
+    }
+}
+
+#[test]
 fn a_next_export_goes_only_from_where_next_wrote_it() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path();

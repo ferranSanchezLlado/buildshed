@@ -131,6 +131,7 @@ build wrote as many files as before, except where noted:
 | Yarn 3 cache, Next.js static export | tailwind-nextjs-starter-blog (1,083 archives, 168 MiB) |
 | Yarn 4 unplugged packages | clipanion |
 | npm and Yarn Classic workspaces | modernweb-dev/web (18 members, 59 MiB), metro. Yarn 3.8.7 and 4.12.0 in a small workspace |
+| pnpm 12 workspaces | tRPC (53 members), Starlight (17), Vue (16). pnpm 8 to 11, and 8 and 11 with the hoisted linker, in a small workspace |
 | pnpm 9.15.9, 10.33.4 and 11.29.1 store | defu |
 | Rush 5.183, moon 2.6.10 | A project of one package |
 | Nitro | nuxt/hackernews, SolidStart's basic template |
