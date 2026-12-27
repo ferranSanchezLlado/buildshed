@@ -37,6 +37,11 @@ const KEPT: &[&str] = &[
     "wix/*.msi",
     "distrib/",
     "wheels/*.whl",
+    // Packagers that run after the build often write beside the program.
+    "release/*.dmg",
+    "release/*.msi",
+    "release/*.deb",
+    "release/*.AppImage",
 ];
 
 /// Whether `output` holds some of [`KEPT`], maybe compressed by `clean`, or [`bundles`].
@@ -249,6 +254,7 @@ mod tests {
             "dist/bundle/dmg/app.dmg",
             "x86_64-pc-windows-msvc/dist/bundle/nsis/app.exe",
             "debian/app.deb",
+            "release/app.dmg",
             "wheels/app.whl",
             "wheels/compressed.whl.zst",
             "deploy/demo-keypair.json",
