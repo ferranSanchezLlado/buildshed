@@ -645,3 +645,31 @@ fn only_commits_that_nothing_else_names_keep_a_worktree() {
     }
     assert_eq!(git(&owner, &["rev-parse", "amended@{1}"]), amended);
 }
+
+#[cfg(unix)]
+#[test]
+fn changes_that_the_configuration_hides_from_git_keep_the_checkout() {
+    let temp = tempdir().unwrap();
+    let owner = temp.path().join("main");
+    repo(&owner);
+    for (key, value) in [
+        ("core.ignoreCase", "true"),
+        ("core.checkStat", "minimal"),
+        ("core.trustctime", "false"),
+    ] {
+        git(&owner, &["config", key, value]);
+    }
+    let (same, case) = (temp.path().join("same"), temp.path().join("case"));
+    linked(&owner, &same, "same");
+    linked(&owner, &case, "case");
+    age_tree(&owner, &same, "same");
+    git(&same, &["update-index", "--refresh"]);
+    // The status of the file changes in another second.
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    fs::write(same.join("tracked"), "edit").unwrap();
+    age_tree(&owner, &same, "same");
+    // Another file only where names differ in case, as on Linux.
+    fs::write(case.join("Tracked"), "mine").unwrap();
+    run_ok("clean", temp.path(), ANY_AGE);
+    assert!(same.exists() && case.exists());
+}

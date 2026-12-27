@@ -205,6 +205,14 @@ fn clean_status(checkout: &Path) -> Result<bool> {
     let (status, output) = git_read(
         checkout,
         &[
+            // On a case-sensitive filesystem, this hides an untracked `a` beside a tracked `A`.
+            "-c",
+            "core.ignoreCase=false",
+            // These hide a change that kept the size and the modification time.
+            "-c",
+            "core.checkStat=default",
+            "-c",
+            "core.trustctime=true",
             "status",
             "--porcelain=v1",
             "-z",
