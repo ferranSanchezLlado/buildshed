@@ -249,8 +249,9 @@ the log explains it to whoever finds the tree in some years.
   a list that is not as `clean` saved it as `DAMAGED`, also if you answer no. `--check` also
   fails if a line of the log cannot be read. An archive stays as
   `BLOCKED` while something else, such as a directory, has the name of its file.
-- **Commands.** `restore` prints commands and never runs them. They come from the log, so
-  read them first if the tree came from someone else. A path or branch that cannot
+- **Commands.** `restore` prints commands and never runs them. They come from the log, and
+  `git worktree add` runs the hooks of its repository, so read them first if the tree came
+  from someone else. A path or branch that cannot
   be quoted safely gets no command.
 - **Worktrees.** If the branch of a removed worktree has moved since, the line below the
   command names the commit it was at. Outputs of the worktree are listed once it exists
