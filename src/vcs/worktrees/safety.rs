@@ -4,7 +4,6 @@ use super::Candidate;
 use crate::{
     Result,
     fs::{holds_only, present, read_regular},
-    rules::versions::plain,
     vcs::{git, git::git_fed, git_marker, git_outputs, git_read},
 };
 use std::{ffi::OsStr, path::Path};
@@ -286,14 +285,12 @@ fn own_commits(git_dir: &Path) -> Result<Option<String>> {
         };
         for line in text.split(|&byte| byte == b'\n').filter(|l| !l.is_empty()) {
             // An entry of a reflog starts with the commits before and after it.
-            let ids = if *file == log { 2 } else { 1 };
-            for id in line.split(|&byte| byte == b' ').take(ids) {
-                match std::str::from_utf8(id) {
-                    Ok(id) if matches!(id.len(), 40 | 64) && plain(id, "") => {
-                        names.push(id.to_owned())
-                    }
-                    _ => return Ok(None),
+            let ids = if *file == log { 3 } else { 1 };
+            for id in line.splitn(ids, |&byte| byte == b' ').take(2) {
+                if !matches!(id.len(), 40 | 64) || !id.iter().all(u8::is_ascii_hexdigit) {
+                    return Ok(None);
                 }
+                names.push(String::from_utf8_lossy(id).into_owned());
             }
         }
     }
