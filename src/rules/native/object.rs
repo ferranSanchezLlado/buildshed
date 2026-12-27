@@ -180,17 +180,13 @@ fn valid_coff(bytes: &[u8]) -> bool {
     }
     // Microsoft's extended bigobj format: validate its complete signature,
     // version, architecture, and nonzero section count (not merely Sig1/Sig2).
-    if bytes.len() >= HEADER_BYTES
+    bytes.len() >= HEADER_BYTES
         && bytes[..2] == [0, 0]
         && bytes[2..4] == [0xff, 0xff]
         && u16::from_le_bytes([bytes[4], bytes[5]]) >= 2
         && bytes[12..28] == BIGOBJ_CLASS_ID
         && supported_coff_machine(u16::from_le_bytes([bytes[6], bytes[7]]))
         && u32::from_le_bytes(bytes[44..48].try_into().unwrap()) > 0
-    {
-        return true;
-    }
-    false
 }
 
 fn supported_coff_machine(machine: u16) -> bool {
