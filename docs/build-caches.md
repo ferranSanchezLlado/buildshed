@@ -155,7 +155,8 @@ back. A Maven, sbt or Gradle output with any of these stays:
 
 | Tool | In the output |
 |---|---|
-| JHipster, Ktor's tutorial | An H2 database in `h2db/db/` or at the top (`*.mv.db`) |
+| JHipster | An H2 database in `h2db/db/` |
+| Ktor's tutorial | One at the top, where [any database](../README.md#how-it-decides) keeps an output |
 | App Engine's development server | `<application>/WEB-INF/appengine-generated/local_db.bin` |
 | Corda's `deployNodes` | `nodes/<name>/persistence.mv.db` |
 | Lagom | `embedded-cassandra/` |

@@ -142,6 +142,41 @@ fn symlinked_output_is_not_traversed_or_cleaned() {
     assert!(outside.join("release/app").exists());
 }
 
+/// Git ignores the whole output, so nothing else would tell that the file was there.
+#[test]
+fn a_file_of_the_users_at_the_top_of_an_output_keeps_it() {
+    let temp = tempdir().unwrap();
+    let root = temp.path();
+    let kept = [
+        "cargo/target/Plan.PDF",
+        "run/target/shop.db",
+        "node/node_modules/notes.txt",
+    ];
+    let gone = [
+        // What Maven's JUnit provider writes, a published site, and documentation.
+        "surefire/target/junit-platform-unique-ids-1.txt",
+        "site/target/index.html",
+        "site/target/notes.txt",
+        "docs/target/doc/notes.txt",
+        "package/node_modules/lib/notes.txt",
+    ];
+    for path in kept.iter().chain(&gone) {
+        let path = root.join(path);
+        let project = root.join(path.strip_prefix(root).unwrap().iter().next().unwrap());
+        if path.iter().any(|name| name == "node_modules") {
+            node_output(&project, 16);
+        } else {
+            cargo_project(&project);
+        }
+        write(&path, "");
+    }
+    let report = run_ok("clean", root, &["--verbose"]);
+    let reason = "[has a file at its top that looks like your own, such as notes or a database]";
+    assert_eq!(report.matches(reason).count(), kept.len(), "{report}");
+    assert!(kept.iter().all(|path| root.join(path).exists()));
+    assert!(gone.iter().all(|path| !root.join(path).exists()));
+}
+
 #[cfg(unix)]
 #[test]
 fn symlinked_project_file_is_not_dotnet_evidence() {

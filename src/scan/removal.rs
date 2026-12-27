@@ -10,7 +10,7 @@ use crate::{
     Result,
     fs::{
         EntryMetadata, Identity, contains_working_directory,
-        list::Entry,
+        list::{Entry, list},
         tree::{Measurement, TreeKind, listed_size, tree_size},
         unreadable,
     },
@@ -76,6 +76,15 @@ pub(crate) fn inspect(
     };
     if let Some(reason) = kept {
         return Ok(Decision::Protected(reason));
+    }
+    // Any other cache may be a package with documentation.
+    if (tree_kind(&rule) == TreeKind::BuildOutput || path.ends_with("node_modules"))
+        && match entries {
+            Some(entries) => protection::holds_own_file(entries),
+            None => protection::holds_own_file(&list(path)?),
+        }
+    {
+        return Ok(Decision::Protected(Protection::OwnFile));
     }
     // Read before the tree, so that a directory put in its place later differs.
     let identity = Identity::from_metadata(&path.symlink_metadata()?);

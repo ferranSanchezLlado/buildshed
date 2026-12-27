@@ -3,7 +3,7 @@
 
 use crate::{
     Result,
-    fs::{list::Entry, present},
+    fs::{EntryKind, list::Entry, present},
     vcs::OTHER_VCS,
 };
 use std::{
@@ -163,6 +163,44 @@ pub(crate) fn check_scan_root(root: &Path) -> Result<()> {
     Ok(())
 }
 
+/// Whether a build output, listed as `entries`, has at its top what looks like the
+/// user's own: a document, or the database of a program that was run there. Tools
+/// hardly write either in that place; projects that do are rarer than such files.
+/// A website, with its `index.html`, has copies of what the project publishes.
+pub(crate) fn holds_own_file(entries: &[Entry]) -> bool {
+    const KINDS: &[&str] = &[
+        "txt", "md", "pdf", "rtf", "doc", "docx", "odt", "pages", "xls", "xlsx", "ods", "csv",
+        "numbers", "ppt", "pptx", "odp", "ipynb", "kdbx", "db", "sqlite", "sqlite3", "duckdb",
+    ];
+    // Parts of the names that tools do write there.
+    const GENERATED: &[&str] = &[
+        "CMake",             // CMake, OpenCV
+        "install_manifest",  // CMake, ament
+        "zephyr_",           // Zephyr
+        "sysbuild_",         // Zephyr
+        "junit-platform-",   // Maven's JUnit provider
+        "maven-",            // Maven's Javadoc plugin
+        ".build_artifacts.", // GraalVM
+        "-status.txt",       // Bazel
+        "warn-",             // PyInstaller
+        "stack.sqlite3",     // Stack
+        "build.db",          // SwiftPM, Xcode
+        "manifest.db",       // SwiftPM
+        ".VC.db",            // Visual Studio
+    ];
+    let own = |Entry { name, metadata }: &Entry| {
+        let extension = Path::new(name).extension().unwrap_or_default();
+        KINDS
+            .iter()
+            .any(|kind| extension.eq_ignore_ascii_case(kind))
+            && matches!(metadata, Ok(found) if matches!(found.kind, EntryKind::File(_)))
+            && !name
+                .to_str()
+                .is_some_and(|name| GENERATED.iter().any(|part| name.contains(part)))
+    };
+    entries.iter().any(own) && !entries.iter().any(|entry| entry.name == "index.html")
+}
+
 /// A check succeeded and found a reason to keep the candidate. A check that
 /// couldn't run still returns an error through its normal `Result` path.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize)]
@@ -182,6 +220,7 @@ pub(crate) enum Protection {
     InvalidWorktreePointer,
     SpecialEntry,
     UnexpectedEntry,
+    OwnFile,
     RecentlyModified,
     ApplicationBundle,
     Unreadable,
@@ -226,6 +265,9 @@ impl fmt::Display for Protection {
             Self::InvalidWorktreePointer => "worktree .git is not a regular file",
             Self::SpecialEntry => "contains a special filesystem entry",
             Self::UnexpectedEntry => "contains an entry its tool does not create",
+            Self::OwnFile => {
+                "has a file at its top that looks like your own, such as notes or a database"
+            }
             Self::RecentlyModified => "modified within --older-than",
             Self::ApplicationBundle => "application bundle",
             Self::Unreadable => "unreadable",

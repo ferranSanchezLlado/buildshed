@@ -27,9 +27,8 @@ const GRADLE_STATE: &[&[&str]] = &[
 
 /// What development servers and fuzzers keep in the build directory between runs.
 const DATA: &[&str] = &[
-    // The databases of JHipster and of Ktor's tutorial.
+    // The database of JHipster. That of Ktor's tutorial lies at the top, where any protects.
     "h2db/db/*.mv.db",
-    "*.mv.db",
     // The local Datastore of App Engine, in the unpacked application.
     "*/WEB-INF/appengine-generated/local_db.bin",
     // A test network of Corda.
@@ -239,7 +238,6 @@ mod tests {
             for (path, kept) in [
                 ("h2db/testdb/shop.mv.db", false),
                 ("h2db/db/shop.mv.db", true),
-                ("db.mv.db", true),
                 ("shop-1.0/WEB-INF/appengine-generated/local_db.bin", true),
                 ("nodes/PartyA/persistence.mv.db", true),
                 ("embedded-cassandra/data/a", true),

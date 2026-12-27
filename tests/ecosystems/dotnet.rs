@@ -80,7 +80,7 @@ fn bin_stays_with_anything_that_a_build_would_not_bring_back() {
     // A restore, or an editor that loads the project, does not hide an edit.
     set_modified(&debug.join("App.dll"), after(60));
     set_modified(&root.join(OBJ), after(120));
-    let loaded = ["App.AssemblyInfo.cs", "notes.txt"].map(|name| root.join("obj").join(name));
+    let loaded = ["App.AssemblyInfo.cs", "notes.json"].map(|name| root.join("obj").join(name));
     for file in &loaded {
         write(file, "");
         set_modified(file, after(120));

@@ -67,8 +67,9 @@ just a directory name. The evidence, and the names for `--only`, are listed for
 Finished installers stay, such as those of Tauri, Electron, Compose, CPack and .NET. Of a
 Cargo `target/` that holds one, only the intermediate files go; other outputs then stay whole.
 Otherwise an output goes as a whole, with any results a tool keeps in it, such as test logs
-and installed files in a CMake or Meson `build/`. Move those out first, or keep the whole
-output with a `.buildshedkeep`.
+and installed files in a CMake or Meson `build/`, and with your own files in it, except for
+[those at its top](#how-it-decides) that look like yours. Move those out first, or keep the
+whole output with a `.buildshedkeep`.
 
 ## How it decides
 
@@ -80,6 +81,11 @@ output with a `.buildshedkeep`.
   or Jujutsu, stay. CVS is not recognized.
 - **`.buildshedkeep` wins.** An empty `.buildshedkeep`, in any letter case, protects
   its directory and everything below, and any candidate that contains it.
+- **Your files at the top of an output keep it.** A text, office or PDF document, a CSV
+  file, a notebook or a database directly in a build output, such as
+  `cmake-build-debug/input.txt`, or in `node_modules/`, protects all of it. The names that
+  CMake, Maven and others write there don't, nor does anything in a website, which has an
+  `index.html`. Deeper files are not checked: builds copy such files there themselves.
 - **Age gate.** Anything modified within `--older-than` (default `7d`) stays.
 - **Unreadable is not empty.** A directory below `DIR` that cannot be listed stays, and
   so does an output that contains one; the scan goes on.
