@@ -52,7 +52,7 @@ size. When more than three outputs under 1 MiB share a hint, they share one row.
 | JavaScript | `node_modules/` of npm, pnpm, Yarn, Bun and Deno, builds and caches of Next.js, Nuxt, Vite, Storybook, Turborepo and others |
 | Python | Virtualenvs, `__pycache__/`, pytest, mypy and Ruff caches, tox and nox environments |
 | JVM and .NET | Maven, Gradle and sbt builds, .NET `bin/` and `obj/` |
-| C and C++ | CMake and Meson build directories, object files beside their source |
+| C and C++ | CMake and Meson build directories, object files beside their source, what Visual C++ and Visual Studio keep between builds |
 | Apps and games | Flutter, Xcode, CocoaPods, Unity, Godot |
 | Other languages | Clojure, Dart, Elixir, Elm, Erlang, Fortran, Gleam, Haskell, Julia, Lean, OCaml, PureScript, R, ReScript, Ruby, Solidity, Swift, Zig |
 | Other tools | Bazel, Buck2, Terraform, AWS CDK, Sphinx, Pixi, Snakemake, vcpkg, PlatformIO, ESP-IDF and more |

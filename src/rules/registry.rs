@@ -48,7 +48,7 @@ pub(super) const RULES: &[(&str, Rule)] = &[
     ("zig", Rule::Fallible(native::bazel_zig::zig)),
     ("bazel", Rule::Fallible(native::bazel_zig::bazel)),
     ("xcode", Rule::Check(platform::ide::xcode)),
-    ("msbuild", Rule::Check(platform::ide::msbuild)),
+    ("visual-studio", Rule::Check(platform::ide::visual_studio)),
     ("mix", Rule::Check(beam::mix)),
     ("mix", Rule::Holding(&[".hex"], beam::hex_package)),
     (

@@ -5,10 +5,12 @@
 
 use std::{fs, io::Read, path::Path};
 
-use super::{go, javascript::typescript, native::object, python::build::cython};
+use super::{
+    go, javascript::typescript, native::object, platform::ide::visual_cpp, python::build::cython,
+};
 
 /// The `--only` names of generated files.
-pub(crate) const TOOLS: [&str; 7] = [
+pub(crate) const TOOLS: [&str; 8] = [
     "cython",
     "go",
     "java",
@@ -16,6 +18,7 @@ pub(crate) const TOOLS: [&str; 7] = [
     "object",
     "scons",
     "typescript",
+    "visual-studio",
 ];
 
 /// The kind of generated file a [`recognize`] match found.
@@ -36,7 +39,19 @@ const CYTHON_SOURCE: u64 = 1 << 16;
 /// Filter ordinary source and data files before inspecting their mount and contents.
 pub(crate) fn possible_name(path: &Path, bytes: u64) -> bool {
     let extension = path.extension().and_then(|e| e.to_str());
-    matches!(extension, Some("o" | "obj" | "class" | "tsbuildinfo"))
+    let compiled = [
+        "o",
+        "obj",
+        "class",
+        "tsbuildinfo",
+        "pch",
+        "pdb",
+        "idb",
+        "ilk",
+        "iobj",
+        "ipdb",
+    ];
+    extension.is_some_and(|extension| compiled.contains(&extension))
         || matches!(extension, Some("c" | "cpp")) && bytes >= CYTHON_SOURCE
         || possible_program(path) && bytes >= GO_PROGRAM
         || matches!(
@@ -60,6 +75,7 @@ pub(crate) fn recognize(path: &Path, scope: &Path) -> Option<Hint> {
     let (tool, label) = match name {
         _ if object::generated_object(path, scope) => ("object", "compiler object"),
         _ if !regular(path) => return None,
+        _ if visual_cpp(path, scope) => ("visual-studio", "rebuild the Visual C++ project"),
         ".ninja_log" if regular(&parent.join("build.ninja")) && ninja_log(path) => {
             ("ninja", "Ninja build log")
         }

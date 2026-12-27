@@ -7,6 +7,7 @@ mod catalog_outputs;
 mod cmake;
 mod dotnet;
 mod dune;
+#[cfg(unix)]
 mod ide;
 mod julia;
 mod jvm_outputs;
