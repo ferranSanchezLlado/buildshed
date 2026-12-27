@@ -6,6 +6,7 @@ use super::{
 };
 use crate::fs::list::{Entry as Listed, list};
 use crate::protection::Protection;
+use std::{ffi::OsStr, path::Path};
 
 /// A fixed signature: the output name, any one manifest beside it, and every
 /// [`marker`](super::marker) inside it. A leading `*` in `output` matches a
@@ -103,6 +104,43 @@ pub(super) fn unreal(ctx: &Context<'_>) -> Option<Match> {
         })
 }
 
+/// Matches the site that Hugo wrote. Hugo leaves what else is there, so a file that is no
+/// page, style or icon and that `static/` lacks, such as a `CNAME`, keeps it.
+pub(super) fn hugo(ctx: &Context<'_>) -> Option<Match> {
+    let config = [
+        "hugo.toml",
+        "hugo.yaml",
+        "hugo.json",
+        "config.toml",
+        "config.yaml",
+        "config.json",
+        "config/_default/",
+    ];
+    if ctx.name != "public" || !any(ctx.parent, &config) {
+        return None;
+    }
+    let generator = b"content=\"Hugo ";
+    read_prefix(&ctx.output.join("index.html"), 1024 * 1024)?
+        .windows(generator.len())
+        .find(|part| part == generator)?;
+    let kinds = [
+        "html", "xml", "json", "js", "css", "map", "txt", "ico", "png", "svg",
+    ];
+    let foreign = |path: &Path| {
+        let part = |part: Option<&OsStr>| part.and_then(OsStr::to_str).unwrap_or("").to_owned();
+        let (name, kind) = (part(path.file_name()), part(path.extension()));
+        let sources = [format!("static/{name}"), format!("themes/*/static/{name}")];
+        // Sites for Netlify let Hugo write the first two.
+        !matches!(name.as_str(), "_headers" | "_redirects")
+            && !kinds.contains(&kind.as_str())
+            && !any(ctx.parent, &sources.each_ref().map(String::as_str))
+    };
+    Some(
+        Match::build("hugo, with the project's options")
+            .protected_if(holds(ctx.output, foreign, 0), Protection::UnexpectedEntry),
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -185,6 +223,23 @@ mod tests {
         assert_eq!(found(), Some(None));
         write("Intermediate/Android/arm64/gradle/app/release/app.aab", "");
         assert_eq!(found(), Some(Some(Protection::ReleaseBuild)));
+    }
+
+    #[test]
+    fn hugo_sites_keep_files_that_hugo_did_not_write() {
+        let (root, write, _) = project();
+        let output = root.path().join("public");
+        let found = || matched(&output, root.path()).map(|rule| rule.protection);
+        write("hugo.toml", "");
+        write("public/index.html", "<html><head></head></html>");
+        assert_eq!(found(), None);
+        let page = "<head>\n\t<meta name=\"generator\" content=\"Hugo 0.154.0\"></head>";
+        write("public/index.html", page);
+        assert_eq!(found(), Some(None));
+        write("public/CNAME", "example.org");
+        assert_eq!(found(), Some(Some(Protection::UnexpectedEntry)));
+        write("themes/plain/static/CNAME", "example.org");
+        assert_eq!(found(), Some(None));
     }
 
     #[test]

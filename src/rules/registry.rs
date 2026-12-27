@@ -251,6 +251,20 @@ pub(super) const RULES: &[(&str, Rule)] = &[
             "vitepress build",
         ),
     ),
+    // `astro build` empties it first. With an adapter, pages lie in `client/`.
+    (
+        "node",
+        Rule::build("dist", ASTRO, &["_astro/"], "astro build"),
+    ),
+    (
+        "node",
+        Rule::build(
+            "dist",
+            ASTRO,
+            &["client/_astro/", "server/entry.mjs"],
+            "astro build",
+        ),
+    ),
     (
         "node",
         Rule::build(
@@ -428,6 +442,7 @@ pub(super) const RULES: &[(&str, Rule)] = &[
             "mdbook build",
         ),
     ),
+    ("hugo", Rule::Check(table::hugo)),
     ("cocoapods", Rule::Check(cocoapods::recognize)),
     ("pixi", Rule::Check(pixi::recognize)),
     (
@@ -568,6 +583,14 @@ pub(super) const RULES: &[(&str, Rule)] = &[
     ),
 ];
 
+const ASTRO: &[&str] = &[
+    "astro.config.mjs",
+    "astro.config.ts",
+    "astro.config.js",
+    "astro.config.mts",
+    "astro.config.cjs",
+];
+
 /// Exact filenames that mark a project; a nested one protects build output.
 pub(super) const PROJECT_MANIFESTS: &[&str] = &[
     // Rust, PHP, Julia, Terraform, pre-commit
@@ -656,4 +679,8 @@ pub(super) const PROJECT_MANIFESTS: &[&str] = &[
     "dbt_project.yml",
     "mkdocs.yml",
     "mkdocs.yaml",
+    // Hugo, whose older `config.toml` could be anything
+    "hugo.toml",
+    "hugo.yaml",
+    "hugo.json",
 ];
