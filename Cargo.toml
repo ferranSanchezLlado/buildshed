@@ -1,6 +1,6 @@
 [package]
 name = "buildshed"
-version = "0.3.0"
+version = "0.4.0"
 edition = "2024"
 description = "Prepare source trees for archival: delete rebuildable outputs, compress large files, and restore them"
 license = "MIT"
