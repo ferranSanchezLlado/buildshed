@@ -12,7 +12,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use super::{Context, Match, all, any, directory, file, marker, owner, plain_relative, read_text};
+use super::{Context, Match, all, directory, file, marker, owner, plain_relative, read_text};
 
 const CONFIG_LIMIT: u64 = 128 * 1024;
 const TAG: &str = "CACHEDIR.TAG=Signature: 8a477f597d28d172789f06886806bc55\n# This file is a cache directory tag created by cargo";
@@ -44,7 +44,13 @@ const KEPT: &[&str] = &[
 /// Matches a target directory, unless it holds some of [`KEPT`].
 pub(super) fn recognize(ctx: &Context<'_>) -> Option<Match> {
     let hint = target_dir(ctx)?;
-    (!any(ctx.output, KEPT)).then(|| Match::build(hint))
+    (!keeps_some(ctx.output)).then(|| Match::build(hint))
+}
+
+/// Whether `target` holds some of [`KEPT`], or `clean --compress` made an archive of it.
+fn keeps_some(target: &Path) -> bool {
+    KEPT.iter()
+        .any(|name| marker(target, name) || marker(target, &format!("{name}.zst")))
 }
 
 /// Matches what can go of a target directory that holds some of [`KEPT`]: the debug
@@ -65,7 +71,7 @@ pub(super) fn intermediates(ctx: &Context<'_>) -> Option<Match> {
         name: output.file_name()?.to_str()?,
         scope: ctx.scope,
     };
-    (output.starts_with(ctx.scope) && any(output, KEPT))
+    (output.starts_with(ctx.scope) && keeps_some(output))
         .then(|| target_dir(&target))
         .flatten()
         .map(Match::build)
@@ -228,6 +234,7 @@ mod tests {
             "x86_64-pc-windows-msvc/release/bundle/msi/app.msi",
             "debian/app.deb",
             "wheels/app.whl",
+            "wheels/compressed.whl.zst",
             "deploy/demo-keypair.json",
             "corpus/parse/1",
             "criterion/parse/base/estimates.json",
