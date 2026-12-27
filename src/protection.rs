@@ -3,7 +3,7 @@
 
 use crate::{
     Result,
-    fs::{EntryKind, list::Entry, present},
+    fs::{list::Entry, present},
     vcs::OTHER_VCS,
 };
 use std::{
@@ -198,7 +198,7 @@ pub(crate) fn holds_own_file(entries: &[Entry]) -> bool {
                 .any(|kind| extension.eq_ignore_ascii_case(kind))
         };
         (is_one(DATABASES) || !website && is_one(DOCUMENTS))
-            && matches!(metadata, Ok(found) if matches!(found.kind, EntryKind::File(_)))
+            && matches!(metadata, Ok(found) if found.kind.is_file())
             && !name
                 .to_str()
                 .is_some_and(|name| GENERATED.iter().any(|part| name.contains(part)))

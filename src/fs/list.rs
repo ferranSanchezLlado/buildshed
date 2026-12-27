@@ -34,13 +34,12 @@ pub(crate) fn visit<T: Send>(entries: &[Entry], each: impl Fn(&Entry) -> T + Syn
 pub(crate) fn bytes(dir: &Path, metadata: &EntryMetadata) -> u64 {
     let sizes = visit(&list(dir).unwrap_or_default(), |entry| {
         match &entry.metadata {
-            Ok(found) if found.crosses_from(metadata) => 0,
-            Ok(found) => match found.kind {
+            Ok(found) if !found.crosses_from(metadata) => match found.kind {
                 EntryKind::Directory => bytes(&dir.join(&entry.name), found),
                 EntryKind::File(bytes) => bytes,
                 EntryKind::Symlink | EntryKind::Special => 0,
             },
-            Err(_) => 0,
+            _ => 0,
         }
     });
     sizes.iter().sum()

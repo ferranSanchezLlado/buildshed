@@ -39,19 +39,11 @@ const CYTHON_SOURCE: u64 = 1 << 16;
 /// Filter ordinary source and data files before inspecting their mount and contents.
 pub(crate) fn possible_name(path: &Path, bytes: u64) -> bool {
     let extension = path.extension().and_then(|e| e.to_str());
-    let compiled = [
-        "o",
-        "obj",
-        "class",
-        "tsbuildinfo",
-        "pch",
-        "pdb",
-        "idb",
-        "ilk",
-        "iobj",
-        "ipdb",
-    ];
-    extension.is_some_and(|extension| compiled.contains(&extension))
+    matches!(extension, Some("o" | "obj" | "class" | "tsbuildinfo"))
+        || matches!(
+            extension,
+            Some("pch" | "pdb" | "idb" | "ilk" | "iobj" | "ipdb")
+        )
         || matches!(extension, Some("c" | "cpp")) && bytes >= CYTHON_SOURCE
         || possible_program(path) && bytes >= GO_PROGRAM
         || matches!(

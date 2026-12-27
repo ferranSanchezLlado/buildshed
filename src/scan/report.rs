@@ -515,14 +515,13 @@ impl<W: Write> Reporter<W> {
             protected.retain(|(.., bytes)| bytes.is_some_and(|bytes| bytes >= preview.large));
         }
         let listed = protected.len();
-        let mut protected = protected.into_iter().map(|(path, reason, bytes)| {
-            let (reason, bytes) = (*reason, *bytes);
-            Event::Protected {
+        let mut protected = protected
+            .into_iter()
+            .map(|(path, reason, bytes)| Event::Protected {
                 path,
-                bytes,
-                reason,
-            }
-        });
+                bytes: *bytes,
+                reason: *reason,
+            });
 
         if self.json {
             protected.try_for_each(|event| self.emit(event))?;

@@ -39,16 +39,15 @@ pub(crate) fn reinstall(
     made_with: Option<&str>,
 ) -> Option<Vec<String>> {
     let project = output.parent()?;
-    let is_json = list.extension()? == "json";
-    let is_conda = list.extension()? == "yml";
+    let kind = list.extension()?;
     let list = quoted(list)?;
-    if is_conda {
-        let output = quoted(output)?;
+    if kind == "yml" {
+        let prefix = quoted(output)?;
         return Some(vec![format!(
-            "conda env create --prefix {output} --file {list}"
+            "conda env create --prefix {prefix} --file {list}"
         )]);
     }
-    if is_json {
+    if kind == "json" {
         let lock = project.join("package-lock.json");
         // Not `npm ci`: npm's record lacks the optional packages of other platforms.
         return (!present(&lock).ok()?).then_some(vec![
