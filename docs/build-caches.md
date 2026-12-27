@@ -10,7 +10,7 @@ Jekyll, Bootsnap, PHPUnit, Parcel, build_runner and `flutter test`, is in
 | Ninja / SCons | `ninja`, `scons` | `.ninja_log`, `.ninja_deps`, `.sconsign.dblite` | Project build file and recognized log, dependency or signature database contents |
 | Xcode / Visual C++ MSBuild | `xcode`, `msbuild` | `XCBuildData/`, `<project>.tlog/` | Project-local DerivedData build database and manifest, or matching `.vcxproj` and both compiler tracking logs |
 | Ant / Maven / Gradle | `java` | Individual `.class` | Java class header plus corresponding source in the project or a matching standard compiler layout |
-| CMake | `cmake` | `build/`, `out/`, or [any directory](#when-projects-move-their-outputs) that its cache records | `CMakeLists.txt`, plus `CMakeCache.txt`, or `cmake_install.cmake` with CMake's own records in `CMakeFiles/`. [Downloaded dependencies](#dependencies-in-a-cmake-build) go with it only unchanged. A build that may hold settings saved by `menuconfig` stays: Zephyr (`zephyr/.config`), NuttX (`.config`), ESP-IDF with a preset (`sdkconfig`), Sound Open Firmware (`generated/.config`) and TF-M (`kconfig/.config`) |
+| CMake | `cmake` | `build/`, `out/`, or [any directory](#when-projects-move-their-outputs) that its cache records | `CMakeLists.txt`, plus `CMakeCache.txt`, or `cmake_install.cmake` with CMake's own records in `CMakeFiles/`. [Downloaded dependencies](#dependencies-in-a-cmake-build) go with it only unchanged. A build that may hold settings saved by `menuconfig` stays: Zephyr (`zephyr/.config`), NuttX (`.config`), ESP-IDF with a preset (`sdkconfig`), Sound Open Firmware (`generated/.config`) and TF-M (`kconfig/.config`). So does one in which CPack ran (`_CPack_Packages/`) and left a package or an archive |
 | Meson | `meson` | `build/`, or [any directory](#when-projects-move-their-outputs) that its introspection data records | `meson.build`, plus `meson-private/coredata.dat` and, in `build/`, `build.ninja` |
 | Meson wraps | `meson` | One `subprojects/<name>/` | The hash Meson leaves in it equals that of a `[wrap-file]` with a download URL beside it, and nothing in it is newer, as for an archive of FetchContent. Clones of `[wrap-git]`, and a directory that a `[wrap-redirect]` points into, stay |
 | Bazel | `bazel` | `execroot/<workspace>/bazel-out/` under a project-local output base | Workspace path recorded by Bazel, generated status files and no server PID file; convenience symlinks are skipped |
@@ -106,7 +106,7 @@ Jekyll, Bootsnap, PHPUnit, Parcel, build_runner and `flutter test`, is in
 
 | `--only` | Covers |
 |---|---|
-| `cargo` | `target/`, any other target directory that Cargo created, such as `target-wasm/`, or the intermediate cache of a split build. Without an ordinary build, also one within `target/`, such as `llvm-cov-target/` or that of `cargo fuzz coverage`, which only the same tool brings back. Stays if `deploy/` holds the `*-keypair.json` of a Solana program, and with what `cargo test-fuzz` keeps (`corpus/`, `afl/output/`) |
+| `cargo` | `target/`, any other target directory that Cargo created, such as `target-wasm/`, or the intermediate cache of a split build. Without an ordinary build, also one within `target/`, such as `llvm-cov-target/` or that of `cargo fuzz coverage`, which only the same tool brings back. If it holds what no build brings back, only `debug/` and the `deps/`, `build/` and `incremental/` of the other profiles go. That is so for packages (`release/bundle/` of Tauri and cargo-bundle, `debian/`, `generate-rpm/`, `wix/`, `distrib/` of cargo-dist, `wheels/`), the `deploy/*-keypair.json` of a Solana program, the history of Criterion's benchmarks (`criterion/`), and what `cargo test-fuzz` keeps (`corpus/`, `afl/output/`) |
 | `dart` | `.dart_tool/`, also of workspace members, Flutter `build/`, build_runner and Flutter test caches |
 | `go` | Programs built from the module they are in, a build cache (`GOCACHE`) below its `go.mod` unless it holds inputs that fuzzing found or files of other tools, and `vendor/`, but not those of Go itself. A module cache (`pkg/mod/`) stays, contents included |
 | `java`, `ninja`, `object`, `scons`, `typescript` | Individual generated files (`.class`, Ninja logs, objects, `.sconsign.dblite`, `.tsbuildinfo`) |
@@ -145,7 +145,8 @@ Any one of these shows that Gradle compiled into `build/`:
 
 An APK, app bundle, `mapping.txt` or `native-debug-symbols.zip` of any variant but debug under
 `outputs/` keeps the directory: a new build does not reproduce what was shipped, and its crash
-reports need those files. So does the `.dSYM` of a Kotlin/Native release under `bin/`.
+reports need those files. So does the `.dSYM` of a Kotlin/Native release under `bin/`, and an
+installer of Compose (`compose/binaries/`) or jpackage (`jpackage/`).
 
 ### Data in a JVM build
 

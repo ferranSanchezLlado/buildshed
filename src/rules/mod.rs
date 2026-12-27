@@ -531,6 +531,22 @@ fn begins_with(path: &Path, text: &[u8]) -> bool {
     file::read_prefix(path, text.len()).is_some_and(|start| start == text)
 }
 
+/// Whether `path` is a package that installs an application, by its name.
+fn installer(path: &Path) -> bool {
+    let kinds = [
+        ".dmg",
+        ".pkg",
+        ".msi",
+        ".exe",
+        ".deb",
+        ".rpm",
+        ".AppImage",
+        ".flatpak",
+    ];
+    path.file_name()
+        .is_some_and(|name| kinds.iter().any(|kind| ends_with_ci(name, kind)))
+}
+
 /// Returns true if any [`marker`] exists beneath `dir`.
 fn any(dir: &Path, markers: &[&str]) -> bool {
     markers.iter().any(|name| marker(dir, name))

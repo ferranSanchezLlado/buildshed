@@ -13,6 +13,7 @@ pub(super) const RULES: &[(&str, Rule)] = &[
             cargo::recognize,
         ),
     ),
+    ("cargo", Rule::Check(cargo::intermediates)),
     (
         "php",
         Rule::Terminal(

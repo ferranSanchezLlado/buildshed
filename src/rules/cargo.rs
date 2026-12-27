@@ -12,15 +12,69 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use super::{Context, Match, any, directory, file, marker, owner, plain_relative, read_text};
-use crate::protection::Protection;
+use super::{Context, Match, all, any, directory, file, marker, owner, plain_relative, read_text};
 
 const CONFIG_LIMIT: u64 = 128 * 1024;
 const TAG: &str = "CACHEDIR.TAG=Signature: 8a477f597d28d172789f06886806bc55\n# This file is a cache directory tag created by cargo";
 
-/// With split outputs, only the intermediate directory is a cache. The
-/// separate target directory can hold deliverables and stays in place.
+/// What no build brings back, in a target directory or in that of one platform in it.
+const KEPT: &[&str] = &[
+    // Solana's tools write a random key if there is none, and it is the address of the
+    // program. `anchor clean` keeps it, too.
+    "deploy/*-keypair.json",
+    // What test-fuzz found, and the calls it recorded, with or without `target/` around it.
+    "corpus/",
+    "afl/output/",
+    "output/*/default/crashes/",
+    // The history of Criterion's benchmarks.
+    "criterion/",
+    // Packages that may have been shipped: of Tauri and cargo-bundle, cargo-deb,
+    // cargo-generate-rpm, cargo-wix, cargo-dist and maturin.
+    "release/bundle/",
+    "*/release/bundle/",
+    "debian/*.deb",
+    "*/debian/*.deb",
+    "generate-rpm/*.rpm",
+    "*/generate-rpm/*.rpm",
+    "wix/*.msi",
+    "distrib/",
+    "wheels/*.whl",
+];
+
+/// Matches a target directory, unless it holds some of [`KEPT`].
 pub(super) fn recognize(ctx: &Context<'_>) -> Option<Match> {
+    let hint = target_dir(ctx)?;
+    (!any(ctx.output, KEPT)).then(|| Match::build(hint))
+}
+
+/// Matches what can go of a target directory that holds some of [`KEPT`]: the debug
+/// builds, and what Cargo needs to link the others, but not what it linked.
+pub(super) fn intermediates(ctx: &Context<'_>) -> Option<Match> {
+    let (profile, output) = match ctx.name {
+        "debug" => (ctx.output, ctx.parent),
+        "deps" | "build" | "incremental" => (ctx.parent, ctx.parent.parent()?),
+        _ => return None,
+    };
+    // `clean` checks again after each deletion, so these must not be among what goes.
+    if !all(profile, &[".cargo-lock", ".fingerprint/"]) {
+        return None;
+    }
+    let target = Context {
+        parent: output.parent()?,
+        output,
+        name: output.file_name()?.to_str()?,
+        scope: ctx.scope,
+    };
+    (output.starts_with(ctx.scope) && any(output, KEPT))
+        .then(|| target_dir(&target))
+        .flatten()
+        .map(Match::build)
+}
+
+/// How to fill `ctx.output` again if it is a target directory. With split outputs, only
+/// the intermediate directory is a cache. The separate target directory can hold
+/// deliverables and stays in place.
+fn target_dir(ctx: &Context<'_>) -> Option<&'static str> {
     let project = owner(ctx.parent, ctx.scope, &["Cargo.toml"])?;
     let build = config(project)?.build;
     let target = output_dir(project, build.target_dir.as_deref().unwrap_or("target"))?;
@@ -56,16 +110,7 @@ pub(super) fn recognize(ctx: &Context<'_>) -> Option<Match> {
             hint = "cargo build, with the options that chose this directory";
         }
     }
-    // Solana's tools write a random one if there is none, and it is the address of the
-    // program. `anchor clean` keeps it, too.
-    let key = marker(ctx.output, "deploy/*-keypair.json");
-    // What test-fuzz found, and the calls it recorded, with or without `target/` around it.
-    let inputs = ["corpus/", "afl/output/", "output/*/default/crashes/"];
-    Some(
-        Match::build(hint)
-            .protected_if(any(ctx.output, &inputs), Protection::LocalData)
-            .protected_if(key, Protection::SecretKey),
-    )
+    Some(hint)
 }
 
 /// Detects Cargo's own bookkeeping: rustc metadata or one complete profile.
@@ -128,7 +173,7 @@ fn config(project: &Path) -> Option<Config> {
 
 #[cfg(test)]
 mod tests {
-    use crate::{protection::Protection, rules::recognize};
+    use crate::rules::{recognize, tests::write};
     use std::fs;
     use tempfile::tempdir;
 
@@ -154,36 +199,61 @@ mod tests {
         fs::remove_dir_all(debug.join("deps")).unwrap();
         assert!(context().unwrap().is_none());
 
-        // The address of a Solana program, which no build brings back.
         fs::create_dir_all(debug.join("deps")).unwrap();
-        fs::create_dir(target.join("deploy")).unwrap();
-        fs::write(target.join("deploy/demo.so"), "").unwrap();
-        let kept = || context().unwrap().unwrap().rule.protection;
-        assert_eq!(kept(), None);
-        fs::write(target.join("deploy/demo-keypair.json"), "[1]").unwrap();
-        assert_eq!(kept(), Some(Protection::SecretKey));
-        fs::remove_dir_all(target.join("deploy")).unwrap();
-        for (path, reason) in [
-            ("corpus/demo::parse", Some(Protection::LocalData)),
-            (
-                "afl/output/demo::parse/default/crashes",
-                Some(Protection::LocalData),
-            ),
-        ] {
-            // Windows allows no `:` in a name.
-            if cfg!(windows) {
-                continue;
-            }
-            let path = target.join(path);
-            fs::create_dir_all(&path).unwrap();
-            assert_eq!(kept(), reason, "{path:?}");
-            fs::remove_dir_all(path).unwrap();
-        }
-
         // A complete profile is still not evidence without the manifest.
         assert!(context().unwrap().is_some());
         fs::remove_file(root.path().join("Cargo.toml")).unwrap();
         assert!(context().unwrap().is_none());
+    }
+
+    #[test]
+    fn only_intermediates_go_beside_what_no_build_brings_back() {
+        let root = tempdir().unwrap();
+        let target = root.path().join("target");
+        let found = |path: &str| {
+            let found = recognize(&target.join(path), root.path()).unwrap();
+            found.is_some()
+        };
+        write(&root.path().join("Cargo.toml"), "");
+        write(&target.join(".rustc_info.json"), "{}");
+        for profile in ["debug", "release"] {
+            write(&target.join(profile).join(".cargo-lock"), "");
+            for dir in [".fingerprint", "deps", "build", "bundle"] {
+                fs::create_dir_all(target.join(profile).join(dir)).unwrap();
+            }
+        }
+        let parts = ["debug", "release/deps", "release/build"];
+        for kept in [
+            "release/bundle/dmg/app.dmg",
+            "x86_64-pc-windows-msvc/release/bundle/msi/app.msi",
+            "debian/app.deb",
+            "wheels/app.whl",
+            "deploy/demo-keypair.json",
+            "corpus/parse/1",
+            "criterion/parse/base/estimates.json",
+            "afl/output/parse/default/crashes/1",
+        ] {
+            fs::remove_dir_all(target.join("release/bundle")).unwrap_or_default();
+            assert!(found("") && !parts.iter().any(|part| found(part)), "{kept}");
+            write(&target.join(kept), "");
+            assert!(!found("") && parts.iter().all(|part| found(part)), "{kept}");
+            assert!(!found("release") && !found("release/bundle"), "{kept}");
+            // As between two deletions of a `clean`.
+            fs::rename(target.join("release/deps"), target.join("moved")).unwrap();
+            assert!(found("release/build"));
+            fs::rename(target.join("moved"), target.join("release/deps")).unwrap();
+            fs::remove_file(target.join(kept)).unwrap();
+            let mut dir = target.join(kept);
+            while dir.pop() && dir != target && !dir.ends_with("release") {
+                fs::remove_dir(&dir).unwrap_or_default();
+            }
+        }
+        write(&target.join("deploy/demo-keypair.json"), "");
+        write(
+            &root.path().join(".cargo/config.toml"),
+            "[build]\nbuild-dir='cache'\n",
+        );
+        assert!(!found("debug") && !found("release/deps"));
     }
 
     #[cfg(unix)]

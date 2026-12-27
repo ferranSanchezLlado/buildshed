@@ -1,7 +1,7 @@
 //! Build output of Maven, Gradle and sbt.
 use super::{
-    Context, Match, all, any, directory, ends_with_ci, file, holds, owner, plain_relative,
-    read_text,
+    Context, Match, all, any, directory, ends_with_ci, file, holds, installer, owner,
+    plain_relative, read_text,
 };
 use crate::protection::Protection;
 use roxmltree::Node;
@@ -75,8 +75,11 @@ pub(super) fn gradle(ctx: &Context<'_>) -> Option<Match> {
             lies_in(path, ctx.output, |dir| dir.contains("release"))
                 && lies_in(path, ctx.output, |dir| dir.ends_with(".dsym"))
         };
+        // Of Compose, in `main/dmg/` or the like, and of the plugins that run jpackage.
         let released = holds(&ctx.output.join("outputs"), is_android_release, 4)
-            || holds(&ctx.output.join("bin"), symbols, 4);
+            || holds(&ctx.output.join("bin"), symbols, 4)
+            || holds(&ctx.output.join("compose/binaries"), installer, 2)
+            || holds(&ctx.output.join("jpackage"), installer, 0);
         Match::build("use the project's Gradle build task")
             .protected_if(released, Protection::ReleaseBuild)
             .protected_if(any(ctx.output, DATA), Protection::LocalData)
@@ -289,6 +292,9 @@ mod tests {
                 true,
             ),
             ("bundle/release/app-release.aab", true),
+            ("../compose/binaries/main/app/App/App.exe", false),
+            ("../compose/binaries/main-release/dmg/App-1.0.dmg", true),
+            ("../jpackage/App-1.0.msi", true),
         ] {
             let path = output.join("outputs").join(path);
             write(&path, "");

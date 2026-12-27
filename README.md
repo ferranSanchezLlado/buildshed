@@ -63,9 +63,11 @@ just a directory name. The evidence, and the names for `--only`, are listed for
 [each tool](docs/build-caches.md), [Python](docs/python-caches.md) and
 [Node.js and TypeScript](docs/web-caches.md).
 
-An output goes as a whole, with any results a tool keeps in it: Criterion baselines in
-`target/`, or test logs and installed files in a CMake or Meson `build/`. Move those
-out first, or keep the whole output with a `.buildshedkeep`.
+Finished installers stay, such as those of Tauri, Electron, Compose, CPack and .NET. Of a
+Cargo `target/` that holds one, only the intermediate files go; other outputs then stay whole.
+Otherwise an output goes as a whole, with any results a tool keeps in it, such as test logs
+and installed files in a CMake or Meson `build/`. Move those out first, or keep the whole
+output with a `.buildshedkeep`.
 
 ## How it decides
 
@@ -84,7 +86,6 @@ out first, or keep the whole output with a `.buildshedkeep`.
   bundle (`.app`, `.framework` and the like, with an `Info.plist`) is cleaned,
   reviewed or compressed. Nor are outputs looked for in a virtualenv, Conda environment,
   Go module cache or `node_modules` that stays, except for tool caches such as webpack's.
-  An output that contains a built bundle, such as `target/`, is still removed whole.
 - **Checked twice.** `clean` checks each path again right before deleting it and
   stops at the first failure. This is not atomic: stop active builds first.
 - **Worktrees.** A stale linked worktree is offered as `WORKTREE` if `DIR` contains the

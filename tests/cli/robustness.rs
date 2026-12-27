@@ -94,18 +94,27 @@ fn application_bundles_are_never_entered() {
 }
 
 #[test]
-fn outputs_containing_built_bundles_are_still_candidates() {
+fn what_was_released_stays_without_what_it_was_built_from() {
     let temp = tempdir().unwrap();
     let root = temp.path();
     cargo_output(root, 16);
-    let built = root.join("target/release/bundle/osx/Foo.app");
-    write(&built.join("Contents/Info.plist"), "");
-    assert_eq!(
-        candidate_paths(&scan_json(root, &[])),
-        [Path::new("target")]
-    );
-    run_ok("clean", root, &[]);
-    assert!(!root.join("target").exists());
+    for profile in ["debug", "release"] {
+        for file in [".cargo-lock", ".fingerprint/a", "deps/a", "build/a"] {
+            write(&root.join("target").join(profile).join(file), "");
+        }
+    }
+    let built = root.join("target/release/bundle/macos/Foo.app/Contents/Info.plist");
+    write(&built, "");
+    run_ok("clean", root, &["--older-than", "0"]);
+    for (path, stays) in [
+        ("debug", false),
+        ("release/deps", false),
+        ("release/build", false),
+        ("release/app", true),
+    ] {
+        assert_eq!(root.join("target").join(path).exists(), stays, "{path}");
+    }
+    assert!(built.exists());
 }
 
 #[test]

@@ -191,7 +191,6 @@ pub(crate) enum Protection {
     Virtualenv,
     ReleaseBuild,
     SavedSettings,
-    SecretKey,
     LocalData,
     OpenInEditor,
     MissingSource,
@@ -240,7 +239,6 @@ impl fmt::Display for Protection {
             }
             Self::ReleaseBuild => "holds a release or its debug symbols",
             Self::SavedSettings => "may hold settings that you saved in it",
-            Self::SecretKey => "holds a key that a rebuild does not bring back",
             Self::LocalData => "holds data that a rebuild does not bring back",
             Self::OpenInEditor => "its project is open in an editor",
             Self::MissingSource => "holds bytecode without its source file",

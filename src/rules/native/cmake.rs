@@ -1,7 +1,9 @@
 //! CMake build directories, by name or by what their cache records.
 use super::recorded;
 use crate::protection::Protection;
-use crate::rules::{Context, Match, any, file, holds, layout, plain, read_text, remote};
+use crate::rules::{
+    Context, Match, any, directory, file, holds, installer, layout, plain, read_text, remote,
+};
 use crate::vcs::worktrees::untouched_clone;
 use std::path::{Path, PathBuf};
 
@@ -41,7 +43,19 @@ fn build(output: &Path) -> Match {
     } else {
         "configure and build with the project's CMake options"
     };
-    Match::build(hint).protected_if(settings, Protection::SavedSettings)
+    // CPack leaves its work beside the packages.
+    let archive = |path: &Path| {
+        let kind = path.extension().and_then(|kind| kind.to_str());
+        matches!(
+            kind,
+            Some("zip" | "7z" | "gz" | "tgz" | "xz" | "bz2" | "zst")
+        )
+    };
+    let packaged = directory(output, "_CPack_Packages")
+        && holds(output, |path| installer(path) || archive(path), 0);
+    Match::build(hint)
+        .protected_if(packaged, Protection::ReleaseBuild)
+        .protected_if(settings, Protection::SavedSettings)
 }
 
 /// Matches any build directory whose cache records it and its in-scope source.
@@ -152,6 +166,11 @@ mod tests {
         };
         let protection = || super::configured(&context(owner)).unwrap().protection;
         assert_eq!(protection(), None);
+        write(&output.join("app-1.0.tar.gz"), "");
+        assert_eq!(protection(), None);
+        fs::create_dir(output.join("_CPack_Packages")).unwrap();
+        assert_eq!(protection(), Some(Protection::ReleaseBuild));
+        fs::remove_dir(output.join("_CPack_Packages")).unwrap();
         fs::create_dir(output.join("zephyr")).unwrap();
         assert_eq!(protection(), None);
         fs::write(output.join("zephyr/.config"), "CONFIG_GPIO=y\n").unwrap();
