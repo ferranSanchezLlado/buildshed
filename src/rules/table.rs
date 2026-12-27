@@ -1,6 +1,9 @@
 //! Fixed on-disk signatures: an output name, a manifest beside it, and markers inside it.
 //! Below them are the rules of tools that need only a little more than that.
-use super::{Context, Match, all, any, file, file::read_prefix, hex, is_home, marker};
+use super::{
+    Context, Match, all, any, file, file::read_prefix, hex, holds, is_home,
+    jvm::is_android_release, marker,
+};
 use crate::fs::list::{Entry as Listed, list};
 use crate::protection::Protection;
 
@@ -83,6 +86,23 @@ pub(super) fn clangd(ctx: &Context<'_>) -> Option<Match> {
         .then(|| Match::build("open the project in the editor again"))
 }
 
+/// Matches the `Intermediate` of an Unreal Engine project, by what the editor or the build
+/// tool wrote there, not that of a plugin: one without all of its source needs the
+/// libraries in it. Android builds run Gradle there, and may leave a release.
+pub(super) fn unreal(ctx: &Context<'_>) -> Option<Match> {
+    let written = [
+        "ReimportCache/",
+        "Config/CoalescedSourceConfigs/",
+        "Build/BuildRules/",
+    ];
+    (ctx.name == "Intermediate" && marker(ctx.parent, "*.uproject") && any(ctx.output, &written))
+        .then(|| {
+            let released = holds(&ctx.output.join("Android"), is_android_release, u8::MAX);
+            Match::cache("open or build the project in Unreal Engine (can take hours)")
+                .protected_if(released, Protection::ReleaseBuild)
+        })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -151,6 +171,20 @@ mod tests {
         assert!(found(index) && !found(".cache/clangd"));
         write(".cache/clangd/index/notes.idx", "mine");
         assert!(!found(index));
+    }
+
+    #[test]
+    fn unreal_projects_lose_what_the_engine_made_but_no_release() {
+        let (root, write, _) = project();
+        let output = root.path().join("Intermediate");
+        let found = || matched(&output, root.path()).map(|rule| rule.protection);
+        write("Intermediate/ReimportCache/1.bin", "");
+        write("Plugin.uplugin", "{}");
+        assert_eq!(found(), None);
+        write("Game.uproject", "{}");
+        assert_eq!(found(), Some(None));
+        write("Intermediate/Android/arm64/gradle/app/release/app.aab", "");
+        assert_eq!(found(), Some(Some(Protection::ReleaseBuild)));
     }
 
     #[test]

@@ -53,9 +53,9 @@ size. When more than three outputs under 1 MiB share a hint, they share one row.
 | Python | Virtualenvs, `__pycache__/`, pytest, mypy and Ruff caches, tox and nox environments |
 | JVM and .NET | Maven, Gradle and sbt builds, .NET `bin/` and `obj/` |
 | C and C++ | CMake and Meson build directories, object files beside their source, what Visual C++ and Visual Studio keep between builds |
-| Apps and games | Flutter, Xcode, CocoaPods, Unity, Godot |
+| Apps and games | Flutter, Xcode, CocoaPods, Unity, Unreal Engine, Godot |
 | Other languages | Clojure, Dart, Elixir, Elm, Erlang, Fortran, Gleam, Haskell, Julia, Lean, OCaml, PureScript, R, ReScript, Ruby, Solidity, Swift, Zig |
-| Other tools | Bazel, Buck2, Terraform, AWS CDK, Sphinx, Pixi, Snakemake, vcpkg, PlatformIO, ESP-IDF and more |
+| Other tools | Bazel, Buck2, Terraform, AWS CDK, Sphinx, Pixi, Snakemake, vcpkg, PlatformIO, ESP-IDF, Vivado and more |
 | Toolchains in a project | Exact releases of Rust, Lean and Gradle, and VS Code downloaded for extension tests |
 | Git | Clean, branch-backed linked worktrees, including ones outside the scan root when it contains their owning repository |
 

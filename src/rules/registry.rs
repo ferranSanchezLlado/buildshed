@@ -460,6 +460,17 @@ pub(super) const RULES: &[(&str, Rule)] = &[
     ("esp-idf", Rule::Check(esp_idf::recognize)),
     ("godot", Rule::Check(godot::recognize)),
     ("unity", Rule::Check(unity::recognize)),
+    ("unreal", Rule::Check(table::unreal)),
+    // Vivado clears its cache itself when a newer version opens the project.
+    (
+        "vivado",
+        Rule::cache(
+            "*.cache",
+            &["*.xpr"],
+            &["wt/project.wpc"],
+            "open the project in Vivado, which synthesizes its IP again",
+        ),
+    ),
     (
         "shadow-cljs",
         Rule::build(

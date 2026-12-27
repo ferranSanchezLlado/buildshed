@@ -329,11 +329,13 @@ pub(crate) fn environment(dir: &Path) -> bool {
     file(dir, "pyvenv.cfg") || file(dir, python::CONDA_HISTORY) || go::is_module_cache(dir)
 }
 
-/// Reports whether a filename marks a project, including .NET and Cabal project files.
+/// Reports whether a filename marks a project, including those named after it.
 pub(crate) fn is_project_manifest(name: &OsStr) -> bool {
     PROJECT_MANIFESTS.iter().any(|manifest| name == *manifest)
         || microsoft_project(name)
-        || ends_with_ci(name, ".cabal")
+        || [".cabal", ".uproject", ".xpr"]
+            .iter()
+            .any(|ext| ends_with_ci(name, ext))
 }
 
 fn microsoft_project(name: &OsStr) -> bool {
