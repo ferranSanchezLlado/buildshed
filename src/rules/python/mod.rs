@@ -110,12 +110,22 @@ pub(super) const CONDA_HISTORY: &str = "conda-meta/history";
 /// which no reinstall brings back.
 pub(super) const CONDA_STATE: &str = "conda-meta/state";
 
-/// Claims every Conda environment for the same reason as [`virtualenv`], and
-/// offers none: it can hold more than its `environment.yml` says, and variables
-/// that the user set.
+/// Claims every Conda environment for the same reason as [`virtualenv`], and offers one
+/// beside Python code or an `environment.yml` that the list that `clean` saves restores as
+/// it is. The `environment.yml` itself says less than that.
 pub(super) fn conda(ctx: &Context<'_>) -> Option<Match> {
-    file(ctx.output, CONDA_HISTORY)
-        .then(|| Match::cache("recreate the Conda environment").protected(Protection::Virtualenv))
+    let project = [
+        "*.py",
+        "*.ipynb",
+        "pyproject.toml",
+        "environment.yml",
+        "environment.yaml",
+    ];
+    file(ctx.output, CONDA_HISTORY).then(|| {
+        let restorable =
+            any(ctx.parent, &project) && versions::conda_restores_all(ctx.output) == Some(true);
+        Match::cache(versions::CONDA).protected_if(!restorable, Protection::Virtualenv)
+    })
 }
 
 /// Parses the project's `pyproject.toml`, if it has a readable one.

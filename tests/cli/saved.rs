@@ -210,6 +210,81 @@ fn a_virtualenv_without_a_manifest_goes_only_if_its_list_restores_all_of_it() {
 }
 
 #[test]
+fn a_conda_environment_goes_only_if_its_list_restores_all_of_it() {
+    let tmp = tempdir().unwrap();
+    let root = tmp.path().canonicalize().unwrap();
+    let env = root.join("env");
+    let site = "lib/python3.12/site-packages";
+    let record = |name: &str, channel: &str, files: &[&str]| {
+        let url = format!("{channel}/noarch/{name}-3.12.1-h1_0.conda");
+        let files: Vec<_> = files.iter().map(|file| format!("{file:?}")).collect();
+        let json = format!(
+            r#"{{"name":"{name}","version":"3.12.1","build":"h1_0","url":"{url}","files":[{}]}}"#,
+            files.join(",")
+        );
+        write(
+            &env.join(format!("conda-meta/{name}-3.12.1-h1_0.json")),
+            json,
+        );
+    };
+    let forge = "https://conda.anaconda.org/conda-forge";
+    let main = "https://repo.anaconda.com/pkgs/main";
+    // One of Conda's own packages, without an `INSTALLER`.
+    let wheel = format!("{site}/wheel-1.dist-info/METADATA");
+    record("python", main, &["bin/python3.12", &wheel]);
+    record("_openmp_mutex", forge, &[]);
+    for file in ["conda-meta/history", "bin/python3.12", &wheel] {
+        write(&env.join(file), "");
+    }
+    let info = env.join(site).join("ms-1.0.dist-info");
+    write(&info.join("INSTALLER"), "pip\n");
+    write(
+        &info.join("RECORD"),
+        "ms-1.0.dist-info/INSTALLER,,\nms-1.0.dist-info/RECORD,,\n",
+    );
+    let offered = || candidates(&root) == [Path::new("env")];
+    assert!(!offered(), "no project beside it");
+    write(&root.join("environment.yml"), "dependencies: [python]\n");
+    assert!(offered());
+
+    for by_hand in [
+        "notes.txt",
+        "conda-meta/state",
+        "conda-meta/pinned",
+        "etc/conda/activate.d/key.sh",
+        &format!("{site}/mine.py"),
+        &format!("{site}/ms-1.0.dist-info/direct_url.json"),
+    ] {
+        write(&env.join(by_hand), "{}");
+        assert!(!offered(), "{by_hand}");
+        fs::remove_file(env.join(by_hand)).unwrap();
+    }
+    for channel in [
+        "https://conda.example.org/ours",
+        "https://conda.anaconda.org/t/ab-12/ours",
+        "file:///me/channel",
+    ] {
+        record("_openmp_mutex", channel, &[]);
+        assert!(!offered(), "{channel}");
+    }
+    record("_openmp_mutex", forge, &[]);
+    clean(&root);
+    assert!(!env.exists());
+    let list = fs::read_to_string(&lists(&root)[0]).unwrap();
+    let (first, list) = list.split_once('\n').unwrap();
+    assert!(first.starts_with("# Conda on "));
+    let expected = format!(
+        "channels:\n  - {forge}\n  - {main}\ndependencies:\n\
+         \x20 - {forge}::_openmp_mutex=3.12.1=h1_0\n\
+         \x20 - {main}::python=3.12.1=h1_0\n\
+         \x20 - pip:\n    - ms==1.0\n"
+    );
+    assert_eq!(list, expected);
+    let report = ok(bin().arg("restore").arg(&root));
+    assert!(report.contains("conda env create --prefix "), "{report}");
+}
+
+#[test]
 fn an_npm_install_without_a_lockfile_goes_only_if_its_record_is_current() {
     let tmp = tempdir().unwrap();
     let root = tmp.path().canonicalize().unwrap();

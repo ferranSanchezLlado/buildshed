@@ -118,7 +118,7 @@ Jekyll, Bootsnap, PHPUnit, Parcel, build_runner and `flutter test`, is in
 | `java`, `ninja`, `object`, `scons`, `typescript` | Individual generated files (`.class`, Ninja logs, objects, `.sconsign.dblite`, `.tsbuildinfo`) |
 | `node` | `node_modules/` (npm, pnpm, Bun, Deno, and Yarn including `nodeLinker: pnpm` since 4.17), project npm and Yarn caches and pnpm stores, Turborepo, Angular, Parcel, Next.js, Vite and bundler caches, and the outputs of web frameworks and monorepo tools above |
 | `php` | Composer `vendor/`, the PHPUnit cache and Symfony's |
-| `python` | Virtualenvs, `__pycache__/`, pytest, mypy and Ruff caches, pip wheel caches, tox and nox environments |
+| `python` | Virtualenvs, Conda environments, `__pycache__/`, pytest, mypy and Ruff caches, pip wheel caches, tox and nox environments |
 | `ruby` | Installed bundles, Jekyll and Bootsnap caches |
 | `worktree` | Inactive linked Git worktrees |
 | Any other name in the table above | The outputs there |

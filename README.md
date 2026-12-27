@@ -50,7 +50,7 @@ size. When more than three outputs under 1 MiB share a hint, they share one row.
 |---|---|
 | Rust, Go, PHP | Cargo `target/`, Go programs and `vendor/`, Composer `vendor/` |
 | JavaScript | `node_modules/` of npm, pnpm, Yarn, Bun and Deno, builds and caches of Next.js, Nuxt, Vite, Storybook, Turborepo and others |
-| Python | Virtualenvs, `__pycache__/`, pytest, mypy and Ruff caches, tox and nox environments |
+| Python | Virtualenvs, Conda environments, `__pycache__/`, pytest, mypy and Ruff caches, tox and nox environments |
 | JVM and .NET | Maven, Gradle and sbt builds, .NET `bin/` and `obj/` |
 | C and C++ | CMake and Meson build directories, object files beside their source, what Visual C++ and Visual Studio keep between builds |
 | Apps and games | Flutter, Xcode, CocoaPods, Unity, Unreal Engine, Godot |

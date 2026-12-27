@@ -55,7 +55,27 @@ The first line names the Python version and the system. The list knows neither t
 index that a package came from, nor its hash. Packages of the system that
 the environment could see (`include-system-site-packages`) are not listed; a comment says so.
 tox and nox accept only environments that they made themselves, so for theirs
-`restore` names the list but gives no command. Conda environments stay, as before.
+`restore` names the list but gives no command.
+
+# Conda environments
+
+A Conda environment, a directory of any name with `conda-meta/history`, matches if the list
+that `clean` saves restores all of it. An `environment.yml` is not enough: it rarely names
+exact versions, and packages may have been added since.
+
+- A `.py` or `.ipynb` file, a `pyproject.toml` or an `environment.yml` lies beside it.
+- Every package is from a channel on `conda.anaconda.org`, or from Anaconda's own on
+  `repo.anaconda.com`. One from a private channel, a file or a directory keeps it.
+- For what `pip` or uv installed in it, the rules are those of a virtualenv without a list.
+- Every file is in the record of a package. Your own files keep it, and so do pinned
+  versions, variables from `conda env config vars set` and activation scripts, which are
+  files there. An edit in a recorded file goes unnoticed.
+
+The list in `.buildshed/saved/` is an `environment.yml` with the exact version and build of
+each package, and with those of `pip`. It works only on the same kind of system.
+`restore` prints the `conda env create` for it. An environment that shares its files with
+Conda's package cache through hard links frees little space until `conda clean` empties
+that, too.
 
 # Tool caches
 

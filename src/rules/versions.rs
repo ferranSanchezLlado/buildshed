@@ -1,5 +1,6 @@
 //! What an output that `clean` deletes was made with: the exact versions in a
-//! virtualenv or npm install, which nothing else may record, and the compiler.
+//! virtualenv, Conda environment or npm install, which nothing else may record, and the
+//! compiler.
 //!
 //! All of it is untrusted text. In a list, whatever is not plainly a version or a
 //! web address becomes a comment, with quotes and escapes, so nothing in it can
@@ -27,6 +28,10 @@ pub(crate) type Origin = (Option<String>, Option<(&'static str, Vec<u8>)>);
 pub(crate) fn origin(output: &Path, hint: &str) -> Result<Origin> {
     if file(output, "pyvenv.cfg") {
         return virtualenv(output);
+    }
+    if hint == CONDA {
+        let conda = Conda::read(output).ok_or("cannot read Conda's records")?;
+        return Ok((None, Some(("yml", conda.list(output)?.into_bytes()))));
     }
     if hint == install::UNLOCKED {
         let lock = read_regular(&output.join(install::HIDDEN_LOCK), install::STATE_LIMIT);
@@ -102,7 +107,11 @@ fn site_packages(venv: &Path) -> std::io::Result<Vec<PathBuf>> {
     for lib in ["lib", "lib64"] {
         if directory(venv, lib) {
             for python in fs::read_dir(venv.join(lib))? {
-                sites.push(python?.path().join("site-packages"));
+                let python = python?;
+                // Conda links `python3.1` to `python3.12`.
+                if python.file_type()?.is_dir() {
+                    sites.push(python.path().join("site-packages"));
+                }
             }
         }
     }
@@ -131,25 +140,34 @@ pub(crate) fn restores_all(venv: &Path) -> Option<bool> {
     {
         return Some(false);
     }
-    let recorded = recorded_files(venv)?;
-    let mut rest = vec![venv.to_owned()];
+    let recorded = recorded_files(venv, &HashSet::new())?;
+    only_recorded(venv, &recorded, |dir, name| {
+        dir == venv
+            || ["bin", "Scripts"].iter().any(|bin| dir == venv.join(bin)) && is_venv_script(name)
+    })
+}
+
+/// Whether each file below `root` is in `recorded`, was `made` with the environment, or is
+/// the bytecode of a recorded one.
+fn only_recorded(
+    root: &Path,
+    recorded: &HashSet<PathBuf>,
+    made: impl Fn(&Path, &str) -> bool,
+) -> Option<bool> {
+    let mut rest = vec![root.to_owned()];
     while let Some(dir) = rest.pop() {
         for entry in fs::read_dir(&dir).ok()? {
             let entry = entry.ok()?;
             let (path, name) = (entry.path(), entry.file_name());
             let name = name.to_str()?;
-            let made = || match dir.strip_prefix(venv).ok()?.to_str()? {
-                "" => Some(true),
-                "bin" | "Scripts" => Some(is_venv_script(name)),
-                _ => {
-                    let module = super::python::bytecode_module(name)?;
-                    let source = dir.parent()?.join(format!("{module}.py"));
-                    Some(dir.ends_with("__pycache__") && recorded.contains(&source))
-                }
+            let compiled = || {
+                let module = super::python::bytecode_module(name)?;
+                let source = dir.parent()?.join(format!("{module}.py"));
+                Some(dir.ends_with("__pycache__") && recorded.contains(&source))
             };
             if entry.file_type().ok()?.is_dir() {
                 rest.push(path);
-            } else if !recorded.contains(&path) && made() != Some(true) {
+            } else if !recorded.contains(&path) && !made(&dir, name) && compiled() != Some(true) {
                 return Some(false);
             }
         }
@@ -157,15 +175,139 @@ pub(crate) fn restores_all(venv: &Path) -> Option<bool> {
     Some(true)
 }
 
+/// What Conda recorded in an environment, a JSON file for each package.
+struct Conda {
+    /// Such as `https://conda.anaconda.org/conda-forge::numpy=2.5.5=py312hfb93532_1`.
+    packages: BTreeSet<String>,
+    /// Every file of a package, and the records themselves.
+    files: HashSet<PathBuf>,
+    /// The minor version of Python 3.
+    python: Option<u32>,
+}
+
+/// The hint of a Conda environment whose list `clean` saves.
+pub(crate) const CONDA: &str = "recreate the Conda environment with the versions that clean saves";
+
+/// Channels that anyone can read and that keep what they published.
+const CHANNELS: [&str; 2] = [
+    "https://conda.anaconda.org/",
+    "https://repo.anaconda.com/pkgs/",
+];
+
+impl Conda {
+    /// `None` if a record cannot be read, or a package is not from [`CHANNELS`].
+    fn read(env: &Path) -> Option<Self> {
+        let meta = env.join("conda-meta");
+        // The time of creation is there since Conda 25.
+        let mut conda = Self {
+            packages: BTreeSet::new(),
+            files: ["history", "created_at"].map(|name| meta.join(name)).into(),
+            python: None,
+        };
+        for entry in fs::read_dir(&meta).ok()? {
+            let path = entry.ok()?.path();
+            if path.extension().is_none_or(|kind| kind != "json") {
+                continue;
+            }
+            let record = read_json(&path, 64 * 1024 * 1024)?;
+            // `_openmp_mutex` begins with a character that none of the others may.
+            let field = |key: &str, others| {
+                let text = record[key].as_str()?;
+                plain(text.trim_start_matches('_'), others).then_some(text)
+            };
+            let (name, version) = (field("name", "._-")?, field("version", "._+!")?);
+            // `<channel>/<platform>/<file>`
+            let channel = field("url", "-._~:/+!")?.rsplitn(3, '/').nth(2)?;
+            // One with a token, `/t/<token>/`, is not public.
+            if !CHANNELS.iter().any(|known| channel.starts_with(known)) || channel.contains("/t/") {
+                return None;
+            }
+            if name == "python" {
+                let minor = version.strip_prefix("3.")?.split('.').next()?;
+                conda.python = minor.parse().ok();
+            }
+            let build = field("build", "._")?;
+            conda
+                .packages
+                .insert(format!("{channel}::{name}={version}={build}"));
+            for file in record["files"].as_array()? {
+                conda.files.insert(env.join(file.as_str()?));
+            }
+            conda.files.insert(path);
+        }
+        (!conda.packages.is_empty()).then_some(conda)
+    }
+
+    /// The lines for what `pip` or uv installed.
+    fn pip(&self, env: &Path) -> Result<BTreeSet<String>> {
+        let mut lines = BTreeSet::new();
+        for site in site_packages(env)? {
+            for entry in fs::read_dir(site)? {
+                let path = entry?.path();
+                let metadata = ["", "METADATA", "PKG-INFO"].map(|name| path.join(name));
+                if !metadata.iter().any(|file| self.files.contains(file)) {
+                    lines.extend(requirement(&path)?);
+                }
+            }
+        }
+        Ok(lines)
+    }
+
+    /// An `environment.yml`.
+    fn list(&self, env: &Path) -> Result<String> {
+        let channels: BTreeSet<_> = self
+            .packages
+            .iter()
+            .filter_map(|package| package.split_once("::"))
+            .map(|(channel, _)| channel)
+            .collect();
+        let mut list = format!("# Conda on {}\nchannels:\n", std::env::consts::OS);
+        for channel in channels {
+            list.push_str(&format!("  - {channel}\n"));
+        }
+        list.push_str("dependencies:\n");
+        for package in &self.packages {
+            list.push_str(&format!("  - {package}\n"));
+        }
+        let pip = self.pip(env)?;
+        if !pip.is_empty() {
+            list.push_str("  - pip:\n");
+        }
+        for line in pip {
+            list.push_str(&format!("    - {line}\n"));
+        }
+        Ok(list)
+    }
+}
+
+/// [`restores_all`] for a Conda environment. Variables that the user set, scripts that run
+/// on activation and pinned versions are in files that no package recorded.
+pub(crate) fn conda_restores_all(env: &Path) -> Option<bool> {
+    let conda = Conda::read(env)?;
+    let pip = conda.pip(env).ok()?;
+    // As for a virtualenv.
+    if !pip.is_empty() && conda.python.is_none_or(|minor| minor < 9)
+        || pip.iter().any(|line| line.contains(['#', '@', '+']))
+    {
+        return Some(false);
+    }
+    let mut recorded = recorded_files(env, &conda.files)?;
+    recorded.extend(conda.files);
+    only_recorded(env, &recorded, |_, _| false)
+}
+
 /// Every file that `pip` or uv recorded for a package in `venv`, and those of virtualenv
-/// beside them. `None` if anything else installed one, or a record cannot be read.
-fn recorded_files(venv: &Path) -> Option<HashSet<PathBuf>> {
+/// beside them. `None` if anything else installed one, unless it is in `others`, or a
+/// record cannot be read.
+fn recorded_files(venv: &Path, others: &HashSet<PathBuf>) -> Option<HashSet<PathBuf>> {
     let mut recorded = HashSet::new();
     for site in site_packages(venv).ok()? {
         recorded.extend(["_virtualenv.py", "_virtualenv.pth"].map(|name| site.join(name)));
         for entry in fs::read_dir(&site).ok()? {
             let info = entry.ok()?.path();
-            if info.extension().is_none_or(|kind| kind != "dist-info") {
+            if info.extension().is_none_or(|kind| kind != "dist-info")
+                || others.contains(&info.join("METADATA"))
+            {
                 continue;
             }
             let installer = read_text(&info.join("INSTALLER"), 1024)?;

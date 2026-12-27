@@ -37,14 +37,21 @@ pub(crate) fn reinstall(
     output: &Path,
     list: &Path,
     made_with: Option<&str>,
-) -> Option<[String; 2]> {
+) -> Option<Vec<String>> {
     let project = output.parent()?;
     let is_json = list.extension()? == "json";
+    let is_conda = list.extension()? == "yml";
     let list = quoted(list)?;
+    if is_conda {
+        let output = quoted(output)?;
+        return Some(vec![format!(
+            "conda env create --prefix {output} --file {list}"
+        )]);
+    }
     if is_json {
         let lock = project.join("package-lock.json");
         // Not `npm ci`: npm's record lacks the optional packages of other platforms.
-        return (!present(&lock).ok()?).then_some([
+        return (!present(&lock).ok()?).then_some(vec![
             format!("cp {list} {}", quoted(&lock)?),
             format!(
                 "npm --prefix {} install --package-lock=true",
@@ -65,7 +72,7 @@ pub(crate) fn reinstall(
     // PowerShell runs a quoted program only after `&`.
     let call = if cfg!(windows) { "& " } else { "" };
     let (output, installed) = (quoted(output)?, quoted(output.join(installed))?);
-    Some([
+    Some(vec![
         format!("{python} -m venv {output}"),
         // The list is complete, and may hold what a resolver would refuse.
         format!("{call}{installed} -m pip install --no-deps -r {list}"),
