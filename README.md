@@ -110,9 +110,14 @@ whole output with a `.buildshedkeep`.
 | `CANDIDATE` | Recognized output that `clean` deletes. |
 | `WORKTREE` | Stale linked worktree that `clean` removes. |
 | `PROTECTED` | Kept, with the first reason, such as `[keep marker]` or `[unreadable]`. Listed with `-v`; otherwise only counted. |
-| `REVIEW` | Informational only: a file at or above `--large` (default 50 MiB), or one that looks generated, such as `.DS_Store`. With `--compress`, the reason says why a large file stays; smaller files stay without a row. |
+| `REVIEW` | Informational only: a file at or above `--large` (default 50 MiB), a directory with that much in it that Git ignores and no rule recognizes, or a file that looks generated, such as `.DS_Store`. With `--compress`, the reason says why a large file stays; smaller files stay without a row. |
 | `COMPRESS` | With `--compress`: `clean` archives this file. More than three files under 50 MiB share one row. |
 | `PACK` | With `--compress`: `clean` packs the loose objects of this Git repository. |
+
+So the rows also show where space remains after `clean`. For an ignored directory, that
+is the outermost one, and its size leaves out what has its own row, such as a
+candidate or a large file. No row shows large source trees, `.git`, directories outside
+Git, submodules, locked worktrees and protected outputs.
 
 ## Common tasks
 
@@ -125,7 +130,7 @@ whole output with a `.buildshedkeep`.
 | Delete one path from the preview (relative or absolute; case must match) | `buildshed clean ~/projects --candidate api/target` |
 | Skip the prompt (required without a terminal) | `buildshed clean ~/projects --yes` |
 | Stream JSON Lines for scripts | `buildshed ~/projects --json`, `buildshed clean ~/projects --yes --json` |
-| Review files of 1 GiB or more | `buildshed ~/projects --large 1GiB` |
+| Review files and ignored directories of 1 GiB or more | `buildshed ~/projects --large 1GiB` |
 | Compress files of 1 MiB or more with zstd (level 1–10, default 3) | `buildshed clean ~/projects --compress=7` |
 | Unpack what `clean` compressed and list what to rebuild | `buildshed restore ~/projects` |
 | Restore only one project of a cleaned directory | `buildshed restore ~/projects/api` |
@@ -137,7 +142,7 @@ whole output with a `.buildshedkeep`.
 covers the remaining bytes: of 8, 6 and 2 GiB, a 10 GiB goal selects 8 and 2. If the goal
 is out of reach, the command fails before cleanup. The goal counts logical bytes; actual
 free space can differ, for example with hard links. Worktrees are excluded unless named
-in `--only`. This mode skips file review and conflicts with `--large`, `--compress` and
+in `--only`. This mode skips `REVIEW` rows and conflicts with `--large`, `--compress` and
 `--candidate`. `--candidate` and `--compress` cannot be combined either.
 
 `--only` limits what is deleted, not which files are listed or compressed, or which
@@ -153,6 +158,8 @@ $ buildshed clean app --older-than 0 --yes --json
 {"v":1,"type":"deleted","path":{"text":"target"},"bytes":5000003}
 {"v":1,"type":"clean_summary","deleted":1,"bytes":5000003}
 ```
+
+A `review` record with the reason `unrecognized` is a directory; all others are files.
 
 With `--compress`, a file is reported as `compressed` with the bytes `saved`, or as
 `not_compressed` if it stays. A repository to pack is a `pack` record with its `bytes` and

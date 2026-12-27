@@ -41,7 +41,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-/// Files of this size are listed for review.
+/// Files and ignored directories of this size are listed for review.
 const LARGE: u64 = 50 << 20;
 
 /// Files of this size are worth an archive of their own.

@@ -235,8 +235,10 @@ pub(crate) enum Protection {
     MissingSource,
     GlobalInstall,
     InstalledPackage,
-    // Why a file is only listed for review.
+    // Why a file or directory is only listed for review.
     LargeFile,
+    /// The only one for a directory.
+    Unrecognized,
     LooksGenerated,
     InterruptedRun,
     ExcludedFromCleanup,
@@ -287,6 +289,7 @@ impl fmt::Display for Protection {
             Self::GlobalInstall => "globally installed tools, not a project",
             Self::InstalledPackage => "installed packages, not build output",
             Self::LargeFile => "large file",
+            Self::Unrecognized => "ignored by Git, not a known output",
             Self::LooksGenerated => "looks generated",
             Self::InterruptedRun => "left by an interrupted run",
             Self::ExcludedFromCleanup => "excluded from cleanup",

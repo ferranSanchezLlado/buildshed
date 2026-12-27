@@ -1,6 +1,8 @@
 //! Text preview: row format, sort order, summary lines and review-only paths.
 
-use crate::common::{bin, cargo_output, node_output, ok, run_ok, write};
+use crate::common::{
+    bin, cargo_output, git, linked, node_output, ok, repo, run_ok, scan_json, write,
+};
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -122,6 +124,64 @@ fn active_and_unselected_outputs_are_not_reviewed_inside() {
         let out = ok(bin().arg(tmp.path()).args(flags));
         assert!(!out.contains("REVIEW"), "{flags:?}:\n{out}");
     }
+}
+
+/// `(path, bytes)` of the rows of this type with this reason, by path.
+fn rows(root: &Path, kind: &str, reason: &str) -> Vec<(String, Option<u64>)> {
+    let mut found: Vec<_> = scan_json(root, &["--large", "4KiB"])
+        .iter()
+        .filter(|row| row["type"] == kind && row["reason"] == reason)
+        .map(|row| {
+            let path = row["path"]["text"].as_str().unwrap().replace('\\', "/");
+            (path, row["bytes"].as_u64())
+        })
+        .collect();
+    found.sort();
+    found
+}
+
+#[test]
+fn a_large_ignored_directory_that_no_rule_knows_is_reviewed_but_stays() {
+    let tmp = tempdir().unwrap();
+    let app = tmp.path().join("app");
+    repo(&app);
+    write(
+        &app.join(".gitignore"),
+        "target/\n/data/\n/small/\n/forced/\n/marked/\n/trees/\n",
+    );
+    let fill = |dir: &str| {
+        for i in 0..5 {
+            write(&app.join(dir).join(format!("deep/{i}")), [0; 1024]);
+        }
+    };
+    for dir in ["data", "source", "forced", "marked"] {
+        fill(dir);
+    }
+    write(&app.join("small/file"), [0; 4095]);
+    write(&app.join("marked/.buildshedkeep"), "");
+    git(&app, &["add", "-f", "forced/deep/1"]);
+    // Both have a row of their own.
+    write(&app.join("data/large"), [0; 4096]);
+    cargo_output(&app.join("data/tool"), 8192);
+    // Nothing says that a directory outside a repository is not source.
+    write(&tmp.path().join("outside/file"), [0; 4095]);
+    write(&tmp.path().join("outside/other"), [0; 4095]);
+
+    let manifest = fs::metadata(app.join("data/tool/Cargo.toml")).unwrap();
+    let data = ("app/data".to_owned(), Some(5 * 1024 + manifest.len()));
+    let unrecognized = || rows(tmp.path(), "review", "unrecognized");
+    assert_eq!(unrecognized(), std::slice::from_ref(&data));
+
+    // The worktree has a row of its own; what it ignores is only covered there.
+    linked(&app, &app.join("trees/topic"), "topic");
+    write(&app.join("trees/topic/.gitignore"), "/cache/\n");
+    fill("trees/topic/cache");
+    fill("trees/topic/source");
+    let cache = ("app/trees/topic/cache".to_owned(), Some(5 * 1024));
+    assert_eq!(unrecognized(), [data, cache]);
+
+    run_ok("clean", tmp.path(), &["--large", "4KiB"]);
+    assert!(app.join("data/deep/0").exists() && !app.join("data/tool/target").exists());
 }
 
 #[test]

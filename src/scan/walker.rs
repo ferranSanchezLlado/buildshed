@@ -104,12 +104,39 @@ enum Found {
     Registered(Finding),
 }
 
-type Findings = Result<Vec<Found>>;
+/// What visiting an entry turned up.
+#[derive(Default)]
+struct Visited {
+    found: Vec<Found>,
+    /// Bytes of the files that no finding covers.
+    rest: u64,
+    /// The outermost directories so far that Git ignores and whose `rest` is large.
+    ignored: Vec<Found>,
+}
+
+impl From<Vec<Found>> for Visited {
+    fn from(found: Vec<Found>) -> Self {
+        Self {
+            found,
+            ..Self::default()
+        }
+    }
+}
+
+impl Visited {
+    fn add(&mut self, mut other: Self) {
+        self.found.append(&mut other.found);
+        self.rest = self.rest.saturating_add(other.rest);
+        self.ignored.append(&mut other.ignored);
+    }
+}
+
+type Findings = Result<Visited>;
 
 /// Settings for review-only and compression findings; absent when cleaning a selection.
 #[derive(Clone, Copy)]
 pub(super) struct ReviewOptions {
-    /// Files at least this large are reviewed.
+    /// Files at least this large are reviewed, and ignored directories.
     pub(super) threshold: u64,
     /// Files at least this large are compressed, if enabled.
     pub(super) compress_threshold: u64,
@@ -136,7 +163,9 @@ pub(super) fn discover(
     let mut inside = Vec::new();
     // Whether each worktree reported as a whole is removable.
     let mut registered = HashMap::new();
-    for found in walker.walk(root, list(root), root_metadata, allow_cleanup)? {
+    let mut visited = walker.walk(root, list(root), root_metadata, allow_cleanup)?;
+    visited.found.append(&mut visited.ignored);
+    for found in visited.found {
         match found {
             Found::Finding(finding) => inside.push(finding),
             Found::Registered(finding) => {
@@ -185,7 +214,7 @@ impl Walker<'_> {
         });
         let mut entries = match entries {
             Ok(Some(entries)) => entries,
-            Ok(None) => return Ok(Vec::new()),
+            Ok(None) => return Ok(Visited::default()),
             Err(error) if unreadable(&error) => {
                 return Ok(self.protected(dir, Protection::Unreadable));
             }
@@ -193,7 +222,7 @@ impl Walker<'_> {
         };
         let is_directory =
             |entry: &Entry| matches!(&entry.metadata, Ok(found) if found.kind.is_dir());
-        let mut findings = Vec::new();
+        let mut findings = Visited::default();
         let marker = entries.iter().find(|entry| entry.name == ".git");
         let is_checkout = marker.is_some();
         let is_main_project = marker.is_some_and(is_directory);
@@ -206,16 +235,16 @@ impl Walker<'_> {
                 return Ok(findings);
             } else if let Ok(Some(worktree)) = self.scope.linked_worktree(dir) {
                 let entered = Finding::Worktree(dir.to_owned(), worktree);
-                findings.push(Found::Finding(entered));
+                findings.found.push(Found::Finding(entered));
             } else {
                 return Ok(self.protected(dir, Protection::SeparateCheckout));
             }
         }
-        if allow_cleanup
+        let kept = allow_cleanup
             && entries
                 .iter()
-                .any(|entry| entry.name.eq_ignore_ascii_case(KEEP_MARKER))
-        {
+                .any(|entry| entry.name.eq_ignore_ascii_case(KEEP_MARKER));
+        if kept {
             findings = self.protected(dir, Protection::KeepMarker);
             allow_cleanup = false;
         }
@@ -253,12 +282,21 @@ impl Walker<'_> {
         let Some(worktrees) = project? else {
             return Ok(self.protected(dir, Protection::VersionControlMetadata));
         };
-        findings.extend(worktrees);
+        findings.found.extend(worktrees);
         if is_main_project && allow_cleanup {
-            findings.extend(self.pack(dir));
+            findings.found.extend(self.pack(dir));
         }
-        for found in visited {
-            findings.extend(found?);
+        for visited in visited {
+            findings.add(visited?);
+        }
+        if kept {
+            // The user knows it.
+            findings.ignored.clear();
+            findings.rest = 0;
+        } else if is_checkout && !is_main_project {
+            // Such as one in an ignored `.worktrees/`, which has a row of its own.
+            findings.found.append(&mut findings.ignored);
+            findings.rest = 0;
         }
         Ok(findings)
     }
@@ -284,21 +322,24 @@ impl Walker<'_> {
             EntryKind::Directory if !crosses => {
                 self.visit_directory(&path, metadata, allow_cleanup)
             }
-            EntryKind::File(bytes) => Ok(self
-                .visit_file(dir, &path, bytes, allow_cleanup && !crosses, review)?
-                .map(Found::Finding)
-                .into_iter()
-                .collect()),
+            EntryKind::File(bytes) => {
+                let found =
+                    self.visit_file(dir, &path, bytes, allow_cleanup && !crosses, review)?;
+                Ok(Visited {
+                    rest: if found.is_none() { bytes } else { 0 },
+                    found: found.map(Found::Finding).into_iter().collect(),
+                    ..Visited::default()
+                })
+            }
             EntryKind::Symlink
                 if review.is_some_and(|(options, _)| options.compress_level.is_some()) =>
             {
                 let target = path.canonicalize().unwrap_or_default();
                 let inside = target.strip_prefix(&self.scope.root).into_iter();
-                Ok(inside
-                    .map(|target| Found::Finding(Finding::Link(target.to_owned())))
-                    .collect())
+                let links = inside.map(|target| Finding::Link(target.to_owned()));
+                Ok(links.map(Found::Finding).collect::<Vec<_>>().into())
             }
-            _ => Ok(Vec::new()),
+            _ => Ok(Visited::default()),
         }
     }
 
@@ -328,22 +369,30 @@ impl Walker<'_> {
                 Decision::Eligible(removal) => {
                     let path = self.relative(path)?;
                     let candidate = Candidate::Directory(DirectoryCandidate { path, removal });
-                    return Ok(vec![Found::Finding(Finding::Candidate(candidate))]);
+                    return Ok(vec![Found::Finding(Finding::Candidate(candidate))].into());
                 }
                 // A recognized output is generated content: whether it is kept
                 // or merely unselected, nothing inside it is a candidate, and
                 // reviewing its files would only list build artifacts.
                 Decision::Protected(reason) => return Ok(self.protected(path, reason)),
-                Decision::Unselected => return Ok(Vec::new()),
+                Decision::Unselected => return Ok(Visited::default()),
                 Decision::Unrecognized => (),
             }
         }
-        self.walk(
-            path,
-            entries,
-            metadata,
-            allow_cleanup && !rules::installed_package(path),
-        )
+        let allow_cleanup = allow_cleanup && !rules::installed_package(path);
+        let mut visited = self.walk(path, entries, metadata, allow_cleanup)?;
+        if self
+            .review
+            .is_some_and(|options| visited.rest >= options.threshold.max(1))
+            && self.verified.ignores(path)
+        {
+            visited.ignored = vec![Found::Finding(Finding::Review {
+                path: path.strip_prefix(&self.scope.root)?.to_owned(),
+                bytes: visited.rest,
+                reason: Protection::Unrecognized,
+            })];
+        }
+        Ok(visited)
     }
 
     fn visit_file(
@@ -505,15 +554,15 @@ impl Walker<'_> {
                 Ok(Some(Found::Registered(finding)))
             })
             .collect();
-        let found: Findings = inspected
+        let found: Result<Vec<Found>> = inspected
             .into_iter()
             .filter_map(Result::transpose)
             .collect();
         found.map(Some)
     }
 
-    fn protected(&self, path: &Path, reason: Protection) -> Vec<Found> {
-        vec![Found::Finding(self.protection(path, reason))]
+    fn protected(&self, path: &Path, reason: Protection) -> Visited {
+        vec![Found::Finding(self.protection(path, reason))].into()
     }
 
     fn protection(&self, path: &Path, reason: Protection) -> Finding {

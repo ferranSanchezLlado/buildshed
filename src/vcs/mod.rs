@@ -140,6 +140,13 @@ impl VerifiedWorktrees {
             .unwrap_or(Some(Protection::VersionControlMetadata))
     }
 
+    /// Whether `path` lies in a repository that ignores all of it.
+    pub(crate) fn ignores(&self, path: &Path) -> bool {
+        let mut above = path.ancestors().skip(1);
+        above.any(|dir| present(&dir.join(".git")).unwrap_or(false))
+            && self.protection_during_scan(path).is_none()
+    }
+
     /// Check enclosing VCS markers and Git repositories for protection.
     fn ancestor_protection(
         &self,

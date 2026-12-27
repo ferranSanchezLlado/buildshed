@@ -218,8 +218,8 @@ struct ScanArgs {
     /// explicitly selected with --only.
     #[arg(long, value_name = "SIZE", value_parser = parse_goal, conflicts_with_all = ["large", "compress"])]
     reclaim: Option<u64>,
-    /// List files of at least SIZE (default 50MiB) for review; with --compress,
-    /// compress files of at least SIZE (default 1MiB).
+    /// List files and unrecognized ignored directories of at least SIZE (default 50MiB)
+    /// for review; with --compress, compress files of at least SIZE (default 1MiB).
     #[arg(long, value_name = "SIZE", value_parser = parse_size)]
     large: Option<u64>,
     /// Let `clean` compress files with zstd at LEVEL 1–10 (default 3; write `--compress=7`),
