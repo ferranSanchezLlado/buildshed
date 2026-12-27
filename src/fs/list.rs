@@ -10,7 +10,7 @@
 //! without it, the kernel substitutes a version that silently leaves out
 //! entries it cannot read. Everything else is read entry by entry.
 
-use super::EntryMetadata;
+use super::{EntryKind, EntryMetadata};
 use rayon::prelude::*;
 use std::{ffi::OsString, io, path::Path};
 
@@ -28,6 +28,22 @@ pub(crate) fn visit<T: Send>(entries: &[Entry], each: impl Fn(&Entry) -> T + Syn
         return entries.iter().map(each).collect();
     }
     entries.par_iter().map(&each).collect()
+}
+
+/// Logical bytes of the files below `dir` on its filesystem, without what cannot be read.
+pub(crate) fn bytes(dir: &Path, metadata: &EntryMetadata) -> u64 {
+    let sizes = visit(&list(dir).unwrap_or_default(), |entry| {
+        match &entry.metadata {
+            Ok(found) if found.crosses_from(metadata) => 0,
+            Ok(found) => match found.kind {
+                EntryKind::Directory => bytes(&dir.join(&entry.name), found),
+                EntryKind::File(bytes) => bytes,
+                EntryKind::Symlink | EntryKind::Special => 0,
+            },
+            Err(_) => 0,
+        }
+    });
+    sizes.iter().sum()
 }
 
 /// List `dir` in directory order.

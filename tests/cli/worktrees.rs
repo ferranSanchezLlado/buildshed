@@ -59,7 +59,8 @@ fn default_cutoff_keeps_recent_checkout_and_clean_keeps_branch() {
     assert!(checkout.join(".git").exists());
 
     let report = run_ok("clean", &root, &["--verbose", "--older-than=7d"]);
-    let row = r#"PROTECTED  "linked checkout with spaces"  [modified within --older-than]"#;
+    let row =
+        r#"PROTECTED           -  "linked checkout with spaces"  [modified within --older-than]"#;
     assert!(checkout.exists() && report.contains(row), "{report}");
 
     run_ok("clean", &root, ANY_AGE);

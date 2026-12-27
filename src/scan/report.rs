@@ -19,10 +19,15 @@ use std::{
 const SMALL: u64 = 1 << 20;
 const UNGROUPED: usize = 3;
 
+/// A path that stays, why, and its bytes if they were measured.
+pub(super) type Protected = (PathBuf, Protection, Option<u64>);
+
 /// Preview records that are not part of the [`Plan`], in discovery order.
 #[derive(Default)]
 pub(super) struct Preview {
-    pub(super) protected: Vec<(PathBuf, Protection)>,
+    pub(super) protected: Vec<Protected>,
+    /// Text always lists protected paths of this size.
+    pub(super) large: u64,
     pub(super) reviews: Vec<(PathBuf, u64, Protection)>,
 }
 
@@ -150,6 +155,8 @@ pub(super) enum Event<'a> {
     Protected {
         #[serde(serialize_with = "path_record")]
         path: &'a Path,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        bytes: Option<u64>,
         reason: Protection,
     },
     Review {
@@ -262,7 +269,17 @@ impl fmt::Display for Event<'_> {
                 sized(f, "WORKTREE", *bytes, path)?;
                 write!(f, "  [{}]", branch.escape_debug())
             }
-            Self::Protected { path, reason } => write!(f, "PROTECTED  {path:?}  [{reason}]"),
+            Self::Protected {
+                path,
+                bytes,
+                reason,
+            } => {
+                match bytes {
+                    Some(bytes) => sized(f, "PROTECTED", *bytes, path)?,
+                    None => write!(f, "{:<10} {:>10}  {path:?}", "PROTECTED", "-")?,
+                }
+                write!(f, "  [{reason}]")
+            }
             Self::Review {
                 path,
                 bytes,
@@ -452,8 +469,8 @@ impl<W: Write> Reporter<W> {
     /// Write the preview: sized records largest first (ties by path), then totals.
     ///
     /// JSON always includes protected records, before the sized ones. Text lists
-    /// them after the sized records when verbose; otherwise it only counts them
-    /// and groups small ones.
+    /// them after the sized records, largest first. Unless verbose, it only counts
+    /// the small and the recent ones, and groups small outputs.
     pub(super) fn preview(&mut self, plan: &Plan, preview: &Preview, age: Duration) -> Result<()> {
         let root = &plan.scope.root;
         let mut sized: Vec<_> = plan
@@ -486,32 +503,42 @@ impl<W: Write> Reporter<W> {
         sort(&mut sized);
         let brief = !self.json && !self.verbose;
         let grouped = if brief { group_small(&mut sized) } else { 0 };
-        let protected = || {
-            preview
-                .protected
-                .iter()
-                .map(|(path, reason)| Event::Protected {
-                    path,
-                    reason: *reason,
-                })
-        };
+        let mut protected: Vec<_> = preview.protected.iter().collect();
+        if !self.json {
+            protected.sort_by_key(|(.., bytes)| Reverse(*bytes));
+        }
+        let (recent, other): (Vec<_>, Vec<_>) = protected
+            .iter()
+            .partition(|(_, reason, _)| *reason == Protection::RecentlyModified);
+        if brief {
+            protected = other.clone();
+            protected.retain(|(.., bytes)| bytes.is_some_and(|bytes| bytes >= preview.large));
+        }
+        let listed = protected.len();
+        let mut protected = protected.into_iter().map(|(path, reason, bytes)| {
+            let (reason, bytes) = (*reason, *bytes);
+            Event::Protected {
+                path,
+                bytes,
+                reason,
+            }
+        });
 
         if self.json {
-            protected().try_for_each(|event| self.emit(event))?;
+            protected.try_for_each(|event| self.emit(event))?;
         }
         sized
             .into_iter()
             .try_for_each(|(_, _, event)| self.emit(event))?;
-        if !self.json && self.verbose {
-            protected().try_for_each(|event| self.emit(event))?;
+        if !self.json {
+            protected.try_for_each(|event| self.emit(event))?;
         }
-        let protected = preview.protected.len();
         self.emit(Event::Summary {
             candidates: plan.candidates.len(),
             bytes: plan.bytes(),
             compression_candidates: plan.compression_enabled.then_some(plan.compressions.len()),
             compression_bytes: plan.compression_enabled.then(|| plan.compression_bytes()),
-            protected,
+            protected: preview.protected.len(),
         })?;
         let excludes = plan.compressions.iter().filter(|c| c.exclude.is_some());
         let excludes = excludes.count();
@@ -524,24 +551,20 @@ impl<W: Write> Reporter<W> {
                 writeln!(self.writer, "{grouped} grouped (use -v to list)")?;
             }
             // Fresh outputs are the usual first-run surprise; say how to include them.
-            let recent = preview
-                .protected
-                .iter()
-                .filter(|(_, reason)| *reason == Protection::RecentlyModified)
-                .count();
-            if recent > 0 {
+            if !recent.is_empty() {
+                let bytes = recent.iter().filter_map(|(.., bytes)| *bytes);
                 writeln!(
                     self.writer,
-                    "{recent} modified within {} (use --older-than 0 to include)",
-                    Age(age)
+                    "{} modified within {}, {} of outputs (use --older-than 0 to include)",
+                    recent.len(),
+                    Age(age),
+                    Size(bytes.map(u128::from).sum())
                 )?;
             }
-            if protected > recent {
-                writeln!(
-                    self.writer,
-                    "{} protected (use -v to list)",
-                    protected - recent
-                )?;
+            if other.len() > listed {
+                let more = if listed > 0 { "more " } else { "" };
+                let count = other.len() - listed;
+                writeln!(self.writer, "{count} {more}protected (use -v to list)")?;
             }
         }
         self.writer.flush()?;
@@ -646,7 +669,13 @@ mod tests {
             },
             Event::Protected {
                 path,
+                bytes: None,
                 reason: Protection::KeepMarker,
+            },
+            Event::Protected {
+                path,
+                bytes: Some(70 << 20),
+                reason: Protection::ProjectManifest,
             },
             Event::Deleted {
                 path,
@@ -667,7 +696,8 @@ mod tests {
                 r#"WORKTREE     12.0 MiB  "/abs/wt"  [topic]"#,
                 r#"COMPRESS     80.0 MiB  "cli/target"  [level 3]"#,
                 r#"REVIEW       60.0 MiB  "cli/target"  [large file]"#,
-                r#"PROTECTED  "cli/target"  [keep marker]"#,
+                r#"PROTECTED           -  "cli/target"  [keep marker]"#,
+                r#"PROTECTED    70.0 MiB  "cli/target"  [contains a project manifest]"#,
                 r#"DELETED         512 B  "cli/target""#,
                 r#"COMPRESSED   12.0 MiB  "cli/target"  [saved]"#,
                 r#"NOT COMPRESSED  "cli/target""#,
@@ -698,9 +728,13 @@ mod tests {
         );
         let preview = Preview {
             protected: vec![
-                (PathBuf::from("z"), Protection::KeepMarker),
-                (PathBuf::from("y"), Protection::TrackedFiles),
+                (PathBuf::from("z"), Protection::KeepMarker, None),
+                (PathBuf::from("y"), Protection::Virtualenv, Some(1023)),
+                (PathBuf::from("x"), Protection::ReleaseBuild, Some(1024)),
+                (PathBuf::from("w"), Protection::RecentlyModified, Some(2048)),
+                (PathBuf::from("v"), Protection::RecentlyModified, Some(1024)),
             ],
+            large: 1024,
             reviews: vec![(PathBuf::from("disk.iso"), 2048, Protection::LargeFile)],
         };
         assert_eq!(
@@ -710,15 +744,20 @@ mod tests {
                 "REVIEW        2.0 KiB  \"disk.iso\"  [large file]\n",
                 "CANDIDATE        10 B  \"a.o\"  [compiler object]\n",
                 "CANDIDATE        10 B  \"b.o\"  [compiler object]\n",
+                "PROTECTED     1.0 KiB  \"x\"  [holds a release or its debug symbols]\n",
                 "3 candidates, 4.0 KiB\n",
-                "2 protected (use -v to list)\n",
+                "2 modified within 7d, 3.0 KiB of outputs (use --older-than 0 to include)\n",
+                "2 more protected (use -v to list)\n",
             )
         );
         let verbose = render(&plan, &preview, false, true);
         assert!(
             verbose.ends_with(concat!(
-                "PROTECTED  \"z\"  [keep marker]\n",
-                "PROTECTED  \"y\"  [tracked by Git]\n",
+                "PROTECTED     2.0 KiB  \"w\"  [modified within --older-than]\n",
+                "PROTECTED     1.0 KiB  \"x\"  [holds a release or its debug symbols]\n",
+                "PROTECTED     1.0 KiB  \"v\"  [modified within --older-than]\n",
+                "PROTECTED      1023 B  \"y\"  [virtualenv or Conda environment without a known way to recreate it]\n",
+                "PROTECTED           -  \"z\"  [keep marker]\n",
                 "3 candidates, 4.0 KiB\n",
             )),
             "{verbose}"
@@ -774,8 +813,8 @@ mod tests {
         );
         plan.compression_enabled = true;
         let preview = Preview {
-            protected: vec![(PathBuf::from("kept"), Protection::KeepMarker)],
-            reviews: Vec::new(),
+            protected: vec![(PathBuf::from("kept"), Protection::KeepMarker, None)],
+            ..Preview::default()
         };
         assert_eq!(
             render(&plan, &preview, true, false),

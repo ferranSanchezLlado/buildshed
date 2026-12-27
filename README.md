@@ -41,8 +41,8 @@ Deleted 5 outputs (328.0 MiB).
 
 The protected entry was `sdk/`, which holds a `.buildshedkeep` file. The hint in
 brackets says how to rebuild each output. Sizes are logical bytes, largest first.
-Outputs written in the last 7 days are kept and only counted. When more than three
-outputs under 1 MiB share a hint, they share one row.
+Outputs written in the last 7 days are kept; one line gives their number and total
+size. When more than three outputs under 1 MiB share a hint, they share one row.
 
 ## What it finds
 
@@ -109,7 +109,7 @@ whole output with a `.buildshedkeep`.
 |---|---|
 | `CANDIDATE` | Recognized output that `clean` deletes. |
 | `WORKTREE` | Stale linked worktree that `clean` removes. |
-| `PROTECTED` | Kept, with the first reason, such as `[keep marker]` or `[unreadable]`. Listed with `-v`; otherwise only counted. |
+| `PROTECTED` | Kept, with the first reason, such as `[contains a project manifest]`. Listed if it holds `--large` or more; `-v` lists all, also recent outputs, with `-` for a size that was not measured. |
 | `REVIEW` | Informational only: a file at or above `--large` (default 50 MiB), a directory with that much in it that Git ignores and no rule recognizes, or a file that looks generated, such as `.DS_Store`. With `--compress`, the reason says why a large file stays; smaller files stay without a row. |
 | `COMPRESS` | With `--compress`: `clean` archives this file. More than three files under 50 MiB share one row. |
 | `PACK` | With `--compress`: `clean` packs the loose objects of this Git repository. |
@@ -117,7 +117,8 @@ whole output with a `.buildshedkeep`.
 So the rows also show where space remains after `clean`. For an ignored directory, that
 is the outermost one, and its size leaves out what has its own row, such as a
 candidate or a large file. No row shows large source trees, `.git`, directories outside
-Git, submodules, locked worktrees and protected outputs.
+Git, submodules and locked worktrees. Outputs you marked with `.buildshedkeep` and those
+that Git tracks are listed only with `-v`, without a size.
 
 ## Common tasks
 
@@ -159,7 +160,8 @@ $ buildshed clean app --older-than 0 --yes --json
 {"v":1,"type":"clean_summary","deleted":1,"bytes":5000003}
 ```
 
-A `review` record with the reason `unrecognized` is a directory; all others are files.
+A `protected` record has `bytes` if they were measured. A `review` record with the reason
+`unrecognized` is a directory; all others are files.
 
 With `--compress`, a file is reported as `compressed` with the bytes `saved`, or as
 `not_compressed` if it stays. A repository to pack is a `pack` record with its `bytes` and

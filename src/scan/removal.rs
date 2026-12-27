@@ -24,7 +24,8 @@ pub(crate) enum Decision {
     Unrecognized,
     /// The output of a tool that `--only` did not select.
     Unselected,
-    Protected(Protection),
+    /// With its logical bytes, if they were measured before the reason was found.
+    Protected(Protection, Option<u64>),
     Eligible(Removal),
 }
 
@@ -55,7 +56,9 @@ pub(crate) fn inspect(
         Ok(None) => return Ok(Decision::Unrecognized),
         Err(error) => {
             return match error.downcast_ref::<std::io::Error>() {
-                Some(error) if unreadable(error) => Ok(Decision::Protected(Protection::Unreadable)),
+                Some(error) if unreadable(error) => {
+                    Ok(Decision::Protected(Protection::Unreadable, None))
+                }
                 _ => Err(format!("{path:?}: {error}").into()),
             };
         }
@@ -64,10 +67,10 @@ pub(crate) fn inspect(
         return Ok(Decision::Unselected);
     }
     if let Some(reason) = rule.rule.protection {
-        return Ok(Decision::Protected(reason));
+        return Ok(Decision::Protected(reason, None));
     }
     if contains_working_directory(path)? {
-        return Ok(Decision::Protected(Protection::WorkingDirectory));
+        return Ok(Decision::Protected(Protection::WorkingDirectory, None));
     }
     let kept = if strict {
         verified.protection(path)?
@@ -75,7 +78,7 @@ pub(crate) fn inspect(
         verified.protection_during_scan(path)
     };
     if let Some(reason) = kept {
-        return Ok(Decision::Protected(reason));
+        return Ok(Decision::Protected(reason, None));
     }
     // Any other cache may be a package with documentation.
     if (tree_kind(&rule) == TreeKind::BuildOutput || path.ends_with("node_modules"))
@@ -84,7 +87,7 @@ pub(crate) fn inspect(
             None => protection::holds_own_file(&list(path)?),
         }
     {
-        return Ok(Decision::Protected(Protection::OwnFile));
+        return Ok(Decision::Protected(Protection::OwnFile, None));
     }
     // Read before the tree, so that a directory put in its place later differs.
     let identity = Identity::from_metadata(&path.symlink_metadata()?);
@@ -94,14 +97,14 @@ pub(crate) fn inspect(
     };
     Ok(match size {
         Measurement::Bytes(size) => match protection::staleness(size.newest, cutoff) {
-            Some(reason) => Decision::Protected(reason),
+            Some(reason) => Decision::Protected(reason, Some(size.bytes)),
             None => Decision::Eligible(Removal {
                 bytes: size.bytes,
                 rule,
                 identity,
             }),
         },
-        Measurement::Protected(reason) => Decision::Protected(reason),
+        Measurement::Protected(reason) => Decision::Protected(reason, None),
     })
 }
 
@@ -138,7 +141,7 @@ impl Removal {
     ) -> Result<()> {
         match inspect(root, path, None, verified, &ToolFilter::All, cutoff, true)? {
             Decision::Eligible(now) if now == *self => Ok(()),
-            Decision::Protected(reason) => Err(format!("{path:?}: {reason}").into()),
+            Decision::Protected(reason, _) => Err(format!("{path:?}: {reason}").into()),
             _ => Err(format!("candidate changed or is no longer eligible: {path:?}").into()),
         }
     }

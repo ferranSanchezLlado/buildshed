@@ -33,7 +33,7 @@ fn protected_count_is_summarised_without_verbose() {
     assert_eq!(
         ok(bin().arg(tmp.path())),
         "0 candidates, 0 B\n\
-         2 modified within 7d (use --older-than 0 to include)\n\
+         2 modified within 7d, 1.5 KiB of outputs (use --older-than 0 to include)\n\
          1 protected (use -v to list)\n"
     );
 }
@@ -182,6 +182,32 @@ fn a_large_ignored_directory_that_no_rule_knows_is_reviewed_but_stays() {
 
     run_ok("clean", tmp.path(), &["--large", "4KiB"]);
     assert!(app.join("data/deep/0").exists() && !app.join("data/tool/target").exists());
+}
+
+#[test]
+fn a_large_protected_output_is_listed_with_its_size() {
+    let tmp = tempdir().unwrap();
+    for name in ["nested", "marked"] {
+        cargo_output(&tmp.path().join(name), 8192);
+    }
+    write(&tmp.path().join("nested/target/other/Cargo.toml"), "");
+    write(&tmp.path().join("marked/target/.buildshedkeep"), "");
+    let protected = |reason| rows(tmp.path(), "protected", reason);
+    assert_eq!(
+        protected("project_manifest"),
+        [("nested/target".to_owned(), Some(8192))]
+    );
+    // The user knows it.
+    assert_eq!(
+        protected("keep_marker"),
+        [("marked/target".to_owned(), None)]
+    );
+    assert_eq!(
+        run_ok("scan", tmp.path(), &["--large", "4KiB"]).replace("\\\\", "/"),
+        "PROTECTED     8.0 KiB  \"nested/target\"  [contains a project manifest]\n\
+         0 candidates, 0 B\n\
+         1 more protected (use -v to list)\n"
+    );
 }
 
 #[test]

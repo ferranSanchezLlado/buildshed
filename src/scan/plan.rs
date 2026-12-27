@@ -1,11 +1,15 @@
 //! The candidates a scan found, and exact selection of preview paths.
 
-use super::{display_path, removal::Removal, report::Size, scope::Scope};
+use super::{
+    display_path,
+    removal::Removal,
+    report::{Protected, Size},
+    scope::Scope,
+};
 use crate::{
     Result,
     compression::eligible::Stamp,
     fs::{Identity, RelativePath},
-    protection::Protection,
     rules,
     vcs::{loose::Loose, worktrees::Measured},
 };
@@ -167,7 +171,7 @@ impl Plan {
         mut self,
         paths: &[PathBuf],
         given_root: Option<&Path>,
-        protected: &[(PathBuf, Protection)],
+        protected: &[Protected],
     ) -> Result<Self> {
         let roots = [Some(self.scope.root.as_path()), given_root];
         let spelled = paths
@@ -187,7 +191,7 @@ impl Plan {
             .zip(&spelled)
             .find(|(_, spelled)| unmatched.contains(spelled.as_os_str()))
         {
-            if let Some((_, reason)) = protected.iter().find(|(path, _)| path == spelled) {
+            if let Some((_, reason, _)) = protected.iter().find(|(path, ..)| path == spelled) {
                 return Err(format!("{path:?} stays: {reason}").into());
             }
             return Err(format!(

@@ -19,7 +19,7 @@ use crate::{
     compression::{self, eligible::Stamp},
     fs::{
         EntryKind, EntryMetadata, Identity, RelativePath,
-        list::{Entry, list, visit},
+        list::{self, Entry, list, visit},
         present, unreadable,
     },
     log,
@@ -64,6 +64,8 @@ pub(super) enum Finding {
     Protected {
         path: PathBuf,
         reason: Protection,
+        /// Unless nothing measured it.
+        bytes: Option<u64>,
     },
     /// A registered worktree that stays, and the repository that owns it.
     Kept {
@@ -216,7 +218,7 @@ impl Walker<'_> {
             Ok(Some(entries)) => entries,
             Ok(None) => return Ok(Visited::default()),
             Err(error) if unreadable(&error) => {
-                return Ok(self.protected(dir, Protection::Unreadable));
+                return Ok(self.protected(dir, Protection::Unreadable, None));
             }
             Err(error) => return Err(at(dir)(error)),
         };
@@ -237,7 +239,7 @@ impl Walker<'_> {
                 let entered = Finding::Worktree(dir.to_owned(), worktree);
                 findings.found.push(Found::Finding(entered));
             } else {
-                return Ok(self.protected(dir, Protection::SeparateCheckout));
+                return Ok(self.protected(dir, Protection::SeparateCheckout, None));
             }
         }
         let kept = allow_cleanup
@@ -245,7 +247,7 @@ impl Walker<'_> {
                 .iter()
                 .any(|entry| entry.name.eq_ignore_ascii_case(KEEP_MARKER));
         if kept {
-            findings = self.protected(dir, Protection::KeepMarker);
+            findings = self.protected(dir, Protection::KeepMarker, None);
             allow_cleanup = false;
         }
         if !allow_cleanup && self.review.is_none() {
@@ -280,7 +282,7 @@ impl Walker<'_> {
             self.verified.forget(dir);
         }
         let Some(worktrees) = project? else {
-            return Ok(self.protected(dir, Protection::VersionControlMetadata));
+            return Ok(self.protected(dir, Protection::VersionControlMetadata, None));
         };
         findings.found.extend(worktrees);
         if is_main_project && allow_cleanup {
@@ -313,7 +315,7 @@ impl Walker<'_> {
         let metadata = match &entry.metadata {
             Ok(metadata) => metadata,
             Err(error) if unreadable(error) => {
-                return Ok(self.protected(&path, Protection::Unreadable));
+                return Ok(self.protected(&path, Protection::Unreadable, None));
             }
             Err(error) => return Err(format!("{path:?}: {error}").into()),
         };
@@ -352,7 +354,8 @@ impl Walker<'_> {
         // A bundle is sealed by its signature and never entered. Recognized
         // outputs that contain built bundles were matched before descending.
         if protection::application_bundle(path) {
-            return Ok(self.protected(path, Protection::ApplicationBundle));
+            let reason = Protection::ApplicationBundle;
+            return Ok(self.protected(path, reason, self.kept_bytes(path, metadata, reason)));
         }
         let entries = list(path);
         if allow_cleanup {
@@ -374,7 +377,10 @@ impl Walker<'_> {
                 // A recognized output is generated content: whether it is kept
                 // or merely unselected, nothing inside it is a candidate, and
                 // reviewing its files would only list build artifacts.
-                Decision::Protected(reason) => return Ok(self.protected(path, reason)),
+                Decision::Protected(reason, bytes) => {
+                    let bytes = bytes.or_else(|| self.kept_bytes(path, metadata, reason));
+                    return Ok(self.protected(path, reason, bytes));
+                }
                 Decision::Unselected => return Ok(Visited::default()),
                 Decision::Unrecognized => (),
             }
@@ -395,6 +401,16 @@ impl Walker<'_> {
         Ok(visited)
     }
 
+    /// The bytes of a directory that stays for `reason`, for the preview. Git tells of
+    /// what it tracks, and the user knows what they marked.
+    fn kept_bytes(&self, path: &Path, metadata: &EntryMetadata, reason: Protection) -> Option<u64> {
+        let known = matches!(
+            reason,
+            Protection::TrackedFiles | Protection::KeepMarker | Protection::Unreadable
+        );
+        (self.review.is_some() && !known).then(|| list::bytes(path, metadata))
+    }
+
     fn visit_file(
         &self,
         dir: &Path,
@@ -411,7 +427,7 @@ impl Walker<'_> {
                     return Ok(Some(Finding::Candidate(Candidate::File(item))));
                 }
                 FileDecision::Protected(reason) => {
-                    return Ok(Some(self.protection(path, reason)));
+                    return Ok(Some(self.protection(path, reason, Some(bytes))));
                 }
                 // A generated file of another tool is not the user's data to archive.
                 FileDecision::Unselected => compressible = false,
@@ -561,11 +577,11 @@ impl Walker<'_> {
         found.map(Some)
     }
 
-    fn protected(&self, path: &Path, reason: Protection) -> Visited {
-        vec![Found::Finding(self.protection(path, reason))].into()
+    fn protected(&self, path: &Path, reason: Protection, bytes: Option<u64>) -> Visited {
+        vec![Found::Finding(self.protection(path, reason, bytes))].into()
     }
 
-    fn protection(&self, path: &Path, reason: Protection) -> Finding {
+    fn protection(&self, path: &Path, reason: Protection, bytes: Option<u64>) -> Finding {
         let path = if path == self.scope.root {
             Path::new(".")
         } else {
@@ -574,6 +590,7 @@ impl Walker<'_> {
         Finding::Protected {
             path: path.to_owned(),
             reason,
+            bytes,
         }
     }
 

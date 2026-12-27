@@ -143,22 +143,29 @@ pub(crate) fn scan(root: &Path, options: &Options, selection: Selection<'_>) -> 
     let mut packs = Vec::new();
     let mut kept = Vec::new();
     let mut link_targets = HashSet::new();
-    let mut preview = Preview::default();
+    let mut preview = Preview {
+        large: review_from,
+        ..Preview::default()
+    };
     preview
         .protected
-        .extend(root_protection.map(|reason| (PathBuf::from("."), reason)));
+        .extend(root_protection.map(|reason| (PathBuf::from("."), reason, None)));
     for finding in walker::discover(&scope, &tools, &root_metadata, allow_cleanup, review)? {
         match finding {
             Finding::Candidate(item) => candidates.push(item),
             Finding::Compression(item) => compressions.push(item),
             Finding::Pack(path, loose) => packs.push((path, loose)),
-            Finding::Protected { path, reason } => preview.protected.push((path, reason)),
+            Finding::Protected {
+                path,
+                reason,
+                bytes,
+            } => preview.protected.push((path, reason, bytes)),
             Finding::Kept {
                 path,
                 owner,
                 reason,
             } => {
-                preview.protected.push((path.clone(), reason));
+                preview.protected.push((path.clone(), reason, None));
                 kept.push((path, owner));
             }
             Finding::Review {
