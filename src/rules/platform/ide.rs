@@ -49,7 +49,7 @@ pub(crate) fn xcode(ctx: &Context<'_>) -> Option<Match> {
         entries.flatten().any(|entry| {
             entry.file_type().is_ok_and(|kind| kind.is_dir()) && !disposable(&entry.file_name())
         })
-    });
+    }) || any(ctx.output, &["*.xcarchive/", "*.ipa"]);
     Some(Match::build("rebuild the Xcode project").protected_if(released, Protection::ReleaseBuild))
 }
 
@@ -181,6 +181,10 @@ mod tests {
                 "{products}"
             );
         }
+        fs::remove_dir_all(root.join("ios/DerivedData/App/Build/Products")).unwrap();
+        fs::create_dir(root.join("ios/DerivedData/App/Build/App.xcarchive")).unwrap();
+        let kept = Some(Some(Protection::ReleaseBuild));
+        assert_eq!(found("ios/DerivedData/App/Build"), kept);
         let home = root.join("Library/Developer/Xcode/DerivedData/App");
         write(
             &home.join("info.plist"),
