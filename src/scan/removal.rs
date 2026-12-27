@@ -11,7 +11,7 @@ use crate::{
     fs::{
         EntryMetadata, Identity, contains_working_directory,
         list::{Entry, list},
-        tree::{Measurement, TreeKind, listed_size, tree_size},
+        tree::{Measurement, TreeKind, listed_size},
         unreadable,
     },
     rules::{self, ToolFilter},
@@ -80,27 +80,34 @@ pub(crate) fn inspect(
     if let Some(reason) = kept {
         return Ok(Decision::Protected(reason, None));
     }
-    // Any other cache may be a package with documentation.
-    if tree_kind(&rule) == TreeKind::BuildOutput || path.ends_with("node_modules") {
-        let own = match entries {
-            Some(entries) => Ok(protection::holds_own_file(entries)),
-            None => list(path).map(|entries| protection::holds_own_file(&entries)),
-        };
-        let reason = match own {
-            Ok(own) => own.then_some(Protection::OwnFile),
-            Err(error) if unreadable(&error) => Some(Protection::Unreadable),
-            Err(error) => return Err(format!("{path:?}: {error}").into()),
-        };
-        if let Some(reason) = reason {
-            return Ok(Decision::Protected(reason, None));
-        }
-    }
     // Read before the tree, so that a directory put in its place later differs.
     let identity = Identity::from_metadata(&path.symlink_metadata()?);
-    let size = match entries {
-        Some(entries) => listed_size(path, &EntryMetadata::read(path)?, entries, tree_kind(&rule))?,
-        None => tree_size(path, tree_kind(&rule))?,
+    let metadata = EntryMetadata::read(path)?;
+    if !metadata.kind.is_dir() {
+        return Ok(Decision::Protected(Protection::NotDirectory, None));
+    }
+    let listed;
+    let entries = match entries {
+        Some(entries) => entries,
+        None => match list(path) {
+            Ok(entries) => {
+                listed = entries;
+                &listed
+            }
+            Err(error) if unreadable(&error) => {
+                return Ok(Decision::Protected(Protection::Unreadable, None));
+            }
+            Err(error) => return Err(format!("{path:?}: {error}").into()),
+        },
     };
+    let kind = tree_kind(&rule);
+    // Any other cache may be a package with documentation.
+    if (kind == TreeKind::BuildOutput || path.ends_with("node_modules"))
+        && protection::holds_own_file(entries)
+    {
+        return Ok(Decision::Protected(Protection::OwnFile, None));
+    }
+    let size = listed_size(path, &metadata, entries, kind)?;
     Ok(match size {
         Measurement::Bytes(size) => match protection::staleness(size.newest, cutoff) {
             Some(reason) => Decision::Protected(reason, Some(size.bytes)),
