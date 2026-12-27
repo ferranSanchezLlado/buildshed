@@ -97,6 +97,16 @@ fn a_moved_tree_restores_the_versions_of_a_virtualenv() {
     clean(&old);
     assert_eq!(fs::read_to_string(saved).unwrap(), list);
     fs::remove_file(saved).unwrap();
+    // The same list is saved once, and again if a full disk cut it short.
+    let [saved] = &*lists(&old) else { panic!() };
+    let list = fs::read(saved).unwrap();
+    for text in [&*list, b""] {
+        fs::write(saved, text).unwrap();
+        virtualenv(&old.join("ml"));
+        clean(&old);
+        assert_eq!(lists(&old), [&**saved]);
+        assert_eq!(fs::read(saved).unwrap(), list);
+    }
     fs::rename(&old, &root).unwrap();
     let [saved] = &*lists(&root) else { panic!() };
     let name = saved.file_name().unwrap().to_str().unwrap();

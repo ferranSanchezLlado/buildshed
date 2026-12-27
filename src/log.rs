@@ -164,6 +164,10 @@ pub(crate) fn save(root: &Path, output: &Path, extension: &str, list: &[u8]) -> 
         if is_whole(&path) {
             return Ok(name);
         }
+        if present(&path)? {
+            // A full disk may have cut it short.
+            fs::remove_file(&path)?;
+        }
         let mut file = fs::File::create_new(path)?;
         file.write_all(list)?;
         compression::sync_before(&file)?;
