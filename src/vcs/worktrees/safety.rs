@@ -4,9 +4,14 @@ use super::Candidate;
 use crate::{
     Result,
     fs::{holds_only, present, read_regular},
-    vcs::{git, git_marker, git_outputs, git_read},
+    rules::versions::plain,
+    vcs::{git, git::git_fed, git_marker, git_outputs, git_read},
 };
 use std::{ffi::OsStr, path::Path};
+
+/// Files of a linked worktree that hold one commit and outlive what wrote them.
+/// Claude Code notes there what it started the worktree from.
+const COMMITS: [&str; 3] = ["CLAUDE_BASE", "ORIG_HEAD", "REBASE_HEAD"];
 
 /// Return whether the checkout has no operation state or private data to preserve.
 pub(super) fn is_safe(candidate: &Candidate) -> Result<bool> {
@@ -18,7 +23,7 @@ pub(super) fn is_safe(candidate: &Candidate) -> Result<bool> {
         && ordinary_config(checkout)?
         && clean_status(checkout)?
         && ordinary_index(checkout)?
-        && no_private_history(checkout, git_dir)?)
+        && no_private_history(candidate)?)
 }
 
 /// Return whether `checkout` is a clone of `repository` that holds nothing else:
@@ -93,17 +98,19 @@ fn as_cloned(git_dir: &Path) -> Result<bool> {
 /// an operation in progress, private configuration, or someone's own file.
 fn only_idle_metadata(git_dir: &Path) -> bool {
     const IDLE: &[&str] = &[
+        "AUTO_MERGE",
         "COMMIT_EDITMSG",
         "FETCH_HEAD",
         "HEAD",
-        "ORIG_HEAD",
         "commondir",
         "gitdir",
         "index",
         "logs",
         "refs",
     ];
-    holds_only(git_dir, |name| IDLE.contains(&name))
+    holds_only(git_dir, |name| {
+        IDLE.contains(&name) || COMMITS.contains(&name)
+    })
 }
 
 /// Ensure the index has no hidden entries or submodules.
@@ -216,8 +223,15 @@ fn clean_status(checkout: &Path) -> Result<bool> {
         }))
 }
 
-/// Reject private refs or reflog-only commits that removal would discard.
-fn no_private_history(checkout: &Path, git_dir: &Path) -> Result<bool> {
+/// Reject private refs, and commits that only the metadata of this checkout names. What
+/// the owner's reflogs name stays: those of the branches and stash are shared.
+fn no_private_history(candidate: &Candidate) -> Result<bool> {
+    let Candidate {
+        checkout,
+        git_dir,
+        owner,
+        ..
+    } = candidate;
     if !git_outputs(
         checkout,
         &[
@@ -231,19 +245,53 @@ fn no_private_history(checkout: &Path, git_dir: &Path) -> Result<bool> {
     )? {
         return Ok(false);
     }
-
-    // HEAD's reflog disappears with the worktree. This also checks shared
-    // reflogs conservatively; keep the checkout if any contain unreferenced work.
-    let mut history = vec![
+    let Some(commits) = own_commits(git_dir)? else {
+        return Ok(false);
+    };
+    let missing = [
         "--no-replace-objects",
         "rev-list",
         "--max-count=1",
         "--single-worktree",
+        // Pruned since.
+        "--ignore-missing",
+        "--stdin",
+        "--not",
+        "--all",
         "--reflog",
     ];
-    if present(&git_dir.join("ORIG_HEAD"))? {
-        history.push("ORIG_HEAD");
+    let (status, found) = git_fed(owner, &missing, commits, 0)?;
+    Ok(status.success() && found.is_some())
+}
+
+/// The commits that the files in `git_dir` name, a line each, or `None` if one of the
+/// files is not as expected.
+fn own_commits(git_dir: &Path) -> Result<Option<String>> {
+    let log = git_dir.join("logs/HEAD");
+    let mut names = Vec::new();
+    for file in COMMITS.map(|name| git_dir.join(name)).iter().chain([&log]) {
+        if !present(file)? {
+            continue;
+        }
+        let Some(text) = read_regular(file, 16 << 20) else {
+            return Ok(None);
+        };
+        for line in text.split(|&byte| byte == b'\n').filter(|l| !l.is_empty()) {
+            // An entry of a reflog starts with the commits before and after it.
+            let ids = if *file == log { 2 } else { 1 };
+            for id in line.split(|&byte| byte == b' ').take(ids) {
+                match std::str::from_utf8(id) {
+                    Ok(id) if matches!(id.len(), 40 | 64) && plain(id, "") => {
+                        names.push(id.to_owned())
+                    }
+                    _ => return Ok(None),
+                }
+            }
+        }
     }
-    history.extend(["--not", "--all"]);
-    git_outputs(checkout, &history, b"")
+    // Zeros stand for none.
+    names.retain(|id| id.bytes().any(|byte| byte != b'0'));
+    names.sort_unstable();
+    names.dedup();
+    Ok(Some(names.join("\n") + "\n"))
 }

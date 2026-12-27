@@ -588,3 +588,60 @@ fn a_reftable_repository_does_not_stop_the_scan() {
     run_ok("clean", temp.path(), ANY_AGE);
     assert!(!temp.path().join("other/target").exists());
 }
+
+#[test]
+fn only_commits_that_nothing_else_names_keep_a_worktree() {
+    let temp = tempdir().unwrap();
+    let owner = temp.path().join("main");
+    repo(&owner);
+    let path = |name: &str| temp.path().join(name);
+    let commit = |dir: &Path, message: &str| {
+        git(dir, &["commit", "-q", "--allow-empty", "-m", message]);
+        git(dir, &["rev-parse", "HEAD"])
+    };
+    let amend = |dir: &Path| {
+        git(
+            dir,
+            &["commit", "-q", "--amend", "--allow-empty", "-m", "new"],
+        )
+    };
+    let note = |name: &str, commit: &str| {
+        let git_dir = owner.join(".git/worktrees").join(name);
+        fs::write(git_dir.join("CLAUDE_BASE"), commit).unwrap();
+    };
+    for name in ["amended", "noted", "detached", "unknown", "text"] {
+        linked(&owner, &path(name), name);
+    }
+    // The reflog of the branch stays, and so do those of the owner.
+    let amended = commit(&path("amended"), "old");
+    amend(&path("amended"));
+    commit(&owner, "old");
+    amend(&owner);
+    for change in ["one", "two"] {
+        fs::write(owner.join("tracked"), change).unwrap();
+        git(&owner, &["stash"]);
+    }
+    note("noted", &git(&owner, &["rev-parse", "HEAD"]));
+    note("text", "my notes\n");
+    // These commits are in no other reflog.
+    git(&path("detached"), &["checkout", "-q", "--detach"]);
+    commit(&path("detached"), "nowhere else");
+    git(&path("detached"), &["checkout", "-q", "detached"]);
+    let tree = "HEAD^{tree}";
+    note(
+        "unknown",
+        &git(&owner, &["commit-tree", "-m", "lost", tree]),
+    );
+
+    run_ok("clean", temp.path(), ANY_AGE);
+    for (name, stays) in [
+        ("amended", false),
+        ("noted", false),
+        ("detached", true),
+        ("unknown", true),
+        ("text", true),
+    ] {
+        assert_eq!(path(name).exists(), stays, "{name}");
+    }
+    assert_eq!(git(&owner, &["rev-parse", "amended@{1}"]), amended);
+}

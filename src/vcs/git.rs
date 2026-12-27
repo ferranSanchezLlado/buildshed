@@ -63,6 +63,16 @@ pub(crate) fn git_read(
     query(command, String::new(), limit, PATIENCE)
 }
 
+/// [`git_read`], for Git to read `input`.
+pub(super) fn git_fed(
+    root: &Path,
+    args: &[&str],
+    input: String,
+    limit: usize,
+) -> io::Result<(ExitStatus, Option<Vec<u8>>)> {
+    query(git_command(root, args), input, limit, PATIENCE)
+}
+
 fn query(
     mut command: Command,
     input: String,
