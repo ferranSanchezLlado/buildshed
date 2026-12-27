@@ -81,13 +81,19 @@ pub(crate) fn inspect(
         return Ok(Decision::Protected(reason, None));
     }
     // Any other cache may be a package with documentation.
-    if (tree_kind(&rule) == TreeKind::BuildOutput || path.ends_with("node_modules"))
-        && match entries {
-            Some(entries) => protection::holds_own_file(entries),
-            None => protection::holds_own_file(&list(path)?),
+    if tree_kind(&rule) == TreeKind::BuildOutput || path.ends_with("node_modules") {
+        let own = match entries {
+            Some(entries) => Ok(protection::holds_own_file(entries)),
+            None => list(path).map(|entries| protection::holds_own_file(&entries)),
+        };
+        let reason = match own {
+            Ok(own) => own.then_some(Protection::OwnFile),
+            Err(error) if unreadable(&error) => Some(Protection::Unreadable),
+            Err(error) => return Err(format!("{path:?}: {error}").into()),
+        };
+        if let Some(reason) = reason {
+            return Ok(Decision::Protected(reason, None));
         }
-    {
-        return Ok(Decision::Protected(Protection::OwnFile, None));
     }
     // Read before the tree, so that a directory put in its place later differs.
     let identity = Identity::from_metadata(&path.symlink_metadata()?);

@@ -212,6 +212,7 @@ mod unix {
         let root = temp.path();
         cargo_output(&root.join("app"), 16);
         cargo_output(&root.join("partial"), 16);
+        cargo_output(&root.join("unlistable"), 16);
         write(&root.join("locked/file"), "");
         write(&root.join("unsearchable/file"), "");
         write(&root.join("partial/target/release/secret/file"), "");
@@ -219,6 +220,7 @@ mod unix {
             (root.join("locked"), 0o000),
             (root.join("unsearchable"), 0o600),
             (root.join("partial/target/release/secret"), 0o000),
+            (root.join("unlistable/target"), 0o311),
         ];
         for (path, mode) in &locked {
             chmod(path, *mode);
@@ -243,6 +245,7 @@ mod unix {
             [
                 (PathBuf::from("locked"), unreadable.clone()),
                 (PathBuf::from("partial/target"), unreadable.clone()),
+                (PathBuf::from("unlistable/target"), unreadable.clone()),
                 (PathBuf::from("unsearchable"), unreadable),
             ]
         );
