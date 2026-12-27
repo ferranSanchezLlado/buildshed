@@ -166,12 +166,13 @@ pub(crate) fn check_scan_root(root: &Path) -> Result<()> {
 /// Whether a build output, listed as `entries`, has at its top what looks like the
 /// user's own: a document, or the database of a program that was run there. Tools
 /// hardly write either in that place; projects that do are rarer than such files.
-/// A website, with its `index.html`, has copies of what the project publishes.
+/// A website, with its `index.html`, has copies of the documents that the project publishes.
 pub(crate) fn holds_own_file(entries: &[Entry]) -> bool {
-    const KINDS: &[&str] = &[
+    const DOCUMENTS: &[&str] = &[
         "txt", "md", "pdf", "rtf", "doc", "docx", "odt", "pages", "xls", "xlsx", "ods", "csv",
-        "numbers", "ppt", "pptx", "odp", "ipynb", "kdbx", "db", "sqlite", "sqlite3", "duckdb",
+        "numbers", "ppt", "pptx", "odp", "ipynb",
     ];
+    const DATABASES: &[&str] = &["kdbx", "db", "sqlite", "sqlite3", "duckdb"];
     // Parts of the names that tools do write there.
     const GENERATED: &[&str] = &[
         "CMake",             // CMake, OpenCV
@@ -188,17 +189,21 @@ pub(crate) fn holds_own_file(entries: &[Entry]) -> bool {
         "manifest.db",       // SwiftPM
         ".VC.db",            // Visual Studio
     ];
+    let website = entries.iter().any(|entry| entry.name == "index.html");
     let own = |Entry { name, metadata }: &Entry| {
         let extension = Path::new(name).extension().unwrap_or_default();
-        KINDS
-            .iter()
-            .any(|kind| extension.eq_ignore_ascii_case(kind))
+        let is_one = |kinds: &[&str]| {
+            kinds
+                .iter()
+                .any(|kind| extension.eq_ignore_ascii_case(kind))
+        };
+        (is_one(DATABASES) || !website && is_one(DOCUMENTS))
             && matches!(metadata, Ok(found) if matches!(found.kind, EntryKind::File(_)))
             && !name
                 .to_str()
                 .is_some_and(|name| GENERATED.iter().any(|part| name.contains(part)))
     };
-    entries.iter().any(own) && !entries.iter().any(|entry| entry.name == "index.html")
+    entries.iter().any(own)
 }
 
 /// A check succeeded and found a reason to keep the candidate. A check that

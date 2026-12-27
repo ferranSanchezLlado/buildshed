@@ -151,6 +151,7 @@ fn a_file_of_the_users_at_the_top_of_an_output_keeps_it() {
         "cargo/target/Plan.PDF",
         "run/target/shop.db",
         "node/node_modules/notes.txt",
+        "server/target/shop.db",
     ];
     let gone = [
         // What Maven's JUnit provider writes, a published site, and documentation.
@@ -160,6 +161,7 @@ fn a_file_of_the_users_at_the_top_of_an_output_keeps_it() {
         "docs/target/doc/notes.txt",
         "package/node_modules/lib/notes.txt",
     ];
+    write(&root.join("server/target/index.html"), "");
     for path in kept.iter().chain(&gone) {
         let path = root.join(path);
         let project = root.join(path.strip_prefix(root).unwrap().iter().next().unwrap());

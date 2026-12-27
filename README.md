@@ -84,7 +84,7 @@ whole output with a `.buildshedkeep`.
 - **Your files at the top of an output keep it.** A text, office or PDF document, a CSV
   file, a notebook or a database directly in a build output, such as
   `cmake-build-debug/input.txt`, or in `node_modules/`, protects all of it. The names that
-  CMake, Maven and others write there don't, nor does anything in a website, which has an
+  CMake, Maven and others write there don't, nor do documents in a website, which has an
   `index.html`. Deeper files are not checked: builds copy such files there themselves.
 - **Age gate.** Anything modified within `--older-than` (default `7d`) stays.
 - **Unreadable is not empty.** A directory below `DIR` that cannot be listed stays, and
