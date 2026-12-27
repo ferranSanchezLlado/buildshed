@@ -127,17 +127,9 @@ pub(crate) fn restores_all(venv: &Path) -> Option<bool> {
     let (made_with, list) = virtualenv(venv).ok()?;
     let list = String::from_utf8(list?.1).ok()?;
     let mut packages = list.lines().skip(1).peekable();
-    // `pip` records since 20.1, which is older than Python 3.9, if a package came from
-    // elsewhere. Local versions such as `2.1.0+cu118` are not on the usual index.
-    let minor = made_with?
-        .strip_prefix("Python 3.")?
-        .split('.')
-        .next()?
-        .parse();
-    if !minor.is_ok_and(|minor: u32| minor >= 9)
-        || packages.peek().is_none()
-        || !packages.all(|line| !line.contains(['#', '@', '+']))
-    {
+    let python = made_with?;
+    let minor = python.strip_prefix("Python 3.")?.split('.').next()?;
+    if packages.peek().is_none() || !on_index(packages, minor.parse().ok()) {
         return Some(false);
     }
     let recorded = recorded_files(venv, &HashSet::new())?;
@@ -145,6 +137,14 @@ pub(crate) fn restores_all(venv: &Path) -> Option<bool> {
         dir == venv
             || ["bin", "Scripts"].iter().any(|bin| dir == venv.join(bin)) && is_venv_script(name)
     })
+}
+
+/// Whether all that these `lines` name is on the usual index. Local versions such as
+/// `2.1.0+cu118` are not. `pip` records since 20.1, which is older than Python 3.9, if a
+/// package came from elsewhere.
+fn on_index<'a>(mut lines: impl Iterator<Item = &'a str>, python_minor: Option<u32>) -> bool {
+    python_minor.is_some_and(|minor| minor >= 9)
+        && lines.all(|line| !line.contains(['#', '@', '+']))
 }
 
 /// Whether each file below `root` is in `recorded`, was `made` with the environment, or is
@@ -290,10 +290,7 @@ impl Conda {
 pub(crate) fn conda_restores_all(env: &Path) -> Option<bool> {
     let conda = Conda::read(env)?;
     let pip = conda.pip(env).ok()?;
-    // As for a virtualenv.
-    if !pip.is_empty() && conda.python.is_none_or(|minor| minor < 9)
-        || pip.iter().any(|line| line.contains(['#', '@', '+']))
-    {
+    if !pip.is_empty() && !on_index(pip.iter().map(String::as_str), conda.python) {
         return Some(false);
     }
     let mut recorded = recorded_files(env, &conda.files)?;
