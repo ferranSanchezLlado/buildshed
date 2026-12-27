@@ -75,6 +75,17 @@ fn batch_len(sizes: impl ExactSizeIterator<Item = u64>, items: usize, limit: u64
     full.map_or(count.min(items), |last| last + 1)
 }
 
+/// Remove `path` and give its directory back the time of its last change: this one is
+/// not a use, and a linked worktree must not look recent because of it.
+fn keep_modified(path: &Path, remove: impl FnOnce() -> Result<()>) -> Result<()> {
+    let parent = path.parent().ok_or("missing parent")?;
+    let modified = parent.metadata()?.modified()?;
+    remove()?;
+    // Windows does not open a directory like this, so there it stays changed.
+    let _ = std::fs::File::open(parent).and_then(|dir| dir.set_modified(modified));
+    Ok(())
+}
+
 impl Plan {
     /// What to ask before applying this plan: what it deletes, compresses and packs.
     pub(crate) fn question(&self) -> String {
@@ -301,7 +312,7 @@ impl Plan {
         }
         item.removal
             .revalidate(&scope.root, &path, verified, scope.cutoff)?;
-        deleters.install(|| removal::remove_tree(&path))
+        keep_modified(&path, || deleters.install(|| removal::remove_tree(&path)))
     }
 
     fn remove_file(&self, item: &FileCandidate, verified: &VerifiedWorktrees) -> Result<()> {
@@ -322,8 +333,7 @@ impl Plan {
         if let Some(reason) = protection {
             return Err(format!("{path:?}: {reason}").into());
         }
-        std::fs::remove_file(path)?;
-        Ok(())
+        keep_modified(&path, || Ok(std::fs::remove_file(&path)?))
     }
 
     /// Compress `batch`. Returns the archive size of each file dealt with, or `None`

@@ -673,3 +673,18 @@ fn changes_that_the_configuration_hides_from_git_keep_the_checkout() {
     run_ok("clean", temp.path(), ANY_AGE);
     assert!(same.exists() && case.exists());
 }
+
+#[cfg(unix)]
+#[test]
+fn a_worktree_does_not_look_recent_because_its_outputs_were_cleaned() {
+    let temp = tempdir().unwrap();
+    let owner = cargo_owner(temp.path());
+    let checkout = temp.path().join("topic");
+    linked(&owner, &checkout, "topic");
+    target(&checkout);
+    crate::common::age(temp.path(), 30);
+    run_ok("clean", temp.path(), DEFAULT_AGE);
+    assert!(checkout.exists() && !checkout.join("target").exists());
+    run_ok("clean", temp.path(), DEFAULT_AGE);
+    assert!(!checkout.exists());
+}

@@ -92,7 +92,8 @@ output with a `.buildshedkeep`.
 - **Worktrees.** A stale linked worktree is offered as `WORKTREE` if `DIR` contains the
   repository that owns it, even if the worktree lies outside `DIR`. Its branch is kept.
   Dirty, locked, detached and current ones stay; an ignored file counts as dirty. One that
-  stays inside `DIR` is scanned like any other project, unless it is locked.
+  stays inside `DIR` is scanned like any other project, unless it is locked. If its outputs
+  were all that kept it, the next `clean` offers the worktree.
 - **Separate checkouts.** Submodules, locked worktrees and worktrees of a repository
   outside `DIR` are not entered. Scan them directly, for example `buildshed clean repo/sub`.
 
