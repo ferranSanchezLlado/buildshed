@@ -28,10 +28,8 @@ const KEPT: &[&str] = &[
     "output/*/default/crashes/",
     // The history of Criterion's benchmarks.
     "criterion/",
-    // Packages that may have been shipped: of Tauri and cargo-bundle, cargo-deb,
-    // cargo-generate-rpm, cargo-wix, cargo-dist and maturin.
-    "release/bundle/",
-    "*/release/bundle/",
+    // Packages that may have been shipped: of cargo-deb, cargo-generate-rpm, cargo-wix,
+    // cargo-dist and maturin.
     "debian/*.deb",
     "*/debian/*.deb",
     "generate-rpm/*.rpm",
@@ -41,19 +39,35 @@ const KEPT: &[&str] = &[
     "wheels/*.whl",
 ];
 
-/// Matches a target directory, unless it holds some of [`KEPT`].
+/// Whether `output` holds some of [`KEPT`], maybe compressed by `clean`, or [`bundles`].
+fn holds_kept(output: &Path) -> bool {
+    KEPT.iter()
+        .any(|name| marker(output, name) || marker(output, &format!("{name}.zst")))
+        || bundles(output, 1)
+}
+
+/// Whether a profile in `dir`, or up to `depth` levels further down, holds packages of
+/// Tauri or cargo-bundle. Those of `debug` are not for shipping, and `doc/bundle/` is the
+/// documentation of a crate.
+fn bundles(dir: &Path, depth: u8) -> bool {
+    std::fs::read_dir(dir).is_ok_and(|entries| {
+        entries.flatten().any(|entry| {
+            let (path, name) = (entry.path(), entry.file_name());
+            entry.file_type().is_ok_and(|kind| kind.is_dir())
+                && name != "debug"
+                && name != "doc"
+                && (directory(&path, "bundle") || depth > 0 && bundles(&path, depth - 1))
+        })
+    })
+}
+
+/// Matches a target directory, unless it [`holds_kept`].
 pub(super) fn recognize(ctx: &Context<'_>) -> Option<Match> {
     let hint = target_dir(ctx)?;
-    (!keeps_some(ctx.output)).then(|| Match::build(hint))
+    (!holds_kept(ctx.output)).then(|| Match::build(hint))
 }
 
-/// Whether `target` holds some of [`KEPT`], or `clean --compress` made an archive of it.
-fn keeps_some(target: &Path) -> bool {
-    KEPT.iter()
-        .any(|name| marker(target, name) || marker(target, &format!("{name}.zst")))
-}
-
-/// Matches what can go of a target directory that holds some of [`KEPT`]: the debug
+/// Matches what can go of a target directory that [`holds_kept`]: the debug
 /// builds, and what Cargo needs to link the others, but not what it linked.
 pub(super) fn intermediates(ctx: &Context<'_>) -> Option<Match> {
     let (profile, output) = match ctx.name {
@@ -71,7 +85,7 @@ pub(super) fn intermediates(ctx: &Context<'_>) -> Option<Match> {
         name: output.file_name()?.to_str()?,
         scope: ctx.scope,
     };
-    (output.starts_with(ctx.scope) && keeps_some(output))
+    (output.starts_with(ctx.scope) && holds_kept(output))
         .then(|| target_dir(&target))
         .flatten()
         .map(Match::build)
@@ -232,6 +246,8 @@ mod tests {
         for kept in [
             "release/bundle/dmg/app.dmg",
             "x86_64-pc-windows-msvc/release/bundle/msi/app.msi",
+            "dist/bundle/dmg/app.dmg",
+            "x86_64-pc-windows-msvc/dist/bundle/nsis/app.exe",
             "debian/app.deb",
             "wheels/app.whl",
             "wheels/compressed.whl.zst",
