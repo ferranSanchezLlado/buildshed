@@ -1,9 +1,7 @@
 //! CMake build directories, by name or by what their cache records.
 use super::recorded;
 use crate::protection::Protection;
-use crate::rules::{
-    Context, Match, any, directory, file, holds, installer, layout, plain, read_text, remote,
-};
+use crate::rules::{Context, Match, any, file, holds, installer, layout, plain, read_text, remote};
 use crate::vcs::worktrees::untouched_clone;
 use std::path::{Path, PathBuf};
 
@@ -51,8 +49,9 @@ fn build(output: &Path) -> Match {
             Some("zip" | "7z" | "gz" | "tgz" | "xz" | "bz2" | "zst")
         )
     };
-    let packaged = directory(output, "_CPack_Packages")
-        && holds(output, |path| installer(path) || archive(path), 0);
+    // Projects and `cpack -B` often name a directory in the build for both or the packages.
+    let packaged = any(output, &["_CPack_Packages/", "*/_CPack_Packages/"])
+        && holds(output, |path| installer(path) || archive(path), 1);
     Match::build(hint)
         .protected_if(packaged, Protection::ReleaseBuild)
         .protected_if(settings, Protection::SavedSettings)
@@ -170,7 +169,14 @@ mod tests {
         assert_eq!(protection(), None);
         fs::create_dir(output.join("_CPack_Packages")).unwrap();
         assert_eq!(protection(), Some(Protection::ReleaseBuild));
+        fs::remove_file(output.join("app-1.0.tar.gz")).unwrap();
+        assert_eq!(protection(), None);
+        write(&output.join("packages/app-1.0.deb"), "");
+        assert_eq!(protection(), Some(Protection::ReleaseBuild));
         fs::remove_dir(output.join("_CPack_Packages")).unwrap();
+        fs::create_dir(output.join("packages/_CPack_Packages")).unwrap();
+        assert_eq!(protection(), Some(Protection::ReleaseBuild));
+        fs::remove_dir_all(output.join("packages")).unwrap();
         fs::create_dir(output.join("zephyr")).unwrap();
         assert_eq!(protection(), None);
         fs::write(output.join("zephyr/.config"), "CONFIG_GPIO=y\n").unwrap();
