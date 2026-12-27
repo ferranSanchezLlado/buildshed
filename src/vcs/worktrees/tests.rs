@@ -1,6 +1,7 @@
 //! Registration and safety regressions exercised against temporary Git repositories.
 
 use super::*;
+use crate::vcs::git;
 use std::{ffi::OsStr, fs};
 
 fn run(dir: &Path, args: &[&str], path: Option<&OsStr>) {

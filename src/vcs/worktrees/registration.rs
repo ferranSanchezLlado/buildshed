@@ -276,7 +276,7 @@ fn linked_git_dir(checkout: &Path, owner: &Path) -> Result<Option<PathBuf>> {
     if owner_top != owner
         || owner_git_dir != common
         || git_dir.parent() != Some(common.join("worktrees").as_path())
-        || !points_back(&git_dir, checkout)?
+        || !points_back(&git_dir, checkout)
     {
         return Ok(None);
     }
@@ -284,19 +284,11 @@ fn linked_git_dir(checkout: &Path, owner: &Path) -> Result<Option<PathBuf>> {
 }
 
 /// Confirm the per-worktree metadata points back to this checkout's `.git` file.
-fn points_back(git_dir: &Path, checkout: &Path) -> Result<bool> {
+fn points_back(git_dir: &Path, checkout: &Path) -> bool {
     // A pointer to another checkout's administration is invalid even if that
     // checkout has the same branch and HEAD.
-    let backlink = match fs::read(git_dir.join("gitdir")) {
-        Ok(backlink) => backlink,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
-        Err(error) => return Err(error.into()),
-    };
-    let marker = checkout.join(".git");
-    Ok(git_path(backlink.strip_suffix(b"\n").unwrap_or(&backlink))
-        .and_then(|path| git_dir.join(path).canonicalize().ok())
-        .as_deref()
-        == Some(&marker))
+    let backlink = link(&git_dir.join("gitdir"), b"");
+    backlink.and_then(|path| path.canonicalize().ok()) == Some(checkout.join(".git"))
 }
 
 /// Confirm `HEAD` is attached to `branch` and both resolve to the registered commit.

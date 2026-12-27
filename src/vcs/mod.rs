@@ -302,6 +302,11 @@ fn verify(root: &Path) -> Result<PathBuf> {
 /// Whether there is an index. One that cannot be opened is an error: Git then
 /// reports nothing tracked, which would make tracked files look deletable.
 fn index_exists(index: &Path) -> Result<bool> {
+    // To open a FIFO would wait for whoever writes to it.
+    let special = std::fs::metadata(index).is_ok_and(|index| !index.is_file());
+    if special {
+        return Err(format!("the Git index is not a file: {index:?}").into());
+    }
     match std::fs::File::open(index) {
         Ok(_) => Ok(true),
         Err(error) if error.kind() == io::ErrorKind::NotFound && !present(index)? => Ok(false),
@@ -470,6 +475,15 @@ mod tests {
         let result = VerifiedWorktrees::default().protection(&root.join("out"));
         fs::set_permissions(&index, fs::Permissions::from_mode(0o644)).unwrap();
         assert!(result.is_err(), "{result:?}");
+        // Nobody writes to this one.
+        fs::remove_file(&index).unwrap();
+        let made = std::process::Command::new("mkfifo").arg(&index).status();
+        assert!(made.unwrap().success());
+        assert!(
+            VerifiedWorktrees::default()
+                .protection(&root.join("out"))
+                .is_err()
+        );
     }
 
     #[test]

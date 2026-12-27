@@ -2,20 +2,32 @@
 use std::{
     ffi::{OsStr, OsString},
     fs, io,
-    io::Read,
+    io::{Read, Write},
     path::{Path, PathBuf},
     process::{Child, Command, ExitStatus, Output, Stdio},
-    sync::{Mutex, OnceLock},
+    sync::{Mutex, OnceLock, mpsc},
+    thread,
+    time::Duration,
 };
 
-/// Run Git in `root` with repository hooks, fetches and inherited Git overrides disabled.
+/// How long a query may take. Git waits forever for whoever writes to a FIFO that has the
+/// name of one of its files. Slower queries fail, so that what they are about stays.
+const PATIENCE: Duration = Duration::from_secs(60);
+
+/// Run a Git query in `root`, which must not change anything, with repository hooks,
+/// fetches and inherited Git overrides disabled. Its messages are dropped.
 pub(crate) fn git(root: &Path, args: &[&str], path: Option<&OsStr>) -> io::Result<Output> {
-    let mut cmd = git_command(root, args);
-    cmd.args(path)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    spawn(&mut cmd)?.wait_with_output()
+    let (status, stdout) = git_read(root, args, path, usize::MAX)?;
+    // Never nothing instead of something that came too late.
+    if stdout.is_none() && status.success() {
+        return Err(io::ErrorKind::TimedOut.into());
+    }
+    let stdout = stdout.unwrap_or_default();
+    Ok(Output {
+        status,
+        stdout,
+        stderr: Vec::new(),
+    })
 }
 
 /// Start a Git child while no other thread is starting one.
@@ -38,35 +50,57 @@ pub(super) fn spawn(cmd: &mut Command) -> io::Result<Child> {
     })
 }
 
-/// Run Git with stdin and stderr closed, keeping at most `limit` bytes of stdout.
-/// Git is killed if it writes more, which yields `None` in place of stdout.
+/// [`git`], keeping at most `limit` bytes of stdout. Git is killed if it writes more or
+/// runs out of [`PATIENCE`], which yields `None` in place of stdout.
 pub(crate) fn git_read(
     root: &Path,
     args: &[&str],
     path: Option<&OsStr>,
     limit: usize,
 ) -> io::Result<(ExitStatus, Option<Vec<u8>>)> {
+    let mut command = git_command(root, args);
+    command.args(path);
+    query(command, String::new(), limit, PATIENCE)
+}
+
+fn query(
+    mut command: Command,
+    input: String,
+    limit: usize,
+    patience: Duration,
+) -> io::Result<(ExitStatus, Option<Vec<u8>>)> {
+    let stdin = if input.is_empty() {
+        Stdio::null()
+    } else {
+        Stdio::piped()
+    };
     let mut child = spawn(
-        git_command(root, args)
-            .args(path)
-            .stdin(Stdio::null())
+        command
+            .stdin(stdin)
             .stdout(Stdio::piped())
             .stderr(Stdio::null()),
     )?;
-    let mut stdout = Vec::new();
-    let read = child
-        .stdout
-        .take()
-        .expect("piped stdout")
-        .take(limit as u64 + 1)
-        .read_to_end(&mut stdout);
-    let complete = read.is_ok() && stdout.len() <= limit;
-    if !complete {
+    let (stdin, stdout) = (child.stdin.take(), child.stdout.take());
+    let (sender, receiver) = mpsc::channel();
+    let worker = thread::Builder::new().spawn(move || {
+        // If Git stops reading, its status says so.
+        let _ = stdin.map(|mut stdin| stdin.write_all(input.as_bytes()));
+        let mut bytes = Vec::new();
+        let limited = stdout
+            .expect("piped stdout")
+            .take((limit as u64).saturating_add(1));
+        let read = { limited }.read_to_end(&mut bytes);
+        let _ = sender.send(read.map(|_| (bytes.len() <= limit).then_some(bytes)));
+    });
+    let read = match worker {
+        Ok(_) => receiver.recv_timeout(patience).unwrap_or(Ok(None)),
+        Err(error) => Err(error),
+    };
+    if !matches!(read, Ok(Some(_))) {
         let _ = child.kill();
     }
     let status = child.wait()?;
-    read?;
-    Ok((status, complete.then_some(stdout)))
+    Ok((status, read?))
 }
 
 /// Check that a Git command succeeds and writes exactly `expected` to stdout.
@@ -221,4 +255,14 @@ pub(crate) fn git_marker(path: &Path) -> io::Result<Option<fs::FileType>> {
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
         Err(error) => Err(error),
     }
+}
+
+#[cfg(all(test, unix))]
+#[test]
+fn a_query_that_never_ends_is_killed() {
+    let mut command = Command::new("sleep");
+    command.arg("600");
+    let patience = Duration::from_millis(50);
+    let (status, output) = query(command, String::new(), 1, patience).unwrap();
+    assert!(!status.success() && output.is_none());
 }

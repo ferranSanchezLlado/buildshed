@@ -3,7 +3,7 @@
 use super::Candidate;
 use crate::{
     Result,
-    fs::{holds_only, present},
+    fs::{holds_only, present, read_regular},
     vcs::{git, git_marker, git_outputs, git_read},
 };
 use std::{ffi::OsStr, path::Path};
@@ -31,7 +31,8 @@ pub(crate) fn untouched_clone(checkout: &Path, repository: &str) -> Result<bool>
         return Ok(false);
     }
     // Commits, stashes and resets all leave an entry, and none is older than the clone's.
-    let log = std::fs::read_to_string(git_dir.join("logs/HEAD"))?;
+    let log = read_regular(&git_dir.join("logs/HEAD"), 1 << 20).unwrap_or_default();
+    let log = String::from_utf8_lossy(&log);
     let mut actions = log
         .lines()
         .map(|line| line.split_once('\t').map_or("", |(_, action)| action));
@@ -78,12 +79,13 @@ fn as_cloned(git_dir: &Path) -> Result<bool> {
     ];
     let (hooks, info) = (git_dir.join("hooks"), git_dir.join("info"));
     let exclude = info.join("exclude");
-    let rule = |line: &str| !line.trim().is_empty() && !line.starts_with('#');
+    let rule = |line: &[u8]| !line.trim_ascii().is_empty() && !line.starts_with(b"#");
+    let rules = |text: Vec<u8>| text.split(|&byte| byte == b'\n').any(rule);
     // Some systems install Git without its templates.
     Ok(holds_only(git_dir, |name| CLONED.contains(&name))
         && (!present(&hooks)? || holds_only(&hooks, |name| name.ends_with(".sample")))
         && (!present(&info)? || holds_only(&info, |name| matches!(name, "exclude" | "refs")))
-        && (!present(&exclude)? || !std::fs::read_to_string(exclude)?.lines().any(rule)))
+        && (!present(&exclude)? || !read_regular(&exclude, 1 << 20).is_none_or(rules)))
 }
 
 /// Accept only what Git writes for an idle linked worktree: removal deletes this

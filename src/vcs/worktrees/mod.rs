@@ -33,11 +33,15 @@ use crate::{
         tree::{self, Measurement, TreeKind},
     },
     protection::{Cutoff, Protection, check_scan_root, kept_by_ancestor},
-    vcs::{git, git_marker, opaque_checkout},
+    vcs::{
+        git::{git_command, spawn},
+        git_marker, opaque_checkout,
+    },
 };
 use std::{
     fs,
     path::{Path, PathBuf},
+    process::Stdio,
     time::SystemTime,
 };
 
@@ -221,11 +225,11 @@ fn fresh_registration(owner: &Path, path: &Path) -> Result<Option<Registration>>
 
 /// Asks Git to remove the checkout; Git refuses if it became dirty meanwhile.
 fn git_remove(expected: &Candidate) -> Result<()> {
-    let output = git(
-        &expected.owner,
-        &["worktree", "remove", "--"],
-        Some(expected.checkout.as_os_str()),
-    )?;
+    // Without a time limit: this deletes the checkout.
+    let mut command = git_command(&expected.owner, &["worktree", "remove", "--"]);
+    let command = command.arg(&expected.checkout).stdin(Stdio::null());
+    let command = command.stdout(Stdio::null()).stderr(Stdio::piped());
+    let output = spawn(command)?.wait_with_output()?;
     if !output.status.success() {
         return Err(format!(
             "git worktree remove failed at {:?}: {:?}",
