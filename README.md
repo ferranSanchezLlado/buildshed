@@ -64,12 +64,11 @@ just a directory name. The evidence, and the names for `--only`, are listed for
 [each tool](docs/build-caches.md), [Python](docs/python-caches.md) and
 [Node.js and TypeScript](docs/web-caches.md).
 
-Finished installers stay, such as those of Tauri, Electron, Compose, CPack and .NET. Of a
-Cargo `target/` that holds one, only the intermediate files go; other outputs then stay whole.
-Otherwise an output goes as a whole, with any results a tool keeps in it, such as test logs
-and installed files in a CMake or Meson `build/`, and with your own files in it, except for
-[those at its top](#how-it-decides) that look like yours. Move those out first, or keep the
-whole output with a `.buildshedkeep`.
+Finished installers stay, such as those of Tauri, Electron, Compose, CPack and .NET, and with
+them the output they lie in; of a Cargo `target/`, the intermediate files still go. Any other
+output goes as a whole, with test logs, installed files in a CMake or Meson `build/`, and your
+own files, unless they [lie at its top and look like yours](#how-it-decides). Move those out
+first, or keep the whole output with a `.buildshedkeep`.
 
 ## How it decides
 
@@ -114,11 +113,11 @@ whole output with a `.buildshedkeep`.
 | `COMPRESS` | With `--compress`: `clean` archives this file. More than three files under 50 MiB share one row. |
 | `PACK` | With `--compress`: `clean` packs the loose objects of this Git repository. |
 
-So the rows also show where space remains after `clean`. For an ignored directory, that
-is the outermost one, and its size leaves out what has its own row, such as a
-candidate or a large file. No row shows large source trees, `.git`, directories outside
-Git, submodules and locked worktrees. Outputs you marked with `.buildshedkeep` and those
-that Git tracks are listed only with `-v`, without a size.
+So the rows also show where space remains after `clean`, but not for large source trees,
+`.git`, directories outside Git, submodules and locked worktrees. Of nested ignored
+directories, only the outermost has a row, and its size leaves out what has its own, such as a
+candidate or a large file. Outputs you marked with `.buildshedkeep` and those that Git tracks
+are listed only with `-v`, without a size.
 
 ## Common tasks
 
@@ -250,11 +249,12 @@ the log explains it to whoever finds the tree in some years.
 - **Other logs.** If you cleaned both `DIR/app` and `DIR`, each has a log. `restore` uses one
   and names the others that have something left as `OTHER LOG`. It looks up to three levels
   below `DIR`; deeper logs you have to know of.
-- **Installed versions.** `clean` first saves what every virtualenv held, and every
-  `node_modules/` that npm installed without a lockfile, to `DIR/.buildshed/saved/`.
+- **Installed versions.** `clean` first saves what every virtualenv and Conda environment held,
+  and every `node_modules/` that npm installed without a lockfile, to `DIR/.buildshed/saved/`.
   `restore` prints the commands that install exactly that. Local and editable Python
   packages are only comments in the list. More on
-  [virtualenvs](docs/python-caches.md#the-versions-it-held) and
+  [virtualenvs](docs/python-caches.md#the-versions-it-held),
+  [Conda](docs/python-caches.md#conda-environments) and
   [npm](docs/web-caches.md#an-npm-install-without-a-lockfile).
 - **Archives.** An archive is removed once its file is unpacked and on disk, unless it has
   gained links, permissions or attributes that the file would not keep. A file that exists
@@ -262,12 +262,11 @@ the log explains it to whoever finds the tree in some years.
   problem, the rest go on, and `restore` ends with the errors and a non-zero status.
 - **Losses.** An archive or a saved list of versions that is gone is listed as `MISSING`, and
   a list that is not as `clean` saved it as `DAMAGED`, also if you answer no. `--check` also
-  fails if a line of the log cannot be read. An archive stays as
-  `BLOCKED` while something else, such as a directory, has the name of its file.
+  fails if a line of the log cannot be read. An archive stays as `BLOCKED` while something
+  else, such as a directory, has the name of its file.
 - **Commands.** `restore` prints commands and never runs them. They come from the log, and
   `git worktree add` runs the hooks of its repository, so read them first if the tree came
-  from someone else. A path or branch that cannot
-  be quoted safely gets no command.
+  from someone else. A path or branch that cannot be quoted safely gets no command.
 - **Worktrees.** If the branch of a removed worktree has moved since, the line below the
   command names the commit it was at. Outputs of the worktree are listed once it exists
   again, so run `restore` again after adding it. Those cleaned by scanning the worktree
