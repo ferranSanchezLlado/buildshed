@@ -188,10 +188,16 @@ struct Conda {
 /// The hint of a Conda environment whose list `clean` saves.
 pub(crate) const CONDA: &str = "recreate the Conda environment with the versions that clean saves";
 
-/// Channels that anyone can read and that keep what they published.
-const CHANNELS: [&str; 2] = [
-    "https://conda.anaconda.org/",
-    "https://repo.anaconda.com/pkgs/",
+/// Channels that anyone can read and that keep what they published. The owner of any other
+/// on `conda.anaconda.org` may delete a package or make it private.
+const CHANNELS: [&str; 7] = [
+    "https://conda.anaconda.org/bioconda",
+    "https://conda.anaconda.org/conda-forge",
+    "https://conda.anaconda.org/nvidia",
+    "https://conda.anaconda.org/pytorch",
+    "https://repo.anaconda.com/pkgs/main",
+    "https://repo.anaconda.com/pkgs/msys2",
+    "https://repo.anaconda.com/pkgs/r",
 ];
 
 impl Conda {
@@ -218,8 +224,7 @@ impl Conda {
             let (name, version) = (field("name", "._-")?, field("version", "._+!")?);
             // `<channel>/<platform>/<file>`
             let channel = field("url", "-._~:/+!")?.rsplitn(3, '/').nth(2)?;
-            // One with a token, `/t/<token>/`, is not public.
-            if !CHANNELS.iter().any(|known| channel.starts_with(known)) || channel.contains("/t/") {
+            if !CHANNELS.contains(&channel) {
                 return None;
             }
             if name == "python" {

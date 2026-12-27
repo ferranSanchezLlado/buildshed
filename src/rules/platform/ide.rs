@@ -98,9 +98,10 @@ pub(crate) fn visual_cpp(path: &Path, scope: &Path) -> bool {
     let part = |part: Option<&OsStr>| part.and_then(OsStr::to_str).unwrap_or_default().to_owned();
     let (stem, kind) = (part(path.file_stem()), part(path.extension()));
     let intermediate = match kind.as_str() {
-        "pch" | "idb" | "ilk" | "iobj" | "ipdb" => true,
-        // `vc143.pdb` is the compiler's, and `App.pdb` that of the program.
-        "pdb" => stem.strip_prefix("vc").is_some_and(digits),
+        "pch" | "ilk" | "iobj" | "ipdb" => true,
+        // `vc143.pdb` is the compiler's. `App.pdb` is that of the program, and `App.idb` may
+        // be someone's work in IDA.
+        "pdb" | "idb" => stem.strip_prefix("vc").is_some_and(digits),
         // Not a 3D model, which is text.
         "obj" => read_prefix(path, 20).is_some_and(|start| start.contains(&0)),
         _ => false,
@@ -224,7 +225,14 @@ mod tests {
         write(&dir.join("main.obj"), coff);
         write(&dir.join("cube.obj"), "# Blender\no Cube\nv 1.0 1.0 -1.0\n");
         let intermediate = ["main.obj", "App.pch", "App.ilk", "vc143.idb", "vc143.pdb"];
-        let kept = ["cube.obj", "App.exe", "App.pdb", "vcpkg.pdb", "SDL2.dll"];
+        let kept = [
+            "cube.obj",
+            "App.exe",
+            "App.pdb",
+            "App.idb",
+            "vcpkg.pdb",
+            "SDL2.dll",
+        ];
         let matches = |name: &str| visual_cpp(&dir.join(name), root);
         assert!(!matches("App.pch"));
         write(

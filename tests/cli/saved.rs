@@ -261,7 +261,7 @@ fn a_conda_environment_goes_only_if_its_list_restores_all_of_it() {
     }
     for channel in [
         "https://conda.example.org/ours",
-        "https://conda.anaconda.org/t/ab-12/ours",
+        "https://conda.anaconda.org/ours",
         "file:///me/channel",
     ] {
         record("_openmp_mutex", channel, &[]);

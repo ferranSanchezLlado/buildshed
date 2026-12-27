@@ -124,14 +124,15 @@ pub(super) fn hugo(ctx: &Context<'_>) -> Option<Match> {
         .windows(generator.len())
         .find(|part| part == generator)?;
     let kinds = [
-        "html", "xml", "json", "js", "css", "map", "txt", "ico", "png", "svg",
+        "html", "xml", "json", "js", "css", "map", "ico", "png", "svg",
     ];
     let foreign = |path: &Path| {
         let part = |part: Option<&OsStr>| part.and_then(OsStr::to_str).unwrap_or("").to_owned();
         let (name, kind) = (part(path.file_name()), part(path.extension()));
         let sources = [format!("static/{name}"), format!("themes/*/static/{name}")];
-        // Sites for Netlify let Hugo write the first two.
-        !matches!(name.as_str(), "_headers" | "_redirects")
+        // Hugo writes the first if told to, and themes for language models and Netlify the others.
+        let written = ["robots.txt", "llms.txt", "_headers", "_redirects"];
+        !written.contains(&name.as_str())
             && !kinds.contains(&kind.as_str())
             && !any(ctx.parent, &sources.each_ref().map(String::as_str))
     };

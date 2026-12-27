@@ -64,8 +64,8 @@ that `clean` saves restores all of it. An `environment.yml` is not enough: it ra
 exact versions, and packages may have been added since.
 
 - A `.py` or `.ipynb` file, a `pyproject.toml` or an `environment.yml` lies beside it.
-- Every package is from a channel on `conda.anaconda.org`, or from Anaconda's own on
-  `repo.anaconda.com`. One from a private channel, a file or a directory keeps it.
+- Every package is from conda-forge, Bioconda, `pytorch`, `nvidia` or Anaconda's own
+  channels. One from any other channel, a file or a directory keeps it.
 - For what `pip` or uv installed in it, the rules are those of a virtualenv without a list.
 - Every file is in the record of a package. Your own files keep it, and so do pinned
   versions, variables from `conda env config vars set` and activation scripts, which are
