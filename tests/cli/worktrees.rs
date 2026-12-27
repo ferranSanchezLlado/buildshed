@@ -570,3 +570,21 @@ fn outputs_of_a_worktree_need_its_owner_in_scope() {
     assert!(!checkout.join("target.log").exists());
     assert!(checkout.join("target.log.zst").exists());
 }
+
+#[test]
+fn a_reftable_repository_does_not_stop_the_scan() {
+    let temp = tempdir().unwrap();
+    let owner = temp.path().join("main");
+    let mut init = std::process::Command::new("git");
+    let init = init.args(["init", "--ref-format=reftable"]).arg(&owner);
+    if !init.output().unwrap().status.success() {
+        return; // Git before 2.45
+    }
+    git(&owner, &["config", "user.email", "test@example.com"]);
+    git(&owner, &["config", "user.name", "Test"]);
+    git(&owner, &["commit", "--allow-empty", "-m", "initial"]);
+    linked(&owner, &temp.path().join("topic"), "topic");
+    target(&temp.path().join("other"));
+    run_ok("clean", temp.path(), ANY_AGE);
+    assert!(!temp.path().join("other/target").exists());
+}

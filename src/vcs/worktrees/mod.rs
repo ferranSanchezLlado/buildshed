@@ -240,6 +240,7 @@ fn git_remove(expected: &Candidate) -> Result<()> {
 /// Git has no dependable last-use timestamp; take the newest available mtime
 /// so recent checkout, index, HEAD, reflog, or branch activity keeps the tree.
 fn activity_time(candidate: &Candidate) -> std::io::Result<SystemTime> {
+    use std::io::ErrorKind::{NotADirectory, NotFound};
     let mut newest = fs::metadata(&candidate.checkout)?.modified()?;
     let common = candidate.owner.join(".git");
     let paths = [
@@ -254,7 +255,8 @@ fn activity_time(candidate: &Candidate) -> std::io::Result<SystemTime> {
     for path in paths {
         match fs::metadata(path) {
             Ok(metadata) => newest = newest.max(metadata.modified()?),
-            Err(err) if err.kind() == std::io::ErrorKind::NotFound => (),
+            // With reftable, `refs/heads` is a file.
+            Err(err) if matches!(err.kind(), NotFound | NotADirectory) => (),
             Err(err) => return Err(err),
         }
     }
