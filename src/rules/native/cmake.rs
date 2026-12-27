@@ -1,7 +1,9 @@
 //! CMake build directories, by name or by what their cache records.
 use super::recorded;
 use crate::protection::Protection;
-use crate::rules::{Context, Match, any, file, holds, installer, layout, plain, read_text, remote};
+use crate::rules::{
+    Context, Match, any, file, holds, installer, layout, plain, read_text, remote, text,
+};
 use crate::vcs::worktrees::untouched_clone;
 use std::path::{Path, PathBuf};
 
@@ -43,10 +45,9 @@ fn build(output: &Path) -> Match {
     };
     // CPack leaves its work beside the packages.
     let archive = |path: &Path| {
-        let kind = path.extension().and_then(|kind| kind.to_str());
         matches!(
-            kind,
-            Some("zip" | "7z" | "gz" | "tgz" | "xz" | "bz2" | "zst")
+            text(path.extension()),
+            "zip" | "7z" | "gz" | "tgz" | "xz" | "bz2" | "zst"
         )
     };
     // Projects and `cpack -B` often name a directory in the build for both or the packages.

@@ -3,7 +3,7 @@ use crate::{
     protection::Protection,
     rules::{
         Context, Match, ancestors_in_scope, any, digits, directory, file::read_prefix, holds,
-        read_text,
+        read_text, text,
     },
 };
 use std::{ffi::OsStr, fs, path::Path};
@@ -95,9 +95,8 @@ pub(crate) fn visual_studio(ctx: &Context<'_>) -> Option<Match> {
 /// program may lie too, and libraries that it needs: those stay. MSBuild compiles again
 /// whatever lacks an output.
 pub(crate) fn visual_cpp(path: &Path, scope: &Path) -> bool {
-    let part = |part: Option<&OsStr>| part.and_then(OsStr::to_str).unwrap_or_default().to_owned();
-    let (stem, kind) = (part(path.file_stem()), part(path.extension()));
-    let intermediate = match kind.as_str() {
+    let stem = text(path.file_stem());
+    let intermediate = match text(path.extension()) {
         "pch" | "ilk" | "iobj" | "ipdb" => true,
         // `vc143.pdb` is the compiler's. `App.pdb` is that of the program, and `App.idb` may
         // be someone's work in IDA.

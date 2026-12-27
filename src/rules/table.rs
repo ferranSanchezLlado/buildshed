@@ -2,11 +2,11 @@
 //! Below them are the rules of tools that need only a little more than that.
 use super::{
     Context, Match, all, any, file, file::read_prefix, hex, holds, is_home,
-    jvm::is_android_release, marker,
+    jvm::is_android_release, marker, text,
 };
 use crate::fs::list::{Entry as Listed, list};
 use crate::protection::Protection;
-use std::{ffi::OsStr, path::Path};
+use std::path::Path;
 
 /// A fixed signature: the output name, any one manifest beside it, and every
 /// [`marker`](super::marker) inside it. A leading `*` in `output` matches a
@@ -127,14 +127,13 @@ pub(super) fn hugo(ctx: &Context<'_>) -> Option<Match> {
         "html", "xml", "json", "js", "css", "map", "ico", "png", "svg",
     ];
     let foreign = |path: &Path| {
-        let part = |part: Option<&OsStr>| part.and_then(OsStr::to_str).unwrap_or("").to_owned();
-        let (name, kind) = (part(path.file_name()), part(path.extension()));
+        let (name, kind) = (text(path.file_name()), text(path.extension()));
         let sources = [format!("static/{name}"), format!("themes/*/static/{name}")];
-        // Hugo writes the first if told to, and themes for language models and Netlify the others.
+        // Hugo writes the first if told to, and themes write the others.
         let written = ["robots.txt", "llms.txt", "_headers", "_redirects"];
-        !written.contains(&name.as_str())
-            && !kinds.contains(&kind.as_str())
-            && !any(ctx.parent, &sources.each_ref().map(String::as_str))
+        !written.contains(&name)
+            && !kinds.contains(&kind)
+            && !sources.iter().any(|source| marker(ctx.parent, source))
     };
     Some(
         Match::build("hugo, with the project's options")

@@ -344,6 +344,11 @@ fn microsoft_project(name: &OsStr) -> bool {
         .any(|ext| ends_with_ci(name, ext))
 }
 
+/// A part of a file name, or nothing if there is none or it is not UTF-8.
+fn text(part: Option<&OsStr>) -> &str {
+    part.and_then(OsStr::to_str).unwrap_or_default()
+}
+
 /// Tests for an ASCII case-insensitive filename suffix.
 fn ends_with_ci(name: &OsStr, suffix: &str) -> bool {
     let (name, suffix) = (name.as_encoded_bytes(), suffix.as_bytes());
