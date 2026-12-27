@@ -332,6 +332,10 @@ fn a_lost_or_damaged_archive_is_noticed_and_a_check_changes_nothing() {
             .collect::<PathBuf>()
     );
     assert_eq!(text(&output.stdout), expected.to_owned() + &list);
+    assert!(!text(&output.stderr).contains("the log is damaged"));
+    fs::write(log(root), recorded.clone() + "\n{\"type\":\"arch").unwrap();
+    assert!(text(&check().stderr).contains("the log is damaged: 1 line cannot be read"));
+    fs::write(log(root), &recorded).unwrap();
     assert_eq!(fs::read_to_string(log(root)).unwrap(), recorded);
     assert!(archive("good").exists() && !root.join("good").exists());
 

@@ -13,7 +13,8 @@ buildshed ~/projects               # preview; changes nothing
 buildshed clean ~/projects         # preview, confirm, then delete
 ```
 
-[CI builds](.github/workflows/native.yml) also produce standalone executables.
+Or download a program for Linux, macOS or Windows from the
+[releases](https://github.com/ferranSanchezLlado/buildshed/releases).
 
 A real session on a small Git repository:
 
@@ -175,7 +176,7 @@ WORKTREE  git -C '/home/me/projects' worktree add -- '/home/me/projects/.worktre
 REBUILD   "api/target"  "cargo build [--release]"  [last made with rustc 1.97.1]
 REINSTALL "ml/.venv"  [the versions it had]
           python3.11 -m venv '/home/me/projects/ml/.venv'
-          '/home/me/projects/ml/.venv/bin/python' -m pip install --no-deps -r '/home/me/projects/.buildshed/saved/1-ml-.venv.txt'
+          '/home/me/projects/ml/.venv/bin/python' -m pip install --no-deps -r '/home/me/projects/.buildshed/saved/5c0b7d1f0e6a9d42-ml-.venv.txt'
 REBUILD   "web/node_modules"  "npm ci"
 1 cache comes back when next used
 ```
@@ -224,7 +225,8 @@ warning, not an error.
 
 `clean DIR` first records what it is about to change in `DIR/.buildshed/log.jsonl`,
 which Git ignores, and changes nothing if it cannot. `restore DIR` reads that log,
-also after the tree has moved. A `.buildshedkeep` does not stop it.
+also after the tree has moved. A `.buildshedkeep` does not stop it. The `README.txt` beside
+the log explains it to whoever finds the tree in some years.
 
 - **One project.** Without a log of its own, `restore DIR/app` uses the nearest one above, and
   restores only what lies in `app`, plus the worktrees of its repositories. It says which
@@ -243,7 +245,8 @@ also after the tree has moved. A `.buildshedkeep` does not stop it.
   is never replaced: if its archive exists too, both stay and are listed as `KEPT`. After a
   problem, the rest go on, and `restore` ends with the errors and a non-zero status.
 - **Losses.** An archive or a saved list of versions that is gone is listed as `MISSING`, and
-  a list that is cut short as `DAMAGED`, also if you answer no. An archive stays as
+  a list that is not as `clean` saved it as `DAMAGED`, also if you answer no. `--check` also
+  fails if a line of the log cannot be read. An archive stays as
   `BLOCKED` while something else, such as a directory, has the name of its file.
 - **Commands.** `restore` prints commands and never runs them. They come from the log, so
   read them first if the tree came from someone else. A path or branch that cannot

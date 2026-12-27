@@ -58,6 +58,8 @@ pub(crate) struct Restore {
     problems: Vec<String>,
     /// How many outputs of [`AUTOMATIC`] names are gone.
     automatic: usize,
+    /// How many lines of the log say nothing.
+    invalid: usize,
 }
 
 impl Restore {
@@ -118,6 +120,7 @@ impl Restore {
 
         let mut restore = Self {
             root: root.to_owned(),
+            invalid: changes.invalid,
             ..Self::default()
         };
         restore.read_archives(changes.compressed)?;
@@ -344,6 +347,11 @@ impl Restore {
             }
         }
         self.left.clear();
+        if self.invalid > 0 {
+            let lines = plural(self.invalid, "line", "lines");
+            let problem = format!("the log is damaged: {lines} cannot be read, so not checked");
+            self.problems.push(problem);
+        }
         if self.problems.is_empty() && self.lost.is_empty() {
             let archives = plural(self.archives.len(), "archive", "archives");
             let lists = plural(self.lists, "list of versions", "lists of versions");

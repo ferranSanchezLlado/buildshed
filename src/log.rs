@@ -22,12 +22,13 @@ use crate::{
     rules::versions::{is_made_with, plain},
     scan::{PathRecord, plural},
 };
-use serde::{Deserialize, Serialize, de::IgnoredAny};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::{
     borrow::Cow,
     collections::BTreeMap,
     fs,
-    io::{self, Write},
+    io::Write,
     path::{Path, PathBuf},
 };
 
@@ -36,6 +37,19 @@ pub(crate) const DIR: &str = ".buildshed";
 const LOG: &str = "log.jsonl";
 /// Lists of installed versions, all in one directory within [`DIR`].
 pub(crate) const SAVED: &str = "saved";
+/// For whoever finds the tree and does not know buildshed.
+const README: &str = "\
+buildshed prepared this directory tree for archival. Keep this directory with it.
+https://github.com/ferranSanchezLlado/buildshed
+
+log.jsonl lists the build outputs that were deleted, with how to make them again, and the
+files that were compressed. saved/ holds the versions of the packages that were installed.
+
+  buildshed restore --check DIR   tests every archive, changing nothing
+  buildshed restore DIR           unpacks the files, and says what to rebuild
+
+Without buildshed, `zstd -d FILE.zst` unpacks one file. Each line of the log is JSON.
+";
 
 /// `restore` reads the log into memory, so `clean` never lets it grow past this.
 const LIMIT: u64 = 64 << 20;
@@ -123,15 +137,18 @@ fn directory(parent: &Path, name: &str) -> Result<PathBuf> {
 /// [`DIR`] in `root`, ignored by Git.
 fn own_directory(root: &Path) -> Result<PathBuf> {
     let dir = directory(root, DIR)?;
-    let ignore = dir.join(".gitignore");
-    if !present(&ignore)? {
-        fs::write(ignore, "*\n")?;
+    for (name, text) in [(".gitignore", "*\n"), ("README.txt", README)] {
+        let path = dir.join(name);
+        if !present(&path)? {
+            fs::write(path, text)?;
+        }
     }
     Ok(dir)
 }
 
-/// Write `list`, the versions installed in `output`, to a new file of `root`, and return
-/// its name: plain ASCII, whatever the output is called. Durable after [`append`].
+/// Write `list`, the versions installed in `output`, to a file of `root`, and return its
+/// name: its [`digest`], and what the output is called in plain ASCII. Durable after
+/// [`append`].
 ///
 /// # Errors
 /// `clean` must not change anything if this fails.
@@ -142,14 +159,12 @@ pub(crate) fn save(root: &Path, output: &Path, extension: &str, list: &[u8]) -> 
         let stem = output.to_string_lossy().replace(odd, "-");
         // The end says more than the start, and a name may not be too long.
         let stem = &stem[stem.len().saturating_sub(100)..];
-        let mut number = 1;
-        let (name, mut file) = loop {
-            let name = format!("{number}-{stem}.{extension}");
-            match fs::File::create_new(dir.join(&name)) {
-                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => number += 1,
-                file => break (name, file?),
-            }
-        };
+        let name = format!("{}-{stem}.{extension}", digest(list));
+        let path = dir.join(&name);
+        if is_whole(&path) {
+            return Ok(name);
+        }
+        let mut file = fs::File::create_new(path)?;
         file.write_all(list)?;
         compression::sync_before(&file)?;
         #[cfg(unix)]
@@ -249,6 +264,8 @@ pub(crate) struct Changes {
     pub(crate) worktrees: BTreeMap<PathBuf, Removed>,
     /// The owner of each worktree that stayed.
     pub(crate) linked: BTreeMap<PathBuf, PathBuf>,
+    /// How many lines are not valid records.
+    pub(crate) invalid: usize,
 }
 
 impl Changes {
@@ -259,9 +276,9 @@ impl Changes {
         let log = read_own(&path).ok_or_else(|| format!("cannot read {path:?}"))?;
         let mut changes = Self::default();
         let lines = log.split(|&byte| byte == b'\n').filter(|l| !l.is_empty());
-        let ignored = lines.filter(|line| changes.add(line).is_none()).count();
-        if ignored > 0 {
-            let lines = plural(ignored, "invalid line", "invalid lines");
+        changes.invalid = lines.filter(|line| changes.add(line).is_none()).count();
+        if changes.invalid > 0 {
+            let lines = plural(changes.invalid, "invalid line", "invalid lines");
             eprintln!("warning: ignored {lines} in {path:?}");
         }
         // Every linked worktree stays: what can be done for one depends on the others.
@@ -335,16 +352,19 @@ fn read_own(path: &Path) -> Option<Vec<u8>> {
         .then(|| read_regular(path, LIMIT))?
 }
 
-/// Whether a list of versions looks whole: it parses, or starts and ends as `clean`
-/// writes it. This does not make it trustworthy.
+/// The start of the SHA-256 of `list`.
+fn digest(list: &[u8]) -> String {
+    let mut digest = format!("{:x}", Sha256::digest(list));
+    digest.truncate(16);
+    digest
+}
+
+/// Whether a list of versions is as `clean` wrote it, by its name. That of 0.3.0 has only
+/// a number. This does not make it trustworthy.
 pub(crate) fn is_whole(list: &Path) -> bool {
-    read_own(list).is_some_and(|text| {
-        if list.extension() == Some("json".as_ref()) {
-            serde_json::from_slice::<IgnoredAny>(&text).is_ok()
-        } else {
-            text.starts_with(b"# Python") && text.ends_with(b"\n")
-        }
-    })
+    let name = list.file_name().and_then(|name| name.to_str());
+    let start = name.and_then(|name| name.split('-').next()).unwrap_or("");
+    read_own(list).is_some_and(|text| start.len() < 16 || start == digest(&text))
 }
 
 #[cfg(all(test, unix))]

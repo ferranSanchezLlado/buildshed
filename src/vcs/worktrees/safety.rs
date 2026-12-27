@@ -189,9 +189,10 @@ fn nul_fields(bytes: &[u8]) -> impl DoubleEndedIterator<Item = &[u8]> + Clone {
 }
 
 /// Require no changes to tracked files and no untracked or ignored entries,
-/// except buildshed's own log of outputs that go with the checkout.
+/// except buildshed's own log of outputs that go with the checkout, by name.
 fn clean_status(checkout: &Path) -> Result<bool> {
-    const LOG: &[u8] = b"!! .buildshed/.gitignore\0!! .buildshed/log.jsonl\0";
+    const LOG: &[u8] =
+        b"!! .buildshed/.gitignore\0!! .buildshed/README.txt\0!! .buildshed/log.jsonl\0";
     let (status, output) = git_read(
         checkout,
         &[
@@ -207,7 +208,10 @@ fn clean_status(checkout: &Path) -> Result<bool> {
         None,
         LOG.len(),
     )?;
-    Ok(status.success() && output.is_some_and(|output| output.is_empty() || output == LOG))
+    Ok(status.success()
+        && output.is_some_and(|output| {
+            nul_fields(&output).all(|entry| nul_fields(LOG).any(|known| known == entry))
+        }))
 }
 
 /// Reject private refs or reflog-only commits that removal would discard.

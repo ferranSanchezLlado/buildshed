@@ -3,7 +3,7 @@
 use crate::common::{bin, candidates, clean, ok, run, write};
 use std::{
     fs,
-    path::Path,
+    path::{Path, PathBuf},
     time::{Duration, SystemTime},
 };
 use tempfile::tempdir;
@@ -28,6 +28,12 @@ fn install(project: &Path, packages: &str) {
 
 const PACKAGES: &str = r#""node_modules/ms":{"resolved":"https://x.org/ms","dependencies":{"@a/b":"*"}},
 "node_modules/@a/b":{"resolved":"https://x.org/b"}"#;
+
+/// The lists of versions that `clean` saved in `root`.
+fn lists(root: &Path) -> Vec<PathBuf> {
+    let saved = fs::read_dir(root.join(".buildshed/saved")).unwrap();
+    saved.map(|entry| entry.unwrap().path()).collect()
+}
 
 #[test]
 fn a_moved_tree_restores_the_versions_of_a_virtualenv() {
@@ -66,8 +72,8 @@ fn a_moved_tree_restores_the_versions_of_a_virtualenv() {
     #[cfg(unix)]
     fs::create_dir(site.join("a\n-r b-1.dist-info")).unwrap();
     clean(&old);
-    let saved = old.join(".buildshed/saved/1-ml-.venv.txt");
-    let list = fs::read_to_string(&saved).unwrap();
+    let [saved] = &*lists(&old) else { panic!() };
+    let list = fs::read_to_string(saved).unwrap();
     let (comments, packages): (Vec<_>, Vec<_>) =
         list.lines().partition(|line| line.starts_with('#'));
     assert_eq!(
@@ -89,8 +95,12 @@ fn a_moved_tree_restores_the_versions_of_a_virtualenv() {
     // A later list never replaces an earlier one.
     virtualenv(&old.join("ml"));
     clean(&old);
-    assert_eq!(fs::read_to_string(&saved).unwrap(), list);
+    assert_eq!(fs::read_to_string(saved).unwrap(), list);
+    fs::remove_file(saved).unwrap();
     fs::rename(&old, &root).unwrap();
+    let [saved] = &*lists(&root) else { panic!() };
+    let name = saved.file_name().unwrap().to_str().unwrap();
+    assert!(name.ends_with("-ml-.venv.txt"));
     let report = ok(bin().arg("restore").arg(&root));
     assert!(report.starts_with("REINSTALL "), "{report}");
     #[cfg(unix)]
@@ -100,28 +110,28 @@ fn a_moved_tree_restores_the_versions_of_a_virtualenv() {
             "REINSTALL \"ml/.venv\"  [the versions it had]\n\
              \x20         python3.11 -m venv '{root}/ml/.venv'\n\
              \x20         '{root}/ml/.venv/bin/python' -m pip install --no-deps \
-             -r '{root}/.buildshed/saved/2-ml-.venv.txt'\n"
+             -r '{root}/.buildshed/saved/{name}'\n"
         );
         assert_eq!(report, expected);
     }
-    // One that is cut short, or is not where it was saved, is no list to install.
-    let saved = root.join(".buildshed/saved/2-ml-.venv.txt");
-    let list = fs::read(&saved).unwrap();
+    // One that is cut short or changed, or is not where it was saved, is no list to install.
+    let list = fs::read(saved).unwrap();
     let damaged = || {
         let output = bin().arg("restore").arg(&root).output().unwrap();
         let report = String::from_utf8(output.stdout).unwrap();
         assert!(!output.status.success() && !report.contains("REINSTALL"));
         assert!(report.starts_with("DAMAGED ") && report.contains("REBUILD "));
     };
-    for cut in [0, list.len() - 1] {
-        fs::write(&saved, &list[..cut]).unwrap();
+    let longer = [&list, &b"six==1.0\n"[..]].concat();
+    for other in [&[], &list[..list.len() - 1], &longer] {
+        fs::write(saved, other).unwrap();
         damaged();
     }
     #[cfg(unix)]
     {
         fs::write(root.join("list"), list).unwrap();
-        fs::remove_file(&saved).unwrap();
-        std::os::unix::fs::symlink(root.join("list"), &saved).unwrap();
+        fs::remove_file(saved).unwrap();
+        std::os::unix::fs::symlink(root.join("list"), saved).unwrap();
         damaged();
     }
 }
@@ -265,25 +275,23 @@ fn an_npm_install_without_a_lockfile_goes_only_if_its_record_is_current() {
     let expected = fs::read(&lock).unwrap();
     clean(&root);
     assert!(!modules.exists());
-    let saved = root.join(".buildshed/saved/1-web-node_modules.json");
+    let [saved] = &*lists(&root) else { panic!() };
     assert_eq!(fs::read(saved).unwrap(), expected);
     let report = ok(bin().arg("restore").arg(&root));
     #[cfg(unix)]
     {
         let root = root.display();
-        let copy = format!(
-            "cp '{root}/.buildshed/saved/1-web-node_modules.json' '{root}/web/package-lock.json'"
-        );
+        let saved = saved.display();
+        let copy = format!("cp '{saved}' '{root}/web/package-lock.json'");
         assert!(report.contains(&copy), "{report}");
         let install = format!("npm --prefix '{root}/web' install --package-lock=true\n");
         assert!(report.ends_with(&install), "{report}");
     }
     assert!(report.starts_with("REINSTALL "), "{report}");
-    let saved = root.join(".buildshed/saved/1-web-node_modules.json");
-    fs::write(&saved, &expected[..expected.len() - 1]).unwrap();
+    fs::write(saved, &expected[..expected.len() - 1]).unwrap();
     let output = bin().arg("restore").arg(&root).output().unwrap();
     assert!(!output.status.success() && output.stdout.starts_with(b"DAMAGED "));
-    fs::write(&saved, expected).unwrap();
+    fs::write(saved, expected).unwrap();
     // A lockfile written since is not for a command to replace.
     write(&root.join("web/package-lock.json"), "{}");
     let report = ok(bin().arg("restore").arg(&root));
